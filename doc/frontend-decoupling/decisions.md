@@ -297,12 +297,11 @@ Tokio.
   polls `crossterm::event::poll(120ms)`, delaying background notification
   redraws by up to 120 ms and waking an idle session roughly 8 times per second.
 - **Dispatch-thread pre-probes in `mtx-encode`.** In
-  [`encode-rust/src/server.rs`](../../encode-rust/src/server.rs), `start()` runs
-  `Ffmpeg::find()`, `audio_source()` (`ffmpeg -i`), and `channel_layouts()`
-  synchronously on the dispatch thread (`Ffmpeg::find()` and `audio_source()` run
-  before the `state.encoding` busy check), which can stall a concurrent
-  `encode.abort` if an overlapping `encode.run` arrives while an encode is
-  active.
+  [`encode-rust/src/server.rs`](../../encode-rust/src/server.rs), `start()`
+  rejects a busy `encode.run` immediately before touching `ffmpeg`, while an
+  idle `encode.run` still runs `Ffmpeg::find()`, `audio_source()`
+  (`ffmpeg -i`), and `channel_layouts()` synchronously on the dispatch thread
+  before spawning the worker.
 
 ### Why we reject Tokio / full `async` for now
 
@@ -343,9 +342,7 @@ and offload slow paths incrementally using `std::thread` + `std::sync::mpsc`:
 3. Move blocking mutations onto a worker owning `Client` behind the
    `Backend::execute(Command) -> Outcome` seam in
    [`ARCHITECTURE.md`](../../tui-rust/ARCHITECTURE.md#extraction-seam-when-a-second-frontend-starts)
-   with an explicit in-flight busy/queue policy (and move `mtx-encode`'s
-   `state.encoding` check ahead of `audio_source()` if overlapping
-   `encode.run`/`encode.abort` requests must not block).
+   with an explicit in-flight busy/queue policy.
 
 Adopt Tokio only if an in-process network/multi-client server demands it; even
 then, keep `mtx-tui`'s state machine synchronous and avoid

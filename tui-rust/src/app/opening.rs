@@ -510,7 +510,7 @@ impl App {
         use crossterm::event::{KeyCode, KeyModifiers};
 
         self.mode.opening()?;
-        self.message = None;
+        self.clear_message();
 
         let has_choice = self
             .mode

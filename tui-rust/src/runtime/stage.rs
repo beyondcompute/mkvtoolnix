@@ -161,17 +161,15 @@ impl Stage {
             properties_cursor: self.app.property_cursor(),
             measuring: self.app.spinning(),
             mode: self.app.mode(),
-            progress: self.app.progress,
-            encoding: self.app.encoding,
-            mux_pace: self.app.mux_pace,
+            muxing: self.app.muxing(),
+            encoding: self.app.encode_progress(),
             cell_takes_text: self.app.cell_takes_text(),
             dragging,
             elapsed_ms: self.elapsed_ms,
             cell: self.app.cell().map(|cell| cell.column()),
             selected: self.app.selected(),
             source_file: self.app.source_file(),
-            message: self.app.message.clone(),
-            message_alert: self.app.message_alert,
+            notice: self.app.notice().cloned(),
             interrupt_armed: self.app.quit_armed(),
             log: self.app.log(),
             hints,
@@ -749,8 +747,7 @@ mod tests {
         assert!(
             stage
                 .app
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|m| m.contains("Ctrl+C again"))
         );
 

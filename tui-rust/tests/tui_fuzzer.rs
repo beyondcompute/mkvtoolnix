@@ -33,7 +33,7 @@ use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
 
 use mtx_tui::app::{
-    self, Anchor, App, Editing, Encoder, Encoders, Encoding, Focus, Mode, Row, Source,
+    self, Anchor, App, Editing, Encoder, Encoders, Focus, Mode, Row, Source,
 };
 use mtx_tui::command::Request;
 use mtx_tui::core::client::{CallError, Client};
@@ -414,7 +414,7 @@ impl Host for StubHost {
                 }
                 if let Some(msg) = refused(&skipped, &property) {
                     application.post(app::Severity::Refused, &msg, 1);
-                    application.message = Some(msg);
+                    application.set_notice(msg);
                 }
                 self.adopt_doc(application);
             }
@@ -427,18 +427,18 @@ impl Host for StubHost {
                     self.doc["tracks"].as_array_mut().unwrap().swap(0, 1);
                     self.adopt_doc(application);
                 } else {
-                    application.message = Some("stubbed host only swaps flat top-level tracks".to_owned());
+                    application.set_notice("stubbed host only swaps flat top-level tracks".to_owned());
                 }
             }
             Request::MoveFiles { .. } => {
-                application.message = Some("file move stubbed".to_owned());
+                application.set_notice("file move stubbed".to_owned());
             }
             Request::RemoveFiles { files } => {
                 let has_appended = self.doc["files"]
                     .as_array()
                     .is_some_and(|arr| arr.iter().any(|f| f["appended"].as_bool() == Some(true)));
                 if has_appended {
-                    application.message = Some("stubbed remove skips appended trees".to_owned());
+                    application.set_notice("stubbed remove skips appended trees".to_owned());
                     return;
                 }
                 let wanted: HashSet<String> = files.into_iter().collect();
@@ -472,7 +472,7 @@ impl Host for StubHost {
                 self.adopt_doc(application);
             }
             Request::SaveConfig { path } => {
-                application.message = Some(format!("saved {path}"));
+                application.set_notice(format!("saved {path}"));
             }
             Request::Mux {
                 overwrite,
@@ -494,9 +494,8 @@ impl Host for StubHost {
             Request::Abort => {
                 self.doc["muxing"] = json!(false);
                 self.adopt_doc(application);
-                application.mux_pace = None;
-                application.progress = None;
-                application.message = Some("muxing stopped".to_owned());
+                application.clear_mux_progress();
+                application.set_notice("muxing stopped".to_owned());
             }
             Request::ProbeSource { .. } => {
                 application.open_encode(Source {
@@ -507,14 +506,12 @@ impl Host for StubHost {
             Request::Encode { track, .. } => {
                 let out = self.dir.join(format!("enc_{}.mka", self.next_id));
                 self.next_id += 1;
-                application.expect_encode(track, out.to_string_lossy().into_owned(), false);
-                application.encoding = application.encoding.at(None);
+                application.start_encode(track, out.to_string_lossy().into_owned(), false);
                 self.pending_async.push_back(StubAsync::EncodeProgress(Some(25)));
                 self.pending_async.push_back(StubAsync::EncodeFinishOk);
             }
             Request::AbortEncode => {
-                application.encoding = Encoding::Idle;
-                application.took_encode();
+                application.finish_encode();
             }
             Request::OpenCoverArt { track } => {
                 let catalog = self.cover_catalog();
@@ -523,8 +520,9 @@ impl Host for StubHost {
                         self.cover_plan(editor);
                     }
                 } else {
-                    application.message =
-                        Some("That image is no longer available for cover art".to_owned());
+                    application.set_notice(
+                        "That image is no longer available for cover art".to_owned(),
+                    );
                 }
             }
             Request::PreviewCoverArt => {
@@ -535,7 +533,7 @@ impl Host for StubHost {
             Request::ApplyCoverArt => {
                 application.finish_cover_art();
                 self.adopt_doc(application);
-                application.message = Some("updated cover art".to_owned());
+                application.set_notice("updated cover art".to_owned());
             }
             _ => {}
         }
@@ -572,7 +570,7 @@ impl Host for StubHost {
         match request {
             Request::Externalize(_) => {
                 application.post(app::Severity::Refused, "stubbed $EDITOR", 1);
-                application.message = Some("stubbed $EDITOR".to_owned());
+                application.set_notice("stubbed $EDITOR".to_owned());
                 None
             }
             other => Some(other),
@@ -583,7 +581,7 @@ impl Host for StubHost {
         match request {
             Request::View { .. } => {
                 application.post(app::Severity::Refused, "stubbed desktop viewer", 1);
-                application.message = Some("stubbed desktop viewer".to_owned());
+                application.set_notice("stubbed desktop viewer".to_owned());
                 None
             }
             other => Some(other),
@@ -600,11 +598,10 @@ impl Host for StubHost {
                     adopted = true;
                 }
                 StubAsync::EncodeProgress(pct) => {
-                    application.encoding = application.encoding.at(pct);
+                    application.note_encode_progress(pct);
                 }
                 StubAsync::EncodeFinishOk => {
-                    application.encoding = Encoding::Idle;
-                    if let Some(job) = application.took_encode() {
+                    if let Some(job) = application.finish_encode() {
                         self.next_id += 1;
                         let new_id = format!("t{}", self.next_id);
                         let default_file = self.doc["files"]
@@ -641,30 +638,27 @@ impl Host for StubHost {
                     }
                 }
                 StubAsync::EncodeFinishFailed => {
-                    application.encoding = Encoding::Idle;
-                    application.took_encode();
+                    application.finish_encode();
                     let msg = "re-encoding failed: simulated ffmpeg error".to_owned();
                     application.post(app::Severity::Failed, &msg, 1);
-                    application.message = Some(msg);
+                    application.set_error(msg);
                 }
                 StubAsync::MuxProgress(pct) => {
-                    application.progress = Some(pct.min(100));
+                    application.note_mux_progress(Some(pct.min(100)));
                 }
                 StubAsync::MuxFinishedOk => {
                     self.doc["muxing"] = json!(false);
-                    application.progress = None;
-                    application.mux_pace = None;
-                    application.message = Some("muxing finished".to_owned());
+                    application.clear_mux_progress();
+                    application.set_notice("muxing finished".to_owned());
                     self.adopt_doc(application);
                     adopted = true;
                 }
                 StubAsync::MuxFinishedFailed => {
                     self.doc["muxing"] = json!(false);
-                    application.progress = None;
-                    application.mux_pace = None;
+                    application.clear_mux_progress();
                     let msg = "muxing failed: simulated error".to_owned();
                     application.post(app::Severity::Failed, &msg, 1);
-                    application.message = Some(msg);
+                    application.set_error(msg);
                     self.adopt_doc(application);
                     adopted = true;
                 }
@@ -935,7 +929,7 @@ fn assert_tui_invariants(
         && panes.status.height >= 2
         && panes.status.width >= 20
         && !app.state.muxing
-        && !app.encoding.running()
+        && !app.encode_progress().running()
         && (app.facts().destination().is_some_and(|d| !d.is_empty()) || app.focus() == Focus::Destination)
     {
         let y = panes.status.y + panes.status.height - 1;

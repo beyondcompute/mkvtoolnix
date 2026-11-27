@@ -139,7 +139,7 @@ impl Harness {
         assert!(
             self.app.encoding().is_some(),
             "the encode box did not open: {:?}",
-            self.app.message
+            self.app.message()
         );
 
         let mut target_index = None;
@@ -167,7 +167,7 @@ impl Harness {
         assert!(
             self.app.encoding().is_none(),
             "the encode box stayed open: {:?}",
-            self.app.message
+            self.app.message()
         );
 
         self.settle();
@@ -181,7 +181,7 @@ impl Harness {
             .unwrap_or_else(|| {
                 panic!(
                     "no track is recorded as derived from {original}: {:?}",
-                    self.app.message
+                    self.app.message()
                 )
             })
     }
@@ -204,7 +204,7 @@ impl Harness {
             "destination must be non-empty before merge.run"
         );
 
-        self.app.message = None;
+        self.app.clear_message();
         let started = self
             .core
             .ask(mtx_tui::wire::Run {
@@ -224,15 +224,15 @@ impl Harness {
         assert!(
             !self.app.state.muxing,
             "mux timed out; message: {:?}",
-            self.app.message
+            self.app.message()
         );
         assert!(
             matches!(
-                self.app.message.as_deref(),
+                self.app.message(),
                 Some(msg) if msg == "muxing finished" || msg.contains("warning")
             ),
             "mux did not finish cleanly: {:?}",
-            self.app.message
+            self.app.message()
         );
 
         let mkvmerge = common::mkvmerge_binary().expect("mkvmerge binary");
@@ -327,7 +327,7 @@ impl Harness {
 
         panic!(
             "the encode never finished; last message: {:?}",
-            self.app.message
+            self.app.message()
         );
     }
 
@@ -384,7 +384,7 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
     assert!(
         harness.app.encoding().is_some(),
         "the box did not open: {:?}",
-        harness.app.message
+        harness.app.message()
     );
 
     // Onto an encoder that has a rate to set. Which one that is depends on the
@@ -439,7 +439,7 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
     assert!(
         harness.app.encoding().is_none(),
         "the box stayed open: {:?}",
-        harness.app.message
+        harness.app.message()
     );
 
     harness.settle();
@@ -448,7 +448,7 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
     assert!(
         harness.app.state.tracks.len() > before,
         "nothing was added: {:?}",
-        harness.app.message
+        harness.app.message()
     );
 
     let made = harness
@@ -461,7 +461,7 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
         .unwrap_or_else(|| {
             panic!(
                 "no track is recorded as derived from the one encoded: {:?}",
-                harness.app.message
+                harness.app.message()
             )
         });
 

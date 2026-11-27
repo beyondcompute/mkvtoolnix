@@ -177,6 +177,66 @@ impl Activity {
     }
 }
 
+/// Transient single-line status banner shown above the key hints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Notice {
+    Info(String),
+    Alert(String),
+}
+
+impl Notice {
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Info(text) | Self::Alert(text) => text,
+        }
+    }
+
+    pub fn is_alert(&self) -> bool {
+        matches!(self, Self::Alert(_))
+    }
+}
+
+/// Progress and pacing state of an active `mkvmerge` mux.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Muxing {
+    #[default]
+    Idle,
+    Running {
+        percent: Option<u8>,
+        pace: crate::pace::Pace,
+    },
+}
+
+impl Muxing {
+    pub fn running(self) -> bool {
+        matches!(self, Self::Running { .. })
+    }
+
+    pub fn percent(self) -> Option<u8> {
+        match self {
+            Self::Running { percent, .. } => percent,
+            Self::Idle => None,
+        }
+    }
+
+    pub fn remaining(self) -> Option<std::time::Duration> {
+        match self {
+            Self::Running { pace, .. } => pace.remaining(),
+            Self::Idle => None,
+        }
+    }
+
+    /// Updates progress while preserving the mux's start timestamp in `Pace`.
+    pub fn at(self, percent: Option<u8>) -> Self {
+        let mut pace = match self {
+            Self::Running { pace, .. } => pace,
+            Self::Idle => crate::pace::Pace::started(),
+        };
+        pace.observe(percent);
+        Self::Running { percent, pace }
+    }
+}
+
 #[derive(Debug)]
 pub struct App {
     pub state: State,
@@ -191,9 +251,8 @@ pub struct App {
     property_lines: Vec<Option<String>>,
     cell: Option<Cell>,
     mode: Mode,
-    pub progress: Option<u8>,
-    pub mux_pace: Option<crate::pace::Pace>,
-    pub encoding: Encoding,
+    muxing: Muxing,
+    active_encode: encoding::ActiveEncode,
     preferred: Option<crate::layout::Column>,
     editable: Vec<crate::layout::Column>,
     seen_measuring: std::collections::HashMap<String, std::time::Instant>,
@@ -201,8 +260,7 @@ pub struct App {
     files_visible: bool,
     properties_visible: bool,
     measures: bool,
-    pub message: Option<String>,
-    pub message_alert: bool,
+    notice: Option<Notice>,
     quit_armed: bool,
     pointer_dragging: bool,
     pub running: bool,
@@ -212,7 +270,6 @@ pub struct App {
     supports_cover_art: bool,
     opened_in: Option<String>,
     encoders: Encoders,
-    pending_encode: Option<Pending>,
     encoded_from: std::collections::HashMap<String, String>,
 }
 
@@ -292,20 +349,17 @@ impl App {
             property_lines: Vec::new(),
             cell: None,
             mode: Mode::default(),
-            progress: None,
-            mux_pace: None,
-            encoding: Encoding::Idle,
+            muxing: Muxing::Idle,
+            active_encode: encoding::ActiveEncode::Idle,
             preferred: None,
             editable: Vec::new(),
             seen_measuring: std::collections::HashMap::new(),
             measures: true,
-            message: None,
-            message_alert: false,
+            notice: None,
             quit_armed: false,
             pointer_dragging: false,
             running: true,
             encoders: Encoders::default(),
-            pending_encode: None,
             encoded_from: std::collections::HashMap::new(),
             media: std::collections::HashSet::new(),
             schema: Vec::new(),
@@ -915,26 +969,43 @@ impl App {
     pub fn activity(&self) -> Activity {
         if self.state.muxing {
             Activity::Muxing
-        } else if self.encoding.running() || self.pending_encode.is_some() {
+        } else if self.pending_encode().is_some() {
             Activity::Encoding
         } else {
             Activity::Idle
         }
     }
 
+    pub fn notice(&self) -> Option<&Notice> {
+        self.notice.as_ref()
+    }
+
+    pub fn message(&self) -> Option<&str> {
+        self.notice.as_ref().map(Notice::text)
+    }
+
+    pub fn muxing(&self) -> Muxing {
+        self.muxing
+    }
+
+    pub fn note_mux_progress(&mut self, percent: Option<u8>) {
+        self.muxing = self.muxing.at(percent);
+    }
+
+    pub fn clear_mux_progress(&mut self) {
+        self.muxing = Muxing::Idle;
+    }
+
     pub fn set_error(&mut self, text: String) {
-        self.message = Some(text);
-        self.message_alert = true;
+        self.notice = Some(Notice::Alert(text));
     }
 
     pub fn set_notice(&mut self, text: String) {
-        self.message = Some(text);
-        self.message_alert = false;
+        self.notice = Some(Notice::Info(text));
     }
 
     pub fn clear_message(&mut self) {
-        self.message = None;
-        self.message_alert = false;
+        self.notice = None;
     }
 
     pub fn quit_armed(&self) -> bool {

@@ -4286,11 +4286,11 @@ use unicode_segmentation::UnicodeSegmentation;
             for action in actions {
                 let available = app.is_available(action);
                 let before = observable(&app);
-                let message_before = app.message.clone();
+                let message_before = app.notice().cloned();
                 let request = app.act(action);
 
                 if available {
-                    let changed = observable(&app) != before || request.is_some() || app.message != message_before;
+                    let changed = observable(&app) != before || request.is_some() || app.notice() != message_before.as_ref();
                     prop_assert!(changed, "{action:?}: the hint was lit and the key did nothing");
                 } else if !available {
                     prop_assert_eq!(observable(&app), before, "{:?}: the hint was dimmed and the key acted", action);

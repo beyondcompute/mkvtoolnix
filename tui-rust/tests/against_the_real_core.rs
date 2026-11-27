@@ -279,7 +279,7 @@ fn the_requests_the_app_sends_are_the_ones_the_core_answers() {
                 paths: vec![paths[0].clone()],
             },
         );
-        assert_eq!(app.state.files.len(), 1, "start files missing: {:?}", app.message);
+        assert_eq!(app.state.files.len(), 1, "start files missing: {:?}", app.message());
         assert!(!app.state.undo.can, "starting files must not be undoable");
         assert!(!app.state.global.destination.is_empty(), "destination not derived");
 
@@ -291,7 +291,7 @@ fn the_requests_the_app_sends_are_the_ones_the_core_answers() {
                 target: first,
             },
         );
-        assert_eq!(app.state.files.len(), 2, "appended file missing: {:?}", app.message);
+        assert_eq!(app.state.files.len(), 2, "appended file missing: {:?}", app.message());
         assert!(app.state.files[1].appended);
 
         send(
@@ -300,12 +300,12 @@ fn the_requests_the_app_sends_are_the_ones_the_core_answers() {
                 paths: vec![paths[2].clone()],
             },
         );
-        assert_eq!(app.state.files.len(), 3, "added file missing: {:?}", app.message);
+        assert_eq!(app.state.files.len(), 3, "added file missing: {:?}", app.message());
         assert!(app.state.undo.can, "adding a file later should be undoable");
 
         let extra = app.state.files[2].id.clone();
         send(&mut app, Request::RemoveFiles { files: vec![extra] });
-        assert_eq!(app.state.files.len(), 2, "file not removed: {:?}", app.message);
+        assert_eq!(app.state.files.len(), 2, "file not removed: {:?}", app.message());
 
         let track = app.state.tracks[0].id.clone();
         send(
@@ -326,7 +326,7 @@ fn the_requests_the_app_sends_are_the_ones_the_core_answers() {
             applied.stream().map(|stream| stream.language()),
             Some("de"),
             "unexpected language: {:?}",
-            app.message
+            app.message()
         );
 
         let saved = scratch.join("from-the-tui.mtxcfg");
@@ -639,7 +639,7 @@ fn a_column_edited_elsewhere_is_one_thing_to_take_back() {
                 .map(|stream| stream.name().to_owned())
                 .unwrap_or_default()
         };
-        assert_eq!(named(&app, &ids[0]), "First", "{:?}", app.message);
+        assert_eq!(named(&app, &ids[0]), "First", "{:?}", app.message());
         assert_eq!(named(&app, &ids[1]), "Second");
         assert_eq!(named(&app, &ids[2]), "");
 
@@ -703,7 +703,7 @@ fn a_file_can_be_appended_onto_the_one_above_it() {
         send(&mut app, back.expect("a request"));
         assert!(app.state.files.iter().all(|file| !file.appended));
         assert_eq!(bound(&app), 0);
-        let said = app.message.clone().unwrap_or_default();
+        let said = app.message().unwrap_or_default().to_owned();
         assert!(said.contains("un-appended") && !said.contains("again"), "{said:?}");
         assert_eq!(app.state.undo.label, "un-appending");
 

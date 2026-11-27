@@ -452,6 +452,13 @@ fn start(
     state: &Arc<State>,
     reply_gate: Option<std::sync::mpsc::Receiver<()>>,
 ) -> Answer {
+    {
+        let inner = state.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.phase != RunPhase::Idle || state.encoding.load(Ordering::SeqCst) {
+            return Err((-32012, "an encode is already running".to_owned()));
+        }
+    }
+
     let Some(found) = Ffmpeg::find() else {
         return Err((-32010, "no ffmpeg".to_owned()));
     };
@@ -1035,5 +1042,29 @@ mod tests {
         let _reacquired = output.lock.lock().unwrap();
         assert!(!state.encoding.load(Ordering::SeqCst));
         assert_eq!(state.inner.lock().unwrap().phase, RunPhase::Idle);
+    }
+
+    #[test]
+    fn run_rejects_busy_before_probing_source() {
+        use super::{dispatch, RunPhase};
+
+        let output = Arc::new(Output {
+            lock: Mutex::new(()),
+        });
+        let state = Arc::new(State::default());
+        state.inner.lock().unwrap().phase = RunPhase::Running;
+
+        let err = dispatch(
+            "encode.run",
+            &json!({
+                "source": "/definitely/nonexistent.mkv",
+                "track": 0,
+                "output": "/tmp/out.mka",
+            }),
+            &output,
+            &state,
+        )
+        .unwrap_err();
+        assert_eq!(err.0, -32012, "expected busy -32012 before probing: {err:?}");
     }
 }

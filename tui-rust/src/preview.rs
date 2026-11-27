@@ -358,14 +358,12 @@ pub fn render_view_measuring(
 }
 
 /// Renders one frame with active mux or encode progress in the status bar.
-#[allow(clippy::too_many_arguments)]
 pub fn render_running(
     state: &State,
     layout: &Layout,
     width: u16,
     height: u16,
-    progress: Option<u8>,
-    mux_pace: Option<crate::pace::Pace>,
+    muxing: crate::app::Muxing,
     encoding: crate::app::Encoding,
 ) -> ratatui::buffer::Buffer {
     render_frame(
@@ -374,9 +372,8 @@ pub fn render_running(
         width,
         height,
         Frame {
-            progress,
+            muxing,
             encoding,
-            mux_pace,
             ..Frame::bare()
         },
     )
@@ -501,9 +498,8 @@ struct Frame<'a> {
     cell: Option<crate::layout::Column>,
     measuring: Vec<String>,
     mode: Option<&'a crate::app::Mode>,
-    progress: Option<u8>,
+    muxing: crate::app::Muxing,
     encoding: crate::app::Encoding,
-    mux_pace: Option<crate::pace::Pace>,
     said: Option<String>,
     with_view_defaults: bool,
 }
@@ -520,9 +516,8 @@ impl Frame<'_> {
             cell: None,
             measuring: Vec::new(),
             mode: None,
-            progress: None,
+            muxing: crate::app::Muxing::Idle,
             encoding: crate::app::Encoding::Idle,
-            mux_pace: None,
             said: None,
             with_view_defaults: false,
         }
@@ -600,17 +595,15 @@ fn render_frame(
         properties_cursor: 0,
         measuring: frame.measuring,
         mode,
-        progress: frame.progress,
+        muxing: frame.muxing,
         encoding: frame.encoding,
-        mux_pace: frame.mux_pace,
         cell_takes_text,
         dragging: frame.dragging,
         elapsed_ms: 0,
         cell: frame.cell,
         selected,
         source_file,
-        message: frame.said,
-        message_alert: false,
+        notice: frame.said.map(crate::app::Notice::Info),
         interrupt_armed: false,
         hints,
     };

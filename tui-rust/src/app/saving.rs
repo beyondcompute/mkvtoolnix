@@ -667,8 +667,9 @@ impl App {
     ) -> Option<Request> {
         use crossterm::event::{KeyCode, KeyModifiers};
 
+        self.mode.saving()?;
+        self.clear_message();
         let field = self.mode.saving()?;
-        self.message = None;
 
         let Some(action) = find_surface_action(SAVING_KEYS, key, modifiers, |action| {
             action.available(field)

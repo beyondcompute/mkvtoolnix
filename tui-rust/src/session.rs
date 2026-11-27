@@ -54,7 +54,7 @@ pub fn apply(
     request: Request,
     reordering: &mut Option<wire::MoveCheckpoint>,
 ) {
-    let mut note: Option<(String, bool)> = None;
+    let mut note: Option<app::Notice> = None;
     let brings_files = request.brings_files();
 
     let reply = match request {
@@ -64,10 +64,9 @@ pub fn apply(
                 if let Some(effective) = reply.details.applied
                     && effective != copy
                 {
-                    note = Some((
+                    note = Some(app::Notice::Info(
                         "copy state did not change — an appended or linked track controls it"
                             .to_owned(),
-                        false,
                     ));
                 }
                 Some(reply.state)
@@ -78,10 +77,9 @@ pub fn apply(
                 if let Some(applied) = reply.details.applied
                     && applied.iter().any(|&effective| effective != copy)
                 {
-                    note = Some((
+                    note = Some(app::Notice::Info(
                         "some tracks did not change — appended or linked tracks control them"
                             .to_owned(),
-                        false,
                     ));
                 }
                 Some(reply.state)
@@ -95,7 +93,7 @@ pub fn apply(
             let mut props = serde_json::Map::new();
             props.insert(property.clone(), value);
             client.ask(wire::SetTrack { tracks, props }).map(|reply| {
-                note = refused(&reply.details.skipped, &property).map(|msg| (msg, false));
+                note = refused(&reply.details.skipped, &property).map(app::Notice::Info);
                 Some(reply.state)
             })
         }
@@ -128,13 +126,13 @@ pub fn apply(
             codec,
             bitrate,
         } => {
-            if application.encoding.running() || application.pending_encode().is_some() {
-                note = Some(("an encode is already running".to_owned(), false));
+            if application.pending_encode().is_some() {
+                note = Some(app::Notice::Info("an encode is already running".to_owned()));
                 Ok(None)
             } else if let Some(encoder) = encoder.as_mut() {
                 match encode_job(&application.state, &track) {
                     Err(problem) => {
-                        note = Some((problem, true));
+                        note = Some(app::Notice::Alert(problem));
                         Ok(None)
                     }
                     Ok(job) => {
@@ -151,26 +149,23 @@ pub fn apply(
                                 duration_ms: None,
                             })
                             .map(|_| {
-                                application.expect_encode(track.clone(), output, in_fallback_dir);
-                                application.encoding = application.encoding.at(None);
+                                application.start_encode(track.clone(), output, in_fallback_dir);
                                 None
                             })
                             .inspect_err(|error| {
-                                application.encoding = app::Encoding::Idle;
-                                application.took_encode();
-                                note = Some((
-                                    format!("the encoder refused: {}", error.user_message()),
-                                    true,
-                                ));
+                                application.finish_encode();
+                                note = Some(app::Notice::Alert(format!(
+                                    "the encoder refused: {}",
+                                    error.user_message()
+                                )));
                             })
                     }
                 }
             } else {
-                note = Some((
+                note = Some(app::Notice::Alert(
                     application
                         .no_encoder()
                         .unwrap_or_else(|| "the encoder sidecar is not running".to_owned()),
-                    true,
                 ));
                 Ok(None)
             }
@@ -178,12 +173,10 @@ pub fn apply(
 
         Request::AbortEncode => match encoder.as_mut() {
             Some(encoder) => encoder.ask(wire::AbortEncode {}).map(|_| None).inspect_err(|_| {
-                application.encoding = app::Encoding::Idle;
-                application.took_encode();
+                application.finish_encode();
             }),
             None => {
-                application.encoding = app::Encoding::Idle;
-                application.took_encode();
+                application.finish_encode();
                 Ok(None)
             }
         },
@@ -193,16 +186,18 @@ pub fn apply(
             .zip(encode_source(&application.state, &track))
         {
             None => {
-                note = Some((
-                    if encoder.is_none() {
-                        application
-                            .no_encoder()
-                            .unwrap_or_else(|| "the encoder sidecar is not running".to_owned())
-                    } else {
-                        "nothing here can be encoded".to_owned()
-                    },
-                    encoder.is_none(),
-                ));
+                let text = if encoder.is_none() {
+                    application
+                        .no_encoder()
+                        .unwrap_or_else(|| "the encoder sidecar is not running".to_owned())
+                } else {
+                    "nothing here can be encoded".to_owned()
+                };
+                note = Some(if encoder.is_none() {
+                    app::Notice::Alert(text)
+                } else {
+                    app::Notice::Info(text)
+                });
                 Ok(None)
             }
             Some((encoder, source_info)) => match encoder.ask(wire::Source {
@@ -223,12 +218,11 @@ pub fn apply(
                     Ok(None)
                 }
                 Err(error) => {
-                    application.encoding = app::Encoding::Idle;
-                    application.took_encode();
-                    note = Some((
-                        format!("the encoder could not inspect that track: {}", error.user_message()),
-                        true,
-                    ));
+                    application.finish_encode();
+                    note = Some(app::Notice::Alert(format!(
+                        "the encoder could not inspect that track: {}",
+                        error.user_message()
+                    )));
                     Err(error)
                 }
             },
@@ -250,7 +244,7 @@ pub fn apply(
                     persist_metadata: true,
                 })
                 .map(|_| {
-                    note = Some((format!("saved {shown}"), false));
+                    note = Some(app::Notice::Info(format!("saved {shown}")));
                     None
                 })
         }
@@ -264,7 +258,7 @@ pub fn apply(
             client
                 .ask(wire::UnappendFiles { files: vec![file] })
                 .map(|state| {
-                    note = Some(("un-appended".to_owned(), false));
+                    note = Some(app::Notice::Info("un-appended".to_owned()));
                     Some(state)
                 })
         }
@@ -275,22 +269,21 @@ pub fn apply(
                 target,
             })
             .map(|state| {
-                note = Some((
+                note = Some(app::Notice::Info(
                     "appended — its tracks take the selections of the ones they join".to_owned(),
-                    false,
                 ));
                 Some(state)
             }),
 
         // Handled directly by the terminal event loop in interactive runs.
         Request::Externalize(_) => {
-            note = Some(("the editor needs a terminal".to_owned(), false));
+            note = Some(app::Notice::Info("the editor needs a terminal".to_owned()));
             Ok(None)
         }
 
         // Handled directly by the terminal event loop so session tests never launch desktop apps.
         Request::View { .. } => {
-            note = Some(("viewing needs a desktop".to_owned(), false));
+            note = Some(app::Notice::Info("viewing needs a desktop".to_owned()));
             Ok(None)
         }
 
@@ -298,7 +291,9 @@ pub fn apply(
             if application.start_cover_art(catalog, &track) {
                 preview_cover_art(client, application);
             } else {
-                note = Some(("That image is no longer available for cover art".to_owned(), false));
+                note = Some(app::Notice::Info(
+                    "That image is no longer available for cover art".to_owned(),
+                ));
             }
             None
         }),
@@ -365,18 +360,15 @@ pub fn apply(
                 .and_then(|edits| client.ask(wire::EditTracks { edits }))
                 .map(|reply| {
                     let applied = reply.details.applied.len();
-                    note = Some((
-                        match reply.details.skipped.first() {
-                            Some(first) => format!(
-                                "{applied} applied, {} declined: {}",
-                                reply.details.skipped.len(),
-                                skip_reason(&first.reason),
-                            ),
-                            None if applied == 1 => "1 track edit applied".to_owned(),
-                            None => format!("{applied} track edits applied"),
-                        },
-                        false,
-                    ));
+                    note = Some(app::Notice::Info(match reply.details.skipped.first() {
+                        Some(first) => format!(
+                            "{applied} applied, {} declined: {}",
+                            reply.details.skipped.len(),
+                            skip_reason(&first.reason),
+                        ),
+                        None if applied == 1 => "1 track edit applied".to_owned(),
+                        None => format!("{applied} track edits applied"),
+                    }));
                     Some(reply.state)
                 })
         }
@@ -444,11 +436,10 @@ pub fn apply(
         measure(client, application);
     }
 
-    if let Some((text, alert)) = note {
-        if alert {
-            application.set_error(text);
-        } else {
-            application.set_notice(text);
+    if let Some(notice) = note {
+        match notice {
+            app::Notice::Alert(text) => application.set_error(text),
+            app::Notice::Info(text) => application.set_notice(text),
         }
     }
 }
@@ -571,15 +562,12 @@ pub fn drain_encoder(
         match note.method.as_str() {
             wire::EncodeProgress::NAME => {
                 if let Some(progress) = wire::payload::<wire::EncodeProgress>(note) {
-                    application.encoding = application
-                        .encoding
-                        .at(progress.percent.map(|percent| percent.min(100)));
+                    application.note_encode_progress(progress.percent.map(|percent| percent.min(100)));
                 }
             }
 
             wire::EncodeFinished::NAME => {
-                application.encoding = app::Encoding::Idle;
-                let job = application.took_encode();
+                let job = application.finish_encode();
 
                 let Some(finished) = wire::payload::<wire::EncodeFinished>(note) else {
                     let message = "the encoder sent an unreadable completion".to_owned();
@@ -617,11 +605,8 @@ pub fn drain_encoder(
         }
     }
 
-    if (application.encoding.running() || application.pending_encode().is_some())
-        && encoder.is_disconnected()
-    {
-        application.encoding = app::Encoding::Idle;
-        application.took_encode();
+    if application.pending_encode().is_some() && encoder.is_disconnected() {
+        application.finish_encode();
         let message = "re-encoding failed: the encoder sidecar exited unexpectedly".to_owned();
         application.post(app::Severity::Failed, message.clone(), now);
         application.set_error(message);
@@ -658,8 +643,7 @@ fn apply_notifications(
 
             wire::Finished::NAME => {
                 refresh = true;
-                application.mux_pace = None;
-                application.progress = None;
+                application.clear_mux_progress();
                 let Some(finished) = wire::payload::<wire::Finished>(note) else {
                     application.set_error("the core sent an unreadable mux completion".into());
                     continue;
@@ -700,11 +684,9 @@ fn apply_notifications(
                     continue;
                 };
 
-                application.progress = progress.percent.map(|percent| percent.clamp(0, 100) as u8);
-                application
-                    .mux_pace
-                    .get_or_insert_with(crate::pace::Pace::started)
-                    .observe(application.progress);
+                application.note_mux_progress(
+                    progress.percent.map(|percent| percent.clamp(0, 100) as u8),
+                );
                 if !application.state.muxing {
                     refresh = true;
                 }
@@ -1053,7 +1035,7 @@ mod tests {
         ));
         assert_eq!(application.log(), app::Log::Viewer { position: None });
         assert_eq!(
-            application.message.as_deref(),
+            application.message(),
             Some("muxing finished with 3069 warnings"),
         );
         let last = application.messages().last().unwrap();
@@ -1073,7 +1055,7 @@ mod tests {
             )],
             &mut application,
         ));
-        assert_eq!(application.message.as_deref(), Some("muxing stopped"));
+        assert_eq!(application.message(), Some("muxing stopped"));
     }
 
     #[test]
@@ -1093,8 +1075,8 @@ mod tests {
             std::slice::from_ref(&progress_note),
             &mut application,
         ));
-        assert_eq!(application.progress, Some(42));
-        assert!(application.mux_pace.is_some());
+        assert_eq!(application.muxing().percent(), Some(42));
+        assert!(application.muxing().running());
 
         // Inactive muxing: progress updates and triggers refresh
         application.state.muxing = false;

@@ -64,19 +64,17 @@ enum Banner<'a> {
 impl<'a> Banner<'a> {
     fn from_view(view: &'a View<'a>) -> Self {
         if view.interrupt_armed
-            && let Some(message) = &view.message
+            && let Some(notice) = &view.notice
         {
-            Self::Alert(message)
-        } else if let Some(message) = &view.message
-            && view.message_alert
-        {
-            Self::Alert(message)
+            Self::Alert(notice.text())
+        } else if let Some(crate::app::Notice::Alert(text)) = &view.notice {
+            Self::Alert(text)
         } else if view.state.muxing {
             Self::Muxing
         } else if view.encoding.running() {
             Self::Encoding
-        } else if let Some(message) = &view.message {
-            Self::Notice(message)
+        } else if let Some(crate::app::Notice::Info(text)) = &view.notice {
+            Self::Notice(text)
         } else if view.log == crate::app::Log::Line
             && let Some(last) = view.messages.last()
         {
@@ -299,10 +297,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
 }
 
 fn progress_row(view: &View, width: u16, single_row: bool) -> Line<'static> {
-    let percent = view.progress.unwrap_or(0).min(100);
+    let percent = view.muxing.percent().unwrap_or(0).min(100);
     let label = format!(" muxing {percent:>3}%  ");
 
-    let left = view.mux_pace.and_then(|pace| pace.remaining());
+    let left = view.muxing.remaining();
     let estimate = written_estimate(left);
 
     let stop = "  m stop";
@@ -587,8 +585,10 @@ mod tests {
             &layout,
             120,
             20,
-            Some(20),
-            Some(paced()),
+            crate::app::Muxing::Running {
+                percent: Some(20),
+                pace: paced(),
+            },
             crate::app::Encoding::Idle,
         );
 
@@ -602,7 +602,14 @@ mod tests {
             percent: Some(20),
             pace: paced(),
         };
-        let bar = crate::preview::render_running(&state, &layout, 120, 20, None, None, encoding);
+        let bar = crate::preview::render_running(
+            &state,
+            &layout,
+            120,
+            20,
+            crate::app::Muxing::Idle,
+            encoding,
+        );
 
         assert_eq!(
             estimate_colour(&bar),
@@ -971,7 +978,7 @@ mod tests {
         let browsing = crate::app::Mode::Browsing;
         let view = super::super::View {
             hints,
-            message: Some("saved configuration".to_owned()),
+            notice: Some(crate::app::Notice::Info("saved configuration".to_owned())),
             ..super::super::View::test_default(&state, &facts, &layout, &theme, &browsing)
         };
 
@@ -1002,9 +1009,12 @@ mod tests {
         let render_row0 = |s: &crate::model::State, encoding, interrupt_armed| {
             let browsing = crate::app::Mode::Browsing;
             let view = super::super::View {
-                message: Some(prompt.to_owned()),
+                notice: Some(crate::app::Notice::Info(prompt.to_owned())),
                 interrupt_armed,
-                progress: Some(25),
+                muxing: crate::app::Muxing::Running {
+                    percent: Some(25),
+                    pace: crate::pace::Pace::started(),
+                },
                 encoding,
                 ..super::super::View::test_default(s, &facts, &layout, &theme, &browsing)
             };
@@ -1059,13 +1069,12 @@ mod tests {
             mode: &browsing,
             messages: &messages,
             log: crate::app::Log::Line,
-            message: Some("notice".to_owned()),
-            message_alert: true,
+            notice: Some(crate::app::Notice::Alert("notice".to_owned())),
             ..crate::ui::View::test_default(&state, &facts, &layout, &theme, &browsing)
         };
         assert!(matches!(Banner::from_view(&view), Banner::Alert("notice")));
 
-        view.message_alert = false;
+        view.notice = Some(crate::app::Notice::Info("notice".to_owned()));
         assert!(matches!(Banner::from_view(&view), Banner::Muxing));
 
         let idle = crate::model::State {
@@ -1075,7 +1084,7 @@ mod tests {
         view.state = &idle;
         assert!(matches!(Banner::from_view(&view), Banner::Notice("notice")));
 
-        view.message = None;
+        view.notice = None;
         assert!(matches!(Banner::from_view(&view), Banner::LastPosted(_)));
     }
 }

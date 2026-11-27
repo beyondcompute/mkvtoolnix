@@ -142,13 +142,14 @@ impl Harness {
         self.set_mode(mode);
         self.confirm_encode();
         self.pump_until("scripted encode started", |this| {
-            this.started_flag.exists() && this.stage.app.encoding.running()
+            this.started_flag.exists() && this.stage.app.encode_progress().running()
         });
     }
 
     fn settle(&mut self, label: &str) {
         self.pump_until(label, |this| {
-            this.stage.app.pending_encode().is_none() && !this.stage.app.encoding.running()
+            this.stage.app.pending_encode().is_none()
+                && !this.stage.app.encode_progress().running()
         });
     }
 
@@ -164,9 +165,9 @@ impl Harness {
         }
         panic!(
             "timed out waiting for {label}; encoding={:?} pending={:?} message={:?}",
-            self.stage.app.encoding,
+            self.stage.app.encode_progress(),
             self.stage.app.pending_encode(),
-            self.stage.app.message
+            self.stage.app.message()
         );
     }
 }
@@ -200,15 +201,14 @@ fn removing_target_via_undo_or_close_during_inflight_encode_recovers_cleanly() {
 
     h.release();
     h.settle("undo-invalidated encode settled");
-    assert_eq!(h.stage.app.encoding, Encoding::Idle);
+    assert_eq!(h.stage.app.encode_progress(), Encoding::Idle);
     assert!(
         h.stage
             .app
-            .message
-            .as_deref()
+            .message()
             .is_some_and(|m| m.contains("could not be confirmed")),
         "expected installation failure message, got {:?}",
-        h.stage.app.message
+        h.stage.app.message()
     );
     assert!(h.stage.app.state.files[0].file_name.ends_with("FileA.wav"));
 
@@ -221,15 +221,14 @@ fn removing_target_via_undo_or_close_during_inflight_encode_recovers_cleanly() {
 
     h.release();
     h.settle("close-invalidated encode settled");
-    assert_eq!(h.stage.app.encoding, Encoding::Idle);
+    assert_eq!(h.stage.app.encode_progress(), Encoding::Idle);
     assert!(
         h.stage
             .app
-            .message
-            .as_deref()
+            .message()
             .is_some_and(|m| m.contains("could not be confirmed")),
         "expected installation refusal message, got {:?}",
-        h.stage.app.message
+        h.stage.app.message()
     );
     assert!(h.stage.app.state.tracks.is_empty());
 
@@ -259,15 +258,14 @@ fn encoder_crash_mid_encode_resets_stage_and_preserves_core() {
     );
 
     h.settle("crash reset");
-    assert_eq!(h.stage.app.encoding, Encoding::Idle);
+    assert_eq!(h.stage.app.encode_progress(), Encoding::Idle);
     assert!(
         h.stage
             .app
-            .message
-            .as_deref()
+            .message()
             .is_some_and(|m| m.contains("exited unexpectedly")),
         "expected crash notice, got {:?}",
-        h.stage.app.message
+        h.stage.app.message()
     );
 
     // Core stays completely usable after encoder dies.
@@ -293,20 +291,19 @@ fn busy_guard_failed_encode_and_malformed_finish_leave_stage_usable() {
         codec: Some("libopus".to_owned()),
         bitrate: None,
     });
-    assert_eq!(h.stage.app.message.as_deref(), Some("an encode is already running"));
+    assert_eq!(h.stage.app.message(), Some("an encode is already running"));
     assert_eq!(h.stage.app.pending_encode().cloned(), pending_before);
 
     h.release();
     h.settle("malformed completion handled");
-    assert_eq!(h.stage.app.encoding, Encoding::Idle);
+    assert_eq!(h.stage.app.encode_progress(), Encoding::Idle);
     assert!(
         h.stage
             .app
-            .message
-            .as_deref()
+            .message()
             .is_some_and(|m| m.contains("unreadable completion")),
         "expected unreadable completion notice, got {:?}",
-        h.stage.app.message
+        h.stage.app.message()
     );
     assert!(h.stage.app.state.tracks[0].copy);
 
@@ -315,17 +312,16 @@ fn busy_guard_failed_encode_and_malformed_finish_leave_stage_usable() {
     h.start_gated("gate_failed");
     h.release();
     h.settle("failed encode handled");
-    assert_eq!(h.stage.app.encoding, Encoding::Idle);
+    assert_eq!(h.stage.app.encode_progress(), Encoding::Idle);
     assert_eq!(h.stage.app.state.tracks.len(), tracks_before);
     assert!(h.stage.app.state.tracks[0].copy);
     assert!(
         h.stage
             .app
-            .message
-            .as_deref()
+            .message()
             .is_some_and(|m| m.contains("injected encode failure")),
         "expected failure reason, got {:?}",
-        h.stage.app.message
+        h.stage.app.message()
     );
 }
 
@@ -340,8 +336,8 @@ fn abort_inflight_encode_then_start_second_encode_succeeds() {
     // Pressing Encode while active sends Request::AbortEncode.
     h.act(Action::Encode);
     h.settle("encode aborted");
-    assert_eq!(h.stage.app.encoding, Encoding::Idle);
-    assert_eq!(h.stage.app.message.as_deref(), Some("re-encoding stopped"));
+    assert_eq!(h.stage.app.encode_progress(), Encoding::Idle);
+    assert_eq!(h.stage.app.message(), Some("re-encoding stopped"));
     assert!(
         h.stage
             .app

@@ -48,6 +48,17 @@ pub struct Pending {
     pub in_fallback_dir: bool,
 }
 
+/// Active re-encode job paired with its live progress and pace.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) enum ActiveEncode {
+    #[default]
+    Idle,
+    Running {
+        pending: Pending,
+        progress: Encoding,
+    },
+}
+
 /// Current encoder sidecar progress and pacing state.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Encoding {
@@ -567,20 +578,42 @@ impl App {
         }
     }
 
+    pub fn encode_progress(&self) -> Encoding {
+        match &self.active_encode {
+            ActiveEncode::Idle => Encoding::Idle,
+            ActiveEncode::Running { progress, .. } => *progress,
+        }
+    }
+
     pub fn pending_encode(&self) -> Option<&Pending> {
-        self.pending_encode.as_ref()
+        match &self.active_encode {
+            ActiveEncode::Idle => None,
+            ActiveEncode::Running { pending, .. } => Some(pending),
+        }
     }
 
-    pub fn expect_encode(&mut self, track: String, output: String, in_fallback_dir: bool) {
-        self.pending_encode = Some(Pending {
-            track,
-            output,
-            in_fallback_dir,
-        });
+    pub fn start_encode(&mut self, track: String, output: String, in_fallback_dir: bool) {
+        self.active_encode = ActiveEncode::Running {
+            pending: Pending {
+                track,
+                output,
+                in_fallback_dir,
+            },
+            progress: Encoding::Idle.at(None),
+        };
     }
 
-    pub fn took_encode(&mut self) -> Option<Pending> {
-        self.pending_encode.take()
+    pub fn note_encode_progress(&mut self, percent: Option<u8>) {
+        if let ActiveEncode::Running { progress, .. } = &mut self.active_encode {
+            *progress = progress.at(percent);
+        }
+    }
+
+    pub fn finish_encode(&mut self) -> Option<Pending> {
+        match std::mem::take(&mut self.active_encode) {
+            ActiveEncode::Idle => None,
+            ActiveEncode::Running { pending, .. } => Some(pending),
+        }
     }
 
     pub fn encoded(&mut self, made: String, from: String) {
@@ -670,7 +703,7 @@ impl App {
         self.mode.encoding()?;
         let action = find_surface_action(ENCODE_KEYS, key, modifiers, |_| true)?;
 
-        self.message = None;
+        self.clear_message();
 
         match action {
             EncodeAction::Move(down) => {
@@ -844,11 +877,10 @@ mod tests {
             "and does not open a box with nothing in it"
         );
         assert!(
-            app.message
-                .as_deref()
+            app.message()
                 .is_some_and(|text| text.contains("ffmpeg")),
             "it explains: {:?}",
-            app.message
+            app.notice()
         );
     }
 
@@ -1155,10 +1187,8 @@ mod tests {
         );
 
         // But stopping one is about the *job*, not about a row, so it works from wherever you are -- and the gate above sits before the arm that answers for it, which is what made this worth a test.
-        app.encoding = Encoding::Running {
-            percent: Some(20),
-            pace: crate::pace::Pace::began_ms_ago(1_000),
-        };
+        app.start_encode("t0".into(), "/tmp/out.mka".into(), false);
+        app.note_encode_progress(Some(20));
 
         for pane in [Focus::Tracks, Focus::Files, Focus::Properties] {
             app.look_at(pane);
@@ -1177,10 +1207,10 @@ mod tests {
 
         let mut app = at_audio(ffmpeg());
         app.open_encode(five_one());
-        app.message = Some("the encoder refused: no such codec".to_owned());
+        app.set_error("the encoder refused: no such codec".to_owned());
 
         app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
-        assert_eq!(app.message, None, "the stale error survived a keystroke");
+        assert_eq!(app.notice(), None, "the stale error survived a keystroke");
     }
 
     #[test]
@@ -1234,13 +1264,14 @@ mod tests {
         assert!(!Encoding::Idle.running());
 
         // And the key that stops one is live in both.
-        for state in [Encoding::Idle.at(None), Encoding::Idle.at(Some(40))] {
+        for pct in [None, Some(40)] {
             let mut app = at_audio(ffmpeg());
-            app.encoding = state;
+            app.start_encode("t0".into(), "/tmp/out.mka".into(), false);
+            app.note_encode_progress(pct);
             assert_eq!(
                 app.effect_of(Action::Encode),
                 Effect::Ask(Request::AbortEncode),
-                "{state:?}"
+                "{pct:?}"
             );
         }
     }

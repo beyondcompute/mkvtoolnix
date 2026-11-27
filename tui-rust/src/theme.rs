@@ -602,7 +602,6 @@ impl Theme {
 
 /// Guard that ensures raw mode is disabled when dropped, even on panic or early return.
 #[cfg(unix)]
-#[cfg(unix)]
 struct TtyRawGuard {
     fd: libc::c_int,
     original: libc::termios,
