@@ -53,19 +53,9 @@ fn setup_profile_env(base_scratch: &Path, name: &str) -> (PathBuf, PathBuf, Path
 }
 
 fn connect_core(base_scratch: &Path) -> Option<Client> {
-    let binary = common::core_binary()?;
-    let (scratch, qt_home, config) = setup_profile_env(base_scratch, "core");
-    let scratch_str = scratch.to_str().unwrap();
-    let qt_home_str = qt_home.to_str().unwrap();
-    let config_str = config.to_str().unwrap();
-    let env = [
-        ("MTXCORE_TEST_MODE", "1"),
-        ("CFFIXED_USER_HOME", qt_home_str),
-        ("XDG_CACHE_HOME", qt_home_str),
-        ("MKVTOOLNIX_GUI_STATE_DIR", scratch_str),
-        ("MKVTOOLNIX_GUI_CONFIG_FILE", config_str),
-    ];
-    Some(Client::spawn(&binary, &env, &scratch).expect("mkvtoolnix-core should start"))
+    let scratch = base_scratch.join("core");
+    std::fs::create_dir_all(&scratch).expect("create core scratch dir");
+    common::connect_core_with_profile(&scratch, Some(&default_ini_path()))
 }
 
 struct HarnessSession {
@@ -210,10 +200,6 @@ struct Fixtures {
     work_dir: PathBuf,
 }
 
-fn write_srt(path: &Path) {
-    std::fs::write(path, "1\n00:00:01,000 --> 00:00:04,000\nText\n\n").expect("write srt");
-}
-
 fn build_mkv_fixture(mkvmerge: &Path, dir: &Path, name: &str) -> String {
     let base = name.trim_end_matches(".mkv");
     let video = common::repo_root().join("tests/corpus/fixtures/bitdepth-avc-8.h264");
@@ -244,28 +230,23 @@ fn build_mkv_fixture(mkvmerge: &Path, dir: &Path, name: &str) -> String {
     std::fs::write(&att_path, "deterministic embedded attachment\n").expect("write attachment");
 
     let out_path = dir.join(name);
-    let out = Command::new(mkvmerge)
-        .arg("-q")
-        .arg("-o")
-        .arg(&out_path)
-        .arg(&video)
-        .arg(&wav_path)
-        .arg("--chapters")
-        .arg(&chap_path)
-        .arg("--global-tags")
-        .arg(&tags_path)
-        .arg("--attach-file")
-        .arg(&att_path)
-        .arg("--attachment-name")
-        .arg("attachment.txt")
-        .arg("--attachment-mime-type")
-        .arg("text/plain")
-        .output()
-        .expect("run mkvmerge for fixture");
-    assert!(
-        out.status.success(),
-        "mkvmerge fixture build failed for {name}: {}",
-        String::from_utf8_lossy(&out.stderr)
+    common::run_mkvmerge(
+        mkvmerge,
+        &out_path,
+        &[
+            video.to_str().unwrap(),
+            wav_path.to_str().unwrap(),
+            "--chapters",
+            chap_path.to_str().unwrap(),
+            "--global-tags",
+            tags_path.to_str().unwrap(),
+            "--attach-file",
+            att_path.to_str().unwrap(),
+            "--attachment-name",
+            "attachment.txt",
+            "--attachment-mime-type",
+            "text/plain",
+        ],
     );
     out_path.to_string_lossy().into_owned()
 }
@@ -278,30 +259,28 @@ fn build_fixtures() -> Option<Fixtures> {
     std::fs::create_dir_all(&fixtures_dir).expect("create media dir");
     std::fs::create_dir_all(&work_dir).expect("create work dir");
 
-    let mut media = Vec::new();
-    media.push(build_mkv_fixture(&mkvmerge, &fixtures_dir, "Multi.mkv"));
-    media.push(build_mkv_fixture(&mkvmerge, &fixtures_dir, "Other.mkv"));
-
-    for wav_name in ["Clip.001.wav", "Clip.002.wav", "Clip.003.wav", "Show.eng.wav"] {
+    let mut media = vec![
+        build_mkv_fixture(&mkvmerge, &fixtures_dir, "Multi.mkv"),
+        build_mkv_fixture(&mkvmerge, &fixtures_dir, "Other.mkv"),
+    ];
+    for wav_name in ["Clip.001.wav", "Clip.002.wav", "Clip.003.wav"] {
         let p = fixtures_dir.join(wav_name);
         common::write_wav(&p, 4800);
         media.push(p.to_string_lossy().into_owned());
     }
-    // Reorder so indexes match doc comment cleanly:
-    // 0: Multi.mkv, 1: Other.mkv, 2: Clip.001, 3: Clip.002, 4: Clip.003,
-    // 5: Sub.001, 6: Sub.002, 7: Show.eng.wav, 8: Show.ger.srt, 9: Alpha.ger.srt
-    let show_wav = media.pop().expect("Show.eng.wav");
-
-    for srt_name in ["Sub.001.srt", "Sub.002.srt", "Show.ger.srt", "Alpha.ger.srt"] {
+    for srt_name in ["Sub.001.srt", "Sub.002.srt"] {
         let p = fixtures_dir.join(srt_name);
-        write_srt(&p);
+        common::write_srt(&p);
         media.push(p.to_string_lossy().into_owned());
     }
-    let alpha_srt = media.pop().expect("Alpha.ger.srt");
-    let show_srt = media.pop().expect("Show.ger.srt");
-    media.push(show_wav);
-    media.push(show_srt);
-    media.push(alpha_srt);
+    let show_wav = fixtures_dir.join("Show.eng.wav");
+    common::write_wav(&show_wav, 4800);
+    media.push(show_wav.to_string_lossy().into_owned());
+    for srt_name in ["Show.ger.srt", "Alpha.ger.srt"] {
+        let p = fixtures_dir.join(srt_name);
+        common::write_srt(&p);
+        media.push(p.to_string_lossy().into_owned());
+    }
 
     Some(Fixtures {
         _dir: dir,

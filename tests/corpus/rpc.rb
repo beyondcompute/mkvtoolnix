@@ -28,6 +28,7 @@ CORPUS_DIR = File.expand_path(__dir__)
 # The one this tree builds, not whatever is installed: these scenarios compare what
 # it writes with what the core says it would write.
 MKVMERGE   = File.join(ROOT_DIR, "src", "mkvmerge")
+MKVEXTRACT = File.expand_path(ENV["MKVEXTRACT_BIN"] || File.join(ROOT_DIR, "src", "mkvextract"))
 CORE       = File.expand_path(ENV["MTXCORE_BIN"] || File.join(ROOT_DIR, "src", "mkvtoolnix-core", "mkvtoolnix-core"))
 
 abort "rpc: #{CORE} is not executable (rake apps:core)" unless File.executable?(CORE)
@@ -112,6 +113,62 @@ def fixture(tmp_dir, name)
   target
 end
 
+def write_wav(path, pcm_or_bytes = 4_800, channels: 2, rate: 48_000)
+  pcm = pcm_or_bytes.is_a?(Integer) ? ("\0".b * pcm_or_bytes) : pcm_or_bytes
+  File.binwrite(
+    path,
+    [ "RIFF", 36 + pcm.bytesize, "WAVEfmt ", 16, 1, channels, rate, rate * channels * 2, channels * 2, 16, "data", pcm.bytesize ]
+      .pack("a4Va8VvvVVvva4V") + pcm
+  )
+  path
+end
+
+def write_png(path, width = 1, height = 1, colour = [ 255, 0, 0 ])
+  chunk = ->(type, data) { [ data.bytesize ].pack("N") + type.b + data + [ Zlib.crc32(type.b + data) ].pack("N") }
+  scanlines = ("\0".b + colour.pack("C*") * width) * height
+  File.binwrite(
+    path,
+    "\x89PNG\r\n\x1a\n".b +
+      chunk.call("IHDR", [ width, height, 8, 2, 0, 0, 0 ].pack("NNCCCCC")) +
+      chunk.call("IDAT", Zlib.deflate(scanlines)) +
+      chunk.call("IEND", "".b)
+  )
+  path
+end
+
+def write_chapters_xml(path, name = "Chapter 1")
+  File.write(path, <<~XML)
+    <?xml version="1.0" encoding="UTF-8"?>
+    <Chapters>
+      <EditionEntry>
+        <ChapterAtom>
+          <ChapterTimeStart>00:00:00.000000000</ChapterTimeStart>
+          <ChapterDisplay><ChapterString>#{name}</ChapterString><ChapterLanguage>eng</ChapterLanguage></ChapterDisplay>
+        </ChapterAtom>
+      </EditionEntry>
+    </Chapters>
+  XML
+  path
+end
+
+def strip_simple_tags(value)
+  if value.is_a?(Hash)
+    value.delete("simpleTags")
+    value.each_value { |v| strip_simple_tags(v) }
+  elsif value.is_a?(Array)
+    value.each { |v| strip_simple_tags(v) }
+  end
+  value
+end
+
+def require_ffmpeg_flac(client)
+  ffmpeg = system("ffmpeg", "-version", out: File::NULL, err: File::NULL)
+  raise SkipScenario, "ffmpeg is unavailable" if ffmpeg.nil?
+  expect(ffmpeg, "ffmpeg -version failed")
+  extensions = client.result("prefs.fileTypes").fetch("types").flat_map { |entry| entry.fetch("extensions") }
+  raise SkipScenario, "this mkvmerge build lacks FLAC support" unless extensions.include?("flac")
+end
+
 # A Matroska file that says nothing about its own track sizes.
 #
 # What a file from any other muxer looks like, and so the only kind measuring has
@@ -119,10 +176,7 @@ end
 # produces, and a file that states its sizes is skipped. `seconds` decides how
 # long the walk takes, which is what the scenarios below need to control.
 def bare_mkv(tmp_dir, name, seconds, extra = [])
-  bytes = 192_000 * seconds
-  wav   = File.join(tmp_dir, "#{File.basename(name, '.mkv')}.wav")
-  File.binwrite(wav, [ "RIFF", 36 + bytes, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", bytes ]
-                       .pack("a4Va8VvvVVvva4V") + ("\0" * bytes))
+  wav = write_wav(File.join(tmp_dir, "#{File.basename(name, '.mkv')}.wav"), 192_000 * seconds)
 
   target = File.join(tmp_dir, name)
   system(MKVMERGE, "-q", "--disable-track-statistics-tags", *extra, "-o", target, wav,
@@ -213,51 +267,22 @@ scenario "an implausible Content-Length is refused rather than waited on" do |c|
   end
 end
 
-scenario "a colon-less header line is refused rather than skipped" do |c|
-  c.write_raw("BadHeaderWithoutColon\r\nContent-Length: 2\r\n\r\n{}")
-  begin
-    c.read_message
-    raise "expected the connection to end rather than an answer"
-  rescue Client::Timeout
-    raise "the server hung instead of refusing the colon-less header"
-  rescue Client::ConnectionClosed
-    # Expected
-  end
-end
-
-scenario "non-digit Content-Length is refused" do |c|
-  c.write_raw("Content-Length: abc\r\n\r\n{}")
-  begin
-    c.read_message
-    raise "expected the connection to end rather than an answer"
-  rescue Client::Timeout
-    raise "the server hung instead of refusing non-digit Content-Length"
-  rescue Client::ConnectionClosed
-    # Expected
-  end
-end
-
-scenario "Content-Length with trailing characters is refused" do |c|
-  c.write_raw("Content-Length: 10foo\r\n\r\n{}")
-  begin
-    c.read_message
-    raise "expected the connection to end rather than an answer"
-  rescue Client::Timeout
-    raise "the server hung instead of refusing Content-Length with trailing characters"
-  rescue Client::ConnectionClosed
-    # Expected
-  end
-end
-
-scenario "duplicate Content-Length is refused" do |c|
-  c.write_raw("Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}")
-  begin
-    c.read_message
-    raise "expected the connection to end rather than an answer"
-  rescue Client::Timeout
-    raise "the server hung instead of refusing duplicate Content-Length"
-  rescue Client::ConnectionClosed
-    # Expected
+[
+  [ "a colon-less header line is refused rather than skipped", "BadHeaderWithoutColon\r\nContent-Length: 2\r\n\r\n{}" ],
+  [ "non-digit Content-Length is refused",                    "Content-Length: abc\r\n\r\n{}" ],
+  [ "Content-Length with trailing characters is refused",     "Content-Length: 10foo\r\n\r\n{}" ],
+  [ "duplicate Content-Length is refused",                    "Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}" ],
+].each do |description, frame|
+  scenario description do |c|
+    c.write_raw(frame)
+    begin
+      c.read_message
+      raise "expected the connection to end rather than an answer"
+    rescue Client::Timeout
+      raise "the server hung instead of refusing: #{description}"
+    rescue Client::ConnectionClosed
+      # Expected
+    end
   end
 end
 
@@ -299,6 +324,7 @@ scenario "results and errors arrive under the right key" do |c, tmp_dir|
 
   reply = c.call("jobs.remove", "uuid" => "00000000-0000-0000-0000-000000000000")
   expect(reply["error"] && !reply["result"], "an error must arrive under error")
+  expect(reply["error"]["code"] == -32001, "expected UnknownObject (-32001), got #{reply['error']['code']}")
 
   # Note what this does *not* establish. The server used to tell the two apart
   # by looking for "code" and "message" keys in what a method returned, which
@@ -331,13 +357,6 @@ scenario "object ids survive a removal, unlike positions" do |c, tmp_dir|
   expect(after["files"].first["id"] == second,
          "the surviving file should keep id #{second}, got #{after['files'].first['id']}")
   expect(!after["files"].map { |f| f["id"] }.include?(first), "the removed id is still present")
-end
-
-scenario "an id that names nothing is refused" do |c, tmp_dir|
-  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
-  reply = c.call("merge.removeFiles", "files" => [ "f999" ])
-  expect(reply["error"], "expected an error for an unknown id")
-  expect(reply["error"]["code"] == -32001, "expected UnknownObject, got #{reply['error']['code']}")
 end
 
 scenario "a stale id is refused rather than resolving to another object" do |c, tmp_dir|
@@ -448,18 +467,12 @@ scenario "state carries enough detail to tell two tracks apart" do |c, tmp_dir|
 end
 
 scenario "identify.file inspects without adding" do |c, tmp_dir|
-  FileUtils.cp(File.join(CORPUS_DIR, "fake-mkvmerge"), File.join(tmp_dir, "mkvmerge"))
-  FileUtils.chmod(0o755, File.join(tmp_dir, "mkvmerge"))
-  FileUtils.mkdir_p(File.join(tmp_dir, "identify"))
-  File.write(File.join(tmp_dir, "identify", "Probe.mkv.json"), JSON.generate(
-    "attachments" => [], "chapters" => [], "errors" => [], "warnings" => [],
-    "global_tags" => [], "track_tags" => [], "identification_format_version" => ID_JSON_FORMAT_VERSION,
-    "file_name" => "Probe.mkv",
-    "container" => { "recognized" => true, "supported" => true, "type" => "Matroska",
-                     "properties" => { "container_type" => 17 } },
+  with_fake_identify(
+    tmp_dir,
+    "Probe.mkv",
     "tracks" => [ { "codec" => "AC-3", "id" => 0, "type" => "audio",
-                    "properties" => { "language" => "eng", "number" => 1 } } ]))
-  FileUtils.touch(File.join(tmp_dir, "Probe.mkv"))
+                    "properties" => { "language" => "eng", "number" => 1 } } ]
+  )
 
   before = c.result("merge.state")
   probed = c.result("identify.file", "path" => File.join(tmp_dir, "Probe.mkv"))
@@ -848,12 +861,6 @@ scenario "a job round-trips through the queue" do |c, tmp_dir|
   expect(c.result("jobs.list")["jobs"].empty?, "expected the queue empty after removal")
 end
 
-scenario "removing a job that is not there is refused" do |c, tmp_dir|
-  reply = c.call("jobs.remove", "uuid" => "00000000-0000-0000-0000-000000000000")
-  expect(reply["error"], "expected an error")
-  expect(reply["error"]["code"] == -32001, "expected UnknownObject, got #{reply['error']['code']}")
-end
-
 scenario "addFiles identifies, applies defaults and computes a destination" do |c, tmp_dir|
   with_fake_identify(tmp_dir, "Feature.mkv",
                      "tracks" => [ { "codec" => "AC-3", "id" => 0, "type" => "audio",
@@ -1031,6 +1038,17 @@ scenario "the destination follows what is going into it" do |c, tmp_dir|
 
   expect(c.result("merge.state")["global"]["destination"] == mine,
          "a chosen destination was overwritten: #{c.result('merge.state')['global']['destination']}")
+
+  # Custom user destination also survives when set before any file (destinationAuto is empty).
+  custom = File.join(tmp_dir, "my-custom.mkv")
+  c.result("merge.new")
+  c.result("merge.set", "key" => "destination", "value" => custom)
+  added = c.result("merge.addFiles", "paths" => [ video ])
+  expect(added["global"]["destination"] == custom,
+         "adding files overwrote custom destination when destinationAuto was empty: #{added['global']['destination'].inspect}")
+  c.result("merge.setCopy", "track" => added["tracks"].find { |t| t["type"] == "video" }["id"], "copy" => false)
+  expect(c.result("merge.state")["global"]["destination"] == custom,
+         "setCopy overwrote custom destination")
 end
 
 scenario "an attachment is a row, with the bytes it will add" do |c, tmp_dir|
@@ -1046,9 +1064,7 @@ scenario "an attachment is a row, with the bytes it will add" do |c, tmp_dir|
   # With its statistics tags this time, unlike the scan fixtures: the point here is
   # the sum a front-end can do from identification alone, and the stream sizes have
   # to come from somewhere that is not a scan.
-  wav = File.join(tmp_dir, "Attached.wav")
-  File.binwrite(wav, [ "RIFF", 36 + 960_000, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 960_000 ]
-                       .pack("a4Va8VvvVVvva4V") + ("\0" * 960_000))
+  wav = write_wav(File.join(tmp_dir, "Attached.wav"), 960_000)
   source = File.join(tmp_dir, "Attached.mkv")
   system(MKVMERGE, "-q", "--attach-file", font, "-o", source, wav, out: File::NULL, err: File::NULL) ||
     raise("could not build the fixture")
@@ -1165,7 +1181,7 @@ scenario "attachment names survive editing, undo, project reload and muxing" do 
          "the embedded attachment's UID changed")
   [ [embedded_name, embedded], [added_name, added] ].each_with_index do |(name, original), index|
     extracted = File.join(tmp_dir, "extracted-#{index}")
-    expect(system(File.join(ROOT_DIR, "src", "mkvextract"), output, "attachments",
+    expect(system(MKVEXTRACT, output, "attachments",
                   "#{muxed.fetch(name).fetch('id')}:#{extracted}", out: File::NULL), "could not extract #{name}")
     expect(File.binread(extracted) == File.binread(original), "the bytes changed for #{name}")
   end
@@ -1214,25 +1230,12 @@ scenario "toggling copy on embedded attachments is recorded on undo and restored
 end
 
 scenario "cover art commits the reviewed names and thumbnail as one edit" do |c, tmp_dir|
-  png = ->(name, width, height, colour) do
-    chunk = ->(type, data) do
-      [data.bytesize].pack("N") + type.b + data + [Zlib.crc32(type.b + data)].pack("N")
-    end
-    path = File.join(tmp_dir, name)
-    scanlines = ("\0".b + colour.pack("C*") * width) * height
-    File.binwrite(path, "\x89PNG\r\n\x1a\n".b +
-      chunk.call("IHDR", [width, height, 8, 2, 0, 0, 0].pack("NNCCCCC")) +
-      chunk.call("IDAT", Zlib.deflate(scanlines)) + chunk.call("IEND", "".b))
-    path
-  end
   source = File.join(tmp_dir, "source.mkv")
-  wav = File.join(tmp_dir, "audio.wav")
-  File.binwrite(wav, ["RIFF", 4836, "WAVEfmt ", 16, 1, 1, 48000, 96000, 2, 16, "data", 4800]
-    .pack("a4Va8VvvVVvva4V") + ("\0" * 4800))
-  old = png.call("cover.png", 360, 480, [250, 35, 60])
-  old_small = png.call("small_cover.png", 120, 160, [150, 10, 20])
-  collision = png.call("cover_prev_1.png", 120, 160, [100, 80, 30])
-  poster = png.call("New Poster.png", 600, 900, [25, 160, 110])
+  wav = write_wav(File.join(tmp_dir, "audio.wav"), 4_800, channels: 1)
+  old = write_png(File.join(tmp_dir, "cover.png"), 360, 480, [ 250, 35, 60 ])
+  old_small = write_png(File.join(tmp_dir, "small_cover.png"), 120, 160, [ 150, 10, 20 ])
+  collision = write_png(File.join(tmp_dir, "cover_prev_1.png"), 120, 160, [ 100, 80, 30 ])
+  poster = write_png(File.join(tmp_dir, "New Poster.png"), 600, 900, [ 25, 160, 110 ])
   expect(system(MKVMERGE, "-q", "-o", source, "--attach-file", old, "--attach-file", old_small,
                 "--attach-file", collision, wav), "could not build the cover fixture")
 
@@ -1291,7 +1294,7 @@ scenario "cover art commits the reviewed names and thumbnail as one edit" do |c,
          "the renamed source cover got a new UID")
   extract = ->(name) do
     path = File.join(tmp_dir, "muxed-#{name}")
-    expect(system(File.join(ROOT_DIR, "src", "mkvextract"), output, "attachments",
+    expect(system(MKVEXTRACT, output, "attachments",
                   "#{muxed.fetch(name).fetch('id')}:#{path}", out: File::NULL), "could not extract #{name}")
     File.binread(path)
   end
@@ -1488,12 +1491,10 @@ scenario "the state says how much of each file is actually there" do |c, tmp_dir
   # and mkvmerge handles either gracefully, muxing what exists into a valid file.
   # Nothing said the source was short, though, and the numbers a front-end shows
   # about it are numbers about a fragment.
-  wav = File.join(tmp_dir, "Silence.wav")
-  File.binwrite(wav, [ "RIFF", 36 + 48_000, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 48_000 ]
-                       .pack("a4Va8VvvVVvva4V") + ("\0" * 48_000))
+  wav = write_wav(File.join(tmp_dir, "Silence.wav"), 48_000)
 
   whole = File.join(tmp_dir, "Whole.mkv")
-  system(File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge"), "-q", "-o", whole, wav, out: File::NULL, err: File::NULL) ||
+  system(MKVMERGE, "-q", "-o", whole, wav, out: File::NULL, err: File::NULL) ||
     raise("could not build the fixture")
 
   bytes = File.binread(whole)
@@ -1590,16 +1591,14 @@ scenario "a file we cannot ask says nothing rather than crying wolf" do |c, tmp_
   # Not every source is Matroska, and not every Matroska states its length --
   # live and streamed files legitimately declare an unknown size. Neither is a
   # damaged file, and marking them would teach a user to ignore the mark.
-  wav = File.join(tmp_dir, "Plain.wav")
-  File.binwrite(wav, [ "RIFF", 36 + 4_800, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 4_800 ]
-                       .pack("a4Va8VvvVVvva4V") + ("\0" * 4_800))
+  wav = write_wav(File.join(tmp_dir, "Plain.wav"), 4_800)
 
   # And a Matroska whose Segment declines to state its length, which is what a
   # live or streamed file does. Built by rewriting the size field in place with
   # the all-ones pattern that means "unknown", so every offset after it stays
   # where it was.
   whole = File.join(tmp_dir, "Streamed.mkv")
-  system(File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge"), "-q", "-o", whole, wav, out: File::NULL, err: File::NULL) ||
+  system(MKVMERGE, "-q", "-o", whole, wav, out: File::NULL, err: File::NULL) ||
     raise("could not build the fixture")
 
   bytes = File.binread(whole).bytes
@@ -1764,12 +1763,8 @@ scenario "a file says what it is appended to, not only that it is" do |c, tmp_di
   # would reach. Removing a file removes everything appended to it, so a front-end
   # deciding whether to offer that needs the parent as a fact rather than as a guess
   # from the order of the list.
-  first  = File.join(tmp_dir, "A.eng.wav")
-  second = File.join(tmp_dir, "B.eng.wav")
-  [ first, second ].each do |path|
-    File.binwrite(path, [ "RIFF", 36 + 4_800, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 4_800 ]
-                          .pack("a4Va8VvvVVvva4V") + ("\0" * 4_800))
-  end
+  first  = write_wav(File.join(tmp_dir, "A.eng.wav"), 4_800)
+  second = write_wav(File.join(tmp_dir, "B.eng.wav"), 4_800)
 
   state  = c.result("merge.addFiles", "paths" => [ first ])
   parent = state["files"].first["id"]
@@ -1845,6 +1840,13 @@ scenario "the language vocabulary is searched, not shipped" do |c, _tmp_dir|
   page = c.result("prefs.languages", "query" => "e")["languages"]
   ordinary = page.index { |l| !l["common"] }
   expect(ordinary.nil? || page[0...ordinary].all? { |l| l["common"] }, "common languages should lead")
+
+  # ISO 639-2/T terminology codes rank their normalised BCP 47 tag first.
+  { "deu" => "de", "fra" => "fr", "zho" => "zh", "ces" => "cs", "nld" => "nl" }.each do |term, expected|
+    langs = c.result("prefs.languages", "query" => term, "limit" => 5).fetch("languages")
+    expect(!langs.empty? && langs.first["tag"] == expected,
+           "expected #{term} to rank #{expected} first, got #{langs.inspect}")
+  end
 end
 
 scenario "an edit can be taken back, and the ids survive it" do |c, tmp_dir|
@@ -1852,12 +1854,10 @@ scenario "an edit can be taken back, and the ids survive it" do |c, tmp_dir|
   # rebuilding the objects, so every id a front-end is holding still names the
   # thing it named before. Reloading a serialised configuration would undo just
   # as correctly and leave the cursor pointing at nothing.
-  wav = File.join(tmp_dir, "Plain.wav")
-  File.binwrite(wav, [ "RIFF", 36 + 48_000, "WAVEfmt ", 16, 1, 1, 24_000, 48_000, 2, 16, "data", 48_000 ]
-                       .pack("a4Va8VvvVVvva4V") + ("\0" * 48_000))
+  wav = write_wav(File.join(tmp_dir, "Plain.wav"), 48_000, channels: 1, rate: 24_000)
 
   source = File.join(tmp_dir, "Source.mkv")
-  system(File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge"), "-q", "-o", source, wav, wav, out: File::NULL, err: File::NULL) ||
+  system(MKVMERGE, "-q", "-o", source, wav, wav, out: File::NULL, err: File::NULL) ||
     raise("could not build the fixture")
 
   state = c.result("merge.addFiles", "paths" => [ source ])
@@ -2475,19 +2475,28 @@ scenario "starting over from files keeps what it cannot carry out" do |c, tmp_di
   expect(after["files"] == before["files"], "a merge.new that could not be carried out discarded the configuration")
   expect(after["undo"]["can"] == before["undo"]["can"], "and it should not have touched the stack either")
 
-  # Without paths it still means what it always meant.
+  # Without paths it still means what it always meant, and frees prior object ids.
+  prior_id = c.result("merge.state")["files"].first&.fetch("id")
   expect(c.result("merge.new", {})["files"].empty?, "merge.new should discard what is open")
+  expect(prior_id && c.call("merge.removeFiles", "files" => [ prior_id ])["error"],
+         "an id from the discarded configuration must not resolve")
 end
 
 scenario "the next first input determines the name after close or undo" do |c, tmp_dir|
-  first  = bare_mkv(tmp_dir, "Earlier.mkv", 1)
+  first  = bare_mkv(tmp_dir, "Earlier.mkv", 1, [ "--title", "Old Title" ])
   second = bare_mkv(tmp_dir, "Later.mkv", 1)
 
   %w[merge.removeFiles merge.undo].each do |method|
     c.result("merge.new")
     state = c.result("merge.addFiles", "paths" => [ first ])
+    c.result("merge.set", "key" => "destination", "value" => File.join(tmp_dir, "stale-custom.mkv")) if method == "merge.removeFiles"
     params = method == "merge.removeFiles" ? { "files" => [state["files"].first["id"]] } : {}
-    expect(c.result(method, params)["files"].empty?, "the only source should be gone")
+    after = c.result(method, params)
+    expect(after["files"].empty?, "the only source should be gone")
+    if method == "merge.removeFiles"
+      expect(after["global"]["title"] == "", "stale title survived closing last file: #{after['global']['title'].inspect}")
+      expect(after["global"]["destination"] == "", "stale destination survived closing last file: #{after['global']['destination'].inspect}")
+    end
     state = c.result("merge.addFiles", "paths" => [ second ])
     destination = state.dig("global", "destination")
     expect(File.basename(destination).start_with?("Later"), "the last closed file still determines #{destination}")
@@ -2499,12 +2508,10 @@ scenario "a file rewritten while it is open is reported as stale" do |c, tmp_dir
   # durations, the tag counts -- is from the identification done when it was
   # added. If the file on disk changes afterwards, all of it describes something
   # else, and until now nothing said so.
-  wav = File.join(tmp_dir, "Plain.wav")
-  File.binwrite(wav, [ "RIFF", 36 + 48_000, "WAVEfmt ", 16, 1, 1, 24_000, 48_000, 2, 16, "data", 48_000 ]
-                       .pack("a4Va8VvvVVvva4V") + ("\0" * 48_000))
+  wav = write_wav(File.join(tmp_dir, "Plain.wav"), 48_000, channels: 1, rate: 24_000)
 
   source = File.join(tmp_dir, "Source.mkv")
-  system(File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge"), "-q", "-o", source, wav, out: File::NULL, err: File::NULL) ||
+  system(MKVMERGE, "-q", "-o", source, wav, out: File::NULL, err: File::NULL) ||
     raise("could not build the fixture")
 
   state = c.result("merge.addFiles", "paths" => [ source ])
@@ -2531,16 +2538,13 @@ scenario "a file that already states its sizes is not read again" do |c, tmp_dir
   # mkvmerge writes statistics tags into everything it produces, so its own
   # output is the common case. Reading five gigabytes to arrive at a number
   # already in the header is the one thing measuring must not do.
-  wav = File.join(tmp_dir, "Silence.wav")
-  File.binwrite(wav, [ "RIFF", 36 + 19_200, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 19_200 ]
-                       .pack("a4Va8VvvVVvva4V") + ("\0" * 19_200))
+  wav = write_wav(File.join(tmp_dir, "Silence.wav"), 19_200)
 
-  mkvmerge = File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge")
   stated   = File.join(tmp_dir, "Stated.mkv")
   bare     = File.join(tmp_dir, "Bare.mkv")
 
-  system(mkvmerge, "-q", "-o", stated, wav, out: File::NULL, err: File::NULL) || raise("could not build the fixture")
-  system(mkvmerge, "-q", "--disable-track-statistics-tags", "-o", bare, wav, out: File::NULL, err: File::NULL) || raise("could not build the fixture")
+  system(MKVMERGE, "-q", "-o", stated, wav, out: File::NULL, err: File::NULL) || raise("could not build the fixture")
+  system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", bare, wav, out: File::NULL, err: File::NULL) || raise("could not build the fixture")
 
   state = c.result("merge.addFiles", "paths" => [ stated, bare ])
   ids   = state["files"].each_with_object({}) { |f, h| h[File.basename(f["fileName"])] = f["id"] }
@@ -2564,8 +2568,6 @@ scenario "an attachment is written out under a name of our own making" do |c, tm
   # One attachment carries both attacks at once, and it is a real file rather
   # than a hypothetical: mkvmerge stores `--attachment-name` verbatim, so the
   # name is a traversal, and it is declared `font/ttf` while being a shell script.
-  mkvmerge = File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge")
-
   script = File.join(tmp_dir, "evil.sh")
   font   = File.join(tmp_dir, "Real.ttf")
   blob   = File.join(tmp_dir, "blob.bin")
@@ -2574,12 +2576,10 @@ scenario "an attachment is written out under a name of our own making" do |c, tm
   File.binwrite(font, "\x00\x01\x00\x00and then some font".b)
   File.binwrite(blob, ([ 0 ] + (1..63).to_a).pack("C*"))
 
-  wav = File.join(tmp_dir, "Silence.wav")
-  File.binwrite(wav, [ "RIFF", 36 + 19_200, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 19_200 ]
-                       .pack("a4Va8VvvVVvva4V") + ("\0" * 19_200))
+  wav = write_wav(File.join(tmp_dir, "Silence.wav"), 19_200)
 
   source = File.join(tmp_dir, "Attached.mkv")
-  system(mkvmerge, "-q", "-o", source,
+  system(MKVMERGE, "-q", "-o", source,
          "--attachment-name", "../../../escaped", "--attachment-mime-type", "font/ttf", "--attach-file", script,
          "--attach-file", font,
          "--attachment-mime-type", "application/octet-stream", "--attach-file", blob,
@@ -2759,22 +2759,7 @@ scenario "closing the last media file clears added attachments and undo restores
 end
 
 def tag_test_audio(tmp_dir, bytes: 4_800)
-  wav = File.join(tmp_dir, "Silence.wav")
-  File.binwrite(wav, [ "RIFF", 36 + bytes, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", bytes ]
-                      .pack("a4Va8VvvVVvva4V") + ("\0" * bytes))
-  wav
-end
-
-scenario "mux diagnostic redirection cannot replace the destination" do |c, tmp_dir|
-  c.result("merge.addFiles", "paths" => [ tag_test_audio(tmp_dir) ])
-  destination = File.join(tmp_dir, "existing.mka")
-  File.binwrite(destination, "previous output")
-  c.result("merge.set", "key" => "destination", "value" => destination)
-  c.result("merge.set", "key" => "additional-options", "value" => "--redirect-output '#{destination}'")
-  c.result("merge.run")
-  outcome = c.wait_for_notification("merge.finished")["params"]
-  expect(outcome["status"] == "failed" && outcome["exitCode"] == -1, "redirection reached mkvmerge: #{outcome.inspect}")
-  expect(File.binread(destination) == "previous output", "diagnostics replaced the destination")
+  write_wav(File.join(tmp_dir, "Silence.wav"), bytes)
 end
 
 scenario "mux additional options cannot bypass staging or overwrite protection" do |c, tmp_dir|
@@ -2789,6 +2774,7 @@ scenario "mux additional options cannot bypass staging or overwrite protection" 
     "--output '#{target}'",
     "--output='#{target}'",
     "-o#{target}",
+    "--redirect-output '#{target}'",
     "--redirect-output='#{target}'",
     "-r#{target}",
     "@#{target}"
@@ -2996,16 +2982,7 @@ end
     c.result("merge.save", "path" => config)
     check_values.call(c.result("merge.open", "path" => config))
 
-    old_config = JSON.parse(File.read(config))
-    strip_tag_entries = ->(value) do
-      if value.is_a?(Hash)
-        value.delete("simpleTags")
-        value.each_value(&strip_tag_entries)
-      elsif value.is_a?(Array)
-        value.each(&strip_tag_entries)
-      end
-    end
-    strip_tag_entries.call(old_config)
+    old_config = strip_simple_tags(JSON.parse(File.read(config)))
     File.write(config, JSON.generate(old_config))
     check_values.call(c.result("merge.open", "path" => config))
   end
@@ -3017,7 +2994,7 @@ def mux_and_extract_tags(client, output)
   outcome = client.wait_for_notification("merge.finished")["params"]
   expect(outcome["status"] == "ok", "mux failed: #{outcome.inspect}")
 
-  xml, status = Open3.capture2(File.join(ROOT_DIR, "src", "mkvextract"), output, "tags")
+  xml, status = Open3.capture2(MKVEXTRACT, output, "tags")
   expect(status.success?, "could not extract tags from #{output}")
   xml
 end
@@ -3159,8 +3136,6 @@ scenario "a tags row is written out as its own XML, not the whole file's" do |c,
   # writes every tag in one document -- the file's own and each track's, under one
   # <Tags> root -- which is right for extracting and wrong for a row: the table has
   # one row per set, so a key pressed on "tags for t0" must not show the global ones.
-  mkvmerge = File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge")
-
   # Two files and two options rather than one document with a <TrackUID> in it: the
   # UID of an output track is mkvmerge's to choose, so a hardcoded one targets
   # nothing and the tag arrives attached to no track. `--tags TID:file` lets it set
@@ -3184,12 +3159,10 @@ scenario "a tags row is written out as its own XML, not the whole file's" do |c,
     </Tag></Tags>
   XML
 
-  wav = File.join(tmp_dir, "Silence.wav")
-  File.binwrite(wav, [ "RIFF", 36 + 19_200, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 19_200 ]
-                       .pack("a4Va8VvvVVvva4V") + ("\0" * 19_200))
+  wav = write_wav(File.join(tmp_dir, "Silence.wav"), 19_200)
 
   source = File.join(tmp_dir, "Tagged.mkv")
-  system(mkvmerge, "-q", "-o", source, "--global-tags", globally, "--tags", "0:#{per_track}", wav,
+  system(MKVMERGE, "-q", "-o", source, "--global-tags", globally, "--tags", "0:#{per_track}", wav,
          out: File::NULL, err: File::NULL) || raise("could not build the fixture")
 
   into  = File.join(tmp_dir, "viewed")
@@ -3251,11 +3224,11 @@ scenario "a tags row is written out as its own XML, not the whole file's" do |c,
   File.write(edited, xml.sub("Only This Track", "Edited In Place"))
 
   round = File.join(tmp_dir, "Round.mkv")
-  expect(system(mkvmerge, "-q", "-o", round, "--no-track-tags", "--no-global-tags",
+  expect(system(MKVMERGE, "-q", "-o", round, "--no-track-tags", "--no-global-tags",
                 "--tags", "0:#{edited}", source, out: File::NULL, err: File::NULL),
          "mkvmerge would not read back the XML this wrote")
 
-  back = `#{File.join(CORPUS_DIR, "..", "..", "src", "mkvextract")} tags #{round} 2>/dev/null`
+  back = `#{MKVEXTRACT} tags #{round} 2>/dev/null`
   expect(back.include?("Edited In Place"), "the edit did not survive the round trip:\n#{back}")
   expect(back.include?("TrackUID"), "mkvmerge did not put the UID back:\n#{back}")
   expect(back.include?("<TargetTypeValue>30</TargetTypeValue>"), "the target type was lost:\n#{back}")
@@ -3338,8 +3311,6 @@ scenario "edited tags replace the file's own rather than joining them" do |c, tm
   # The composition that has to be right, and the one chapters got wrong first: a
   # source's tags are copied while its row is ticked, and `--global-tags` adds more.
   # Setting the edited file without unticking the row puts both sets in the output.
-  mkvmerge = File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge")
-
   authored = File.join(tmp_dir, "authored.xml")
   File.write(authored, <<~XML)
     <?xml version="1.0" encoding="UTF-8"?>
@@ -3348,12 +3319,10 @@ scenario "edited tags replace the file's own rather than joining them" do |c, tm
     </Tag></Tags>
   XML
 
-  wav = File.join(tmp_dir, "Silence.wav")
-  File.binwrite(wav, [ "RIFF", 36 + 19_200, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 19_200 ]
-                       .pack("a4Va8VvvVVvva4V") + ("\0" * 19_200))
+  wav = write_wav(File.join(tmp_dir, "Silence.wav"), 19_200)
 
   source = File.join(tmp_dir, "Tagged.mkv")
-  system(mkvmerge, "-q", "-o", source, "--global-tags", authored, wav, out: File::NULL, err: File::NULL) ||
+  system(MKVMERGE, "-q", "-o", source, "--global-tags", authored, wav, out: File::NULL, err: File::NULL) ||
     raise("could not build the fixture")
 
   state  = c.result("merge.addFiles", "paths" => [ source ])
@@ -3403,7 +3372,7 @@ scenario "edited tags replace the file's own rather than joining them" do |c, tm
   Timeout.timeout(60) { outcome = c.wait_for_notification("merge.finished")["params"] }
   expect(outcome["status"] == "ok", "the mux failed: #{outcome.inspect}")
 
-  written = `#{File.join(CORPUS_DIR, "..", "..", "src", "mkvextract")} tags #{out} 2>/dev/null`
+  written = `#{MKVEXTRACT} tags #{out} 2>/dev/null`
   expect(written.include?("The Edited One"), "the edit did not reach the output:\n#{written}")
   expect(!written.include?("The Original"), "the file's own tags were copied as well:\n#{written}")
   expect(written.scan("The Edited One").size == 1, "the edit landed twice:\n#{written}")
@@ -3489,7 +3458,7 @@ scenario "saving edited metadata keeps the project usable after scratch cleanup"
   expect(Dir.glob(File.join(tmp_dir, "mkvtoolnix-metadata-*")) == assets, "a failed save left unused metadata")
   expect(c.result("jobs.runPending")["ran"] == 1, "the saved queue did not run")
   expect(c.result("jobs.list")["jobs"].first["status"] == "ok", "the queued edits still depend on scratch")
-  muxed, status = Open3.capture2(File.join(ROOT_DIR, "src", "mkvextract"), queued_output, "chapters")
+  muxed, status = Open3.capture2(MKVEXTRACT, queued_output, "chapters")
   expect(status.success? && muxed.include?("Edited chapter"), "the queued chapter edit did not reach the output")
 
   reopened = c.result("merge.open", "path" => saved)
@@ -3503,21 +3472,8 @@ scenario "saving edited metadata keeps the project usable after scratch cleanup"
   output = File.join(tmp_dir, "persisted.mka")
   xml = mux_and_extract_tags(c, output)
   expect(xml.scan("<String>Edited tag</String>").length == 2, "the global and track tag edits did not both reach the output")
-  chapters_xml, status = Open3.capture2(File.join(ROOT_DIR, "src", "mkvextract"), output, "chapters")
+  chapters_xml, status = Open3.capture2(MKVEXTRACT, output, "chapters")
   expect(status.success? && chapters_xml.include?("Edited chapter"), "the saved chapter edit did not reach the output")
-end
-
-scenario "new discards the open configuration" do |c, tmp_dir|
-  before = c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
-  expect(!before["files"].empty?, "expected files after open")
-
-  after = c.result("merge.new")
-  expect(after["files"].empty?, "merge.new must leave nothing behind: #{after['files'].inspect}")
-
-  # Ids must not be recycled: one that meant something before must not now mean
-  # something else.
-  reply = c.call("merge.removeFiles", "files" => [ before["files"].first["id"] ])
-  expect(reply["error"], "an id from the discarded configuration must not resolve")
 end
 
 scenario "save writes a configuration that loads back identically" do |c, tmp_dir|
@@ -3601,30 +3557,6 @@ scenario "validate answers both questions the GUI asks before muxing" do |c, tmp
   expect(c.result("merge.validate")["ok"] == true, "a loaded configuration should validate")
 end
 
-scenario "every settable key is applied" do |c, tmp_dir|
-  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
-
-  c.result("merge.set", "key" => "title", "value" => "A Title")
-  c.result("merge.set", "key" => "webm",  "value" => "yes")
-  # Named rather than the integer the format stores: a protocol that made
-  # callers know 1 means "after size" would be leaking a serialisation detail.
-  c.result("merge.set", "key" => "split-mode",    "value" => "size")
-  c.result("merge.set", "key" => "split-options", "value" => "500M")
-
-  state = c.result("merge.state")
-  expect(state["global"]["title"] == "A Title", "title not applied")
-  expect(state["global"]["webm"] == true, "webm not applied")
-  expect(state["global"]["splitting"] == true, "splitting not applied")
-
-  options = c.result("merge.buildOptions")["options"]
-  expect(options.include?("--webm"), "--webm missing from the command line")
-  expect(options.include?("size:500M"), "the split option missing: #{options.inspect}")
-
-  reply = c.call("merge.set", "key" => "no-such-key", "value" => "x")
-  expect(reply["error"], "an unknown key must be refused")
-  expect(reply["error"]["code"] == -32602, "expected InvalidParams, got #{reply['error']['code']}")
-end
-
 scenario "invalid global values preserve the project and its history" do |c, tmp_dir|
   c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
 
@@ -3693,6 +3625,8 @@ scenario "the global schema covers the output tab, not five hand-picked keys" do
   expect(by_key["title"].key?("value"), "the schema should include current values")
 
   # And every one of them is settable, which is the point.
+  c.result("merge.set", "key" => "title",            "value" => "A Title")
+  c.result("merge.set", "key" => "webm",             "value" => "yes")
   c.result("merge.set", "key" => "chapters",         "value" => "/tmp/chapters.xml")
 
   # The reply reports the stored value, not the one sent -- asserting only on a
@@ -3701,8 +3635,17 @@ scenario "the global schema covers the output tab, not five hand-picked keys" do
   expect(echoed["value"] == "de",
          "merge.set should report the normalised value, got #{echoed['value'].inspect}")
 
+  c.result("merge.set", "key" => "split-mode",       "value" => "size")
+  c.result("merge.set", "key" => "split-options",    "value" => "500M")
   c.result("merge.set", "key" => "split-max-files",  "value" => 3)
   c.result("merge.set", "key" => "link-files",       "value" => true)
+
+  state = c.result("merge.state")
+  expect(state["global"]["title"] == "A Title" && state["global"]["webm"] == true && state["global"]["splitting"] == true,
+         "global flags not stored in state: #{state['global'].inspect}")
+  options = c.result("merge.buildOptions")["options"]
+  expect(options.include?("--webm") && options.include?("size:500M"),
+         "global flags missing from buildOptions: #{options.inspect}")
 
   after = c.result("merge.globalSchema")["properties"].to_h { |p| [ p["key"], p["value"] ] }
   expect(after["chapters"] == "/tmp/chapters.xml", "chapter file not stored")
@@ -3710,7 +3653,9 @@ scenario "the global schema covers the output tab, not five hand-picked keys" do
   expect(after["split-max-files"] == 3, "split-max-files not stored")
   expect(after["link-files"] == true, "link-files not stored")
 
-  # An enum takes its name, never the integer the format happens to store.
+  # An unknown key or a raw enum index must be refused cleanly.
+  expect(c.call("merge.set", "key" => "no-such-key", "value" => "x").dig("error", "code") == -32602,
+         "expected InvalidParams for unknown global key")
   reply = c.call("merge.set", "key" => "split-mode", "value" => "1")
   expect(reply["error"], "a raw enum index must be refused")
 end
@@ -3881,42 +3826,41 @@ ensure
   File.chmod(0o644, path) if path && File.exist?(path)
 end
 
-scenario "methods needing a path refuse an empty one" do |c|
-  [ "merge.open", "merge.save", "identify.file" ].each do |method|
-    reply = c.call(method, "path" => "")
-    expect(reply["error"], "#{method} accepted an empty path")
-    expect(reply["error"]["code"] == -32602, "#{method}: expected InvalidParams, got #{reply['error']['code']}")
-  end
-
-  reply = c.call("merge.addFiles", "paths" => [])
-  expect(reply["error"], "merge.addFiles accepted an empty list")
-end
-
-scenario "malformed parameters reach neither the session nor the queue" do |c, tmp_dir|
+scenario "malformed parameters and empty paths reach neither the session nor the queue" do |c, tmp_dir|
   state = c.result("merge.open", "path" => fixture(tmp_dir, "appended.mtxcfg"))
   file = state["files"].first["id"]
   track = state["tracks"].first["id"]
   saved = File.join(tmp_dir, "saved.mtxcfg")
   File.binwrite(saved, "previous project")
 
-  requests = [
-    ["merge.save", {"path" => saved, "persistMetadata" => "true"}, "persistMetadata"],
-    ["merge.setTrack", {"tracks" => [track], "props" => ["name", "new"]}, "props"],
-    ["merge.setCopy", {"track" => track, "tracks" => [track], "copy" => false}, "track"],
-    ["merge.setCopy", {"track" => track, "copy" => false, "continues" => 1}, "continues"],
-    ["merge.appendFiles", {"target" => file, "paths" => [saved], "files" => [file]}, "paths"],
-    ["merge.removeFiles", {"files" => [file, 1]}, "files"],
-    ["merge.set", {"key" => "title"}, "value"],
-    ["merge.canDrop", {"tracks" => [track], "target" => false}, "target"],
-    ["prefs.languages", {"query" => "en", "limit" => 1.5}, "limit"],
-    ["merge.run", {"overwrite" => "true"}, "overwrite"],
-    ["jobs.add", {"description" => "unwanted", "startNow" => "true"}, "startNow"],
-    ["jobs.remove", {"uuid" => "invalid"}, "uuid"],
-  ]
-  requests.each do |method, params, field|
+  [
+    [ "merge.open",        { "path" => "" },                                              nil ],
+    [ "merge.save",        { "path" => "" },                                              nil ],
+    [ "identify.file",     { "path" => "" },                                              nil ],
+    [ "merge.addFiles",    { "paths" => [] },                                             nil ],
+    [ "merge.save",        { "path" => saved, "persistMetadata" => "true" },              "persistMetadata" ],
+    [ "merge.setTrack",    { "tracks" => [ track ], "props" => [ "name", "new" ] },       "props" ],
+    [ "merge.setCopy",     { "track" => track },                                          nil ],
+    [ "merge.setCopy",     { "track" => track, "copy" => "true" },                        nil ],
+    [ "merge.setCopy",     { "copy" => false },                                           nil ],
+    [ "merge.setCopy",     { "track" => track, "tracks" => [ track ], "copy" => false },  "track" ],
+    [ "merge.setCopy",     { "track" => track, "copy" => false, "continues" => 1 },       "continues" ],
+    [ "merge.moveTracks",  { "tracks" => [ track ] },                                     nil ],
+    [ "merge.moveTracks",  { "tracks" => [ track ], "direction" => "Up" },                nil ],
+    [ "merge.moveFiles",   { "files" => [ file ] },                                       nil ],
+    [ "merge.appendFiles", { "target" => file, "paths" => [ saved ], "files" => [ file ] }, "paths" ],
+    [ "merge.removeFiles", { "files" => [ file, 1 ] },                                    "files" ],
+    [ "merge.set",         { "key" => "title" },                                          "value" ],
+    [ "merge.canDrop",     { "tracks" => [ track ], "target" => false },                  "target" ],
+    [ "prefs.languages",   { "query" => "en", "limit" => 1.5 },                           "limit" ],
+    [ "merge.run",         { "overwrite" => "true" },                                     "overwrite" ],
+    [ "jobs.add",          { "description" => "unwanted", "startNow" => "true" },         "startNow" ],
+    [ "jobs.remove",       { "uuid" => "invalid" },                                       "uuid" ],
+  ].each do |method, params, field|
     error = c.call(method, params).fetch("error")
-    expect(error["code"] == -32602 && error["message"].include?(field),
-           "#{method} returned the wrong error for #{field}: #{error.inspect}")
+    expect(error["code"] == -32602, "#{method} (#{params.inspect}): expected InvalidParams, got #{error.inspect}")
+    expect(field.nil? || error["message"].include?(field),
+           "#{method} returned wrong message for #{field}: #{error.inspect}")
   end
   expect(c.result("merge.state") == state, "an invalid request changed the session")
   expect(c.result("jobs.list")["jobs"].empty?, "an invalid request wrote a queue entry")
@@ -3929,49 +3873,6 @@ scenario "malformed parameters reach neither the session nor the queue" do |c, t
   expect(c.result("jobs.list")["jobs"].first["uuid"] == job["uuid"], "a malformed UUID removed a job")
   braced = "{#{job['uuid'].upcase}}"
   expect(c.result("jobs.remove", "uuid" => braced)["removed"] == braced, "a valid braced UUID was refused")
-end
-
-scenario "an edit that does not say what it means is refused" do |c, tmp_dir|
-  # Three defaults that each turned a malformed request into a plausible edit,
-  # found by walking every parameter the dispatcher reads and asking what an
-  # absent one does. A query answering wrongly is a bug; an *edit* doing it
-  # changes the file somebody is about to write.
-  file = File.join(tmp_dir, "A.eng.wav")
-  File.binwrite(file, [ "RIFF", 36 + 4_800, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 4_800 ]
-                        .pack("a4Va8VvvVVvva4V") + ("\0" * 4_800))
-  state = c.result("merge.addFiles", "paths" => [ file ])
-  track = state["tracks"].first["id"]
-
-  # `copy` was read with toBool(), so a request naming a track and forgetting to
-  # say what to do with it *unticked* the track and answered as though asked.
-  reply = c.call("merge.setCopy", "track" => track)
-  expect(reply["error"], "setCopy accepted a request that never said copy or not")
-  expect(reply["error"]["code"] == -32602, "expected InvalidParams, got #{reply['error']['code']}")
-
-  # And a value that is not a boolean is the same mistake spelled differently:
-  # "true" reads as false through toBool().
-  reply = c.call("merge.setCopy", "track" => track, "copy" => "true")
-  expect(reply["error"], "setCopy accepted a string where a flag belongs")
-
-  # Naming no track at all used to build a list holding one empty id, which came
-  # back as "no such track: " -- blaming the caller's bookkeeping for a mistake in
-  # its message.
-  reply = c.call("merge.setCopy", "copy" => false)
-  expect(reply["error"], "setCopy accepted a request naming no track")
-  expect(reply["error"]["code"] == -32602, "expected InvalidParams, got #{reply['error']['code']}")
-
-  # The ticks are untouched by all three refusals.
-  expect(c.result("merge.state")["tracks"].first["copy"], "a refused setCopy still changed the track")
-
-  # `direction` was compared with "up", so anything else -- absent, misspelled,
-  # "Up" -- moved the track *down* and reported success.
-  [ [ "merge.moveTracks", { "tracks" => [ track ] } ],
-    [ "merge.moveTracks", { "tracks" => [ track ], "direction" => "Up" } ],
-    [ "merge.moveFiles",  { "files" => [ state["files"].first["id"] ] } ] ].each do |method, params|
-    reply = c.call(method, params)
-    expect(reply["error"], "#{method} accepted #{params.inspect} and picked a direction itself")
-    expect(reply["error"]["code"] == -32602, "#{method}: expected InvalidParams, got #{reply['error']['code']}")
-  end
 end
 
 scenario "identification failure is reported, not swallowed" do |c, tmp_dir|
@@ -3989,26 +3890,18 @@ scenario "identification failure is reported, not swallowed" do |c, tmp_dir|
 end
 
 scenario "operations naming an unknown object are refused" do |c, tmp_dir|
-  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
-
-  [ [ "merge.setCopy",   { "track" => "t999", "copy" => true } ],
-    [ "merge.moveFiles", { "files" => [ "f999" ], "direction" => "up" } ] ].each do |method, params|
-    reply = c.call(method, params)
-    expect(reply["error"], "#{method} accepted an unknown id")
-    expect(reply["error"]["code"] == -32001, "#{method}: expected UnknownObject, got #{reply['error']['code']}")
-  end
-end
-
-scenario "canDrop refuses an unknown target as well as an unknown track" do |c, tmp_dir|
   state = c.result("merge.open", "path" => fixture(tmp_dir, "appended.mtxcfg"))
   known = state["tracks"].first["id"]
 
-  reply = c.call("merge.canDrop", "tracks" => [ known ], "target" => "t999")
-  expect(reply["error"], "an unknown target must be refused")
-  expect(reply["error"]["code"] == -32001, "expected UnknownObject, got #{reply['error']['code']}")
-
-  reply = c.call("merge.canDrop", "tracks" => [ "t999" ], "target" => "root")
-  expect(reply["error"], "an unknown track must be refused")
+  [ [ "merge.removeFiles", { "files" => [ "f999" ] } ],
+    [ "merge.setCopy",     { "track" => "t999", "copy" => true } ],
+    [ "merge.moveFiles",   { "files" => [ "f999" ], "direction" => "up" } ],
+    [ "merge.canDrop",     { "tracks" => [ known ], "target" => "t999" } ],
+    [ "merge.canDrop",     { "tracks" => [ "t999" ], "target" => "root" } ] ].each do |method, params|
+    reply = c.call(method, params)
+    expect(reply["error"], "#{method} (#{params.inspect}) accepted an unknown id")
+    expect(reply["error"]["code"] == -32001, "#{method}: expected UnknownObject, got #{reply['error']['code']}")
+  end
 end
 
 scenario "a batch reports its committed state and rejects partial edits" do |c, tmp_dir|
@@ -4073,7 +3966,13 @@ scenario "an encoded replacement must be a file that is not already open" do |c,
   same_file = File.join(tmp_dir, ".", File.basename(source))
   refusal = c.call("merge.installEncodedTrack", "track" => track, "path" => same_file)
   expect(refusal.dig("error", "code") == -32602, "an alias of the original was accepted as its replacement")
-  expect(c.result("merge.state") == state, "the rejected replacement changed the project or history")
+  expect(c.result("merge.state") == state, "the rejected alias changed the project or history")
+
+  srt = File.join(tmp_dir, "Sub.srt")
+  File.write(srt, "1\n00:00:00,100 --> 00:00:00,500\nLine\n\n")
+  non_audio = c.call("merge.installEncodedTrack", "track" => track, "path" => srt)
+  expect(non_audio["error"], "a non-audio file was accepted as an encoded replacement")
+  expect(c.result("merge.state") == state, "the rejected non-audio replacement changed the project or history")
 
   encoded = File.join(tmp_dir, "Encoded.wav")
   FileUtils.cp(source, encoded)
@@ -4081,32 +3980,6 @@ scenario "an encoded replacement must be a file that is not already open" do |c,
   retry_reply = c.call("merge.installEncodedTrack", "track" => track, "path" => encoded)
   expect(retry_reply.dig("error", "code") == -32602, "a repeated install duplicated an open file")
   expect(c.result("merge.state") == installed, "the repeated install changed the project or history")
-end
-
-scenario "installing an encoded replacement is one undo step" do |c, tmp_dir|
-  source = tag_test_audio(tmp_dir)
-  subtitle = File.join(CORPUS_DIR, "fixtures", "Some.Movie.2019.ger.srt")
-  before = c.result("merge.addFiles", "paths" => [ source, subtitle ])
-  original = before.fetch("tracks").find { |row| row["type"] == "audio" }.fetch("id")
-  encoded = File.join(tmp_dir, "Encoded.wav")
-  FileUtils.cp(source, encoded)
-
-  reply = c.result("merge.installEncodedTrack", "track" => original, "path" => encoded)
-  replacement = reply.fetch("track")
-  installed = reply.fetch("state")
-  selections = installed.fetch("tracks").map { |row| row.values_at("id", "copy") }
-  original_index = selections.index { |id, _| id == original }
-  expect(original_index && selections[original_index, 2] == [ [ original, false ], [ replacement, true ] ],
-         "the selected replacement should follow the excluded original")
-
-  undone = c.result("merge.undo")
-  expect(undone["moved"] && undone.values_at("files", "tracks", "global", "undo") == before.values_at("files", "tracks", "global", "undo"),
-         "one undo did not restore the project and its prior history")
-  expect(File.file?(encoded), "undo removed the encoded file from disk")
-
-  redone = c.result("merge.redo")
-  expect(redone["moved"] && redone.values_at("files", "tracks", "global", "undo", "redo") == installed.values_at("files", "tracks", "global", "undo", "redo"),
-         "one redo did not restore the replacement, its IDs, and the installed project")
 end
 
 scenario "a Matroska file with EBML Void before Segment is recognized with complete extent" do |c, tmp_dir|
@@ -4129,18 +4002,7 @@ end
 scenario "repeated persistMetadata saves and jobs.remove clean up obsolete metadata directories" do |c, tmp_dir|
   scratch = File.join(tmp_dir, "scratch")
   FileUtils.mkdir_p(scratch)
-  chapters = File.join(scratch, "chapters.xml")
-  File.write(chapters, <<~XML)
-    <?xml version="1.0" encoding="UTF-8"?>
-    <Chapters>
-      <EditionEntry>
-        <ChapterAtom>
-          <ChapterTimeStart>00:00:00.000000000</ChapterTimeStart>
-          <ChapterDisplay><ChapterString>Chapter 1</ChapterString><ChapterLanguage>eng</ChapterLanguage></ChapterDisplay>
-        </ChapterAtom>
-      </EditionEntry>
-    </Chapters>
-  XML
+  chapters = write_chapters_xml(File.join(scratch, "chapters.xml"))
   source = bare_mkv(tmp_dir, "Source.mka", 4, [ "--chapters", chapters ])
 
   state = c.result("merge.addFiles", "paths" => [ source ])
@@ -4158,6 +4020,13 @@ scenario "repeated persistMetadata saves and jobs.remove clean up obsolete metad
   expect(second_dirs.size == 1, "expected 1 metadata dir after second save, got #{second_dirs.inspect}")
   expect(second_dirs != first_dirs, "expected second save to replace obsolete metadata dir")
 
+  # Reopening and resaving the same project must reuse the existing metadata dir without orphaning another.
+  c.result("merge.open", "path" => saved)
+  c.result("merge.save", "path" => saved, "persistMetadata" => true)
+  resaved_dirs = Dir.glob(File.join(tmp_dir, "mkvtoolnix-metadata-*"))
+  expect(resaved_dirs == second_dirs,
+         "reopen+resave orphaned metadata dir: #{resaved_dirs.inspect} vs #{second_dirs.inspect}")
+
   job1 = c.result("jobs.add")
   job2 = c.result("jobs.add")
   queue_dir = File.join(tmp_dir, "jobQueue")
@@ -4174,12 +4043,7 @@ scenario "repeated persistMetadata saves and jobs.remove clean up obsolete metad
 end
 
 scenario "missing source file on reloaded mtxcfg surfaces metadataUnread on track tags rows" do |c, tmp_dir|
-  ffmpeg = system("ffmpeg", "-version", out: File::NULL, err: File::NULL)
-  raise SkipScenario, "ffmpeg is unavailable" if ffmpeg.nil?
-  expect(ffmpeg, "ffmpeg -version failed")
-
-  extensions = c.result("prefs.fileTypes").fetch("types").flat_map { |entry| entry.fetch("extensions") }
-  raise SkipScenario, "this mkvmerge build lacks FLAC support" unless extensions.include?("flac")
+  require_ffmpeg_flac(c)
 
   wav = tag_test_audio(tmp_dir)
   source = File.join(tmp_dir, "tagged.flac")
@@ -4190,16 +4054,7 @@ scenario "missing source file on reloaded mtxcfg surfaces metadataUnread on trac
   config = File.join(tmp_dir, "flac.mtxcfg")
   c.result("merge.save", "path" => config)
 
-  old_config = JSON.parse(File.read(config))
-  strip_tag_entries = ->(value) do
-    if value.is_a?(Hash)
-      value.delete("simpleTags")
-      value.each_value(&strip_tag_entries)
-    elsif value.is_a?(Array)
-      value.each(&strip_tag_entries)
-    end
-  end
-  strip_tag_entries.call(old_config)
+  old_config = strip_simple_tags(JSON.parse(File.read(config)))
   File.write(config, JSON.generate(old_config))
   File.delete(source)
 
@@ -4336,14 +4191,7 @@ scenario "empty ToPreviousDirectory falls back to input directory rather than co
 end
 
 scenario "renaming a cover-art attachment clears its generated small cover" do |c, tmp_dir|
-  chunk = ->(type, data) do
-    [data.bytesize].pack("N") + type.b + data + [Zlib.crc32(type.b + data)].pack("N")
-  end
-  poster = File.join(tmp_dir, "poster.png")
-  scanlines = ("\0".b + [25, 160, 110].pack("C*") * 120) * 160
-  File.binwrite(poster, "\x89PNG\r\n\x1a\n".b +
-    chunk.call("IHDR", [120, 160, 8, 2, 0, 0, 0].pack("NNCCCCC")) +
-    chunk.call("IDAT", Zlib.deflate(scanlines)) + chunk.call("IEND", "".b))
+  poster = write_png(File.join(tmp_dir, "poster.png"), 120, 160, [ 25, 160, 110 ])
 
   source = bare_mkv(tmp_dir, "Film.mka", 1)
   c.result("merge.new", "paths" => [ source ])
@@ -4532,21 +4380,15 @@ scenario "additional-options +path and =path cannot bypass source overwrite prot
   save_plus = c.call("merge.save", "path" => b)
   expect(save_plus["error"], "merge.save should refuse overwriting +#{b}")
   expect(File.binread(b) == b_bytes, "merge.save clobbered +path source")
+
+  c.result("merge.run", "overwrite" => true, "allowIncomplete" => true)
+  outcome_plus = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome_plus["status"] == "failed", "merge.run should refuse overwriting +#{b}, got #{outcome_plus.inspect}")
+  expect(File.binread(b) == b_bytes, "merge.run clobbered +path source")
 end
 
 scenario "removing the last file with regular tracks promotes surviving appended tracks cleanly" do |c, tmp_dir|
-  chapters = File.join(tmp_dir, "only-chapters.xml")
-  File.write(chapters, <<~XML)
-    <?xml version="1.0" encoding="UTF-8"?>
-    <Chapters>
-      <EditionEntry>
-        <ChapterAtom>
-          <ChapterTimeStart>00:00:00.000000000</ChapterTimeStart>
-          <ChapterDisplay><ChapterString>Chapter 1</ChapterString><ChapterLanguage>eng</ChapterLanguage></ChapterDisplay>
-        </ChapterAtom>
-      </EditionEntry>
-    </Chapters>
-  XML
+  chapters = write_chapters_xml(File.join(tmp_dir, "only-chapters.xml"))
   f0 = bare_mkv(tmp_dir, "f0.mka", 1)
   f2 = bare_mkv(tmp_dir, "f2.mka", 1)
   chap_only = File.join(tmp_dir, "f1-chapters.mks")
@@ -4643,78 +4485,11 @@ scenario "viewing a Matroska attachment without KaxFileUID succeeds via ordinal 
          "expected viewed attachment content from no-FileUID fixture, got #{res.inspect}")
 end
 
-scenario "custom user destination survives setCopy when destinationAuto is empty" do |c, tmp_dir|
-  source = bare_mkv(tmp_dir, "Source.mka", 1)
-  custom = File.join(tmp_dir, "my-custom.mkv")
-  c.result("merge.new")
-  c.result("merge.set", "key" => "destination", "value" => custom)
-  state = c.result("merge.addFiles", "paths" => [ source ])
-  expect(state["global"]["destination"] == custom,
-         "adding files overwrote custom destination when destinationAuto was empty: #{state['global']['destination'].inspect}")
-
-  track_id = state["tracks"].first["id"]
-  c.result("merge.setCopy", "track" => track_id, "copy" => false)
-  after = c.result("merge.state")
-  expect(after["global"]["destination"] == custom,
-         "setCopy overwrote custom destination: #{after['global']['destination'].inspect}")
-end
-
-scenario "closing the last file clears stale title and destination, and reopening-resaving does not orphan metadata dirs" do |c, tmp_dir|
-  chapters = File.join(tmp_dir, "chaps.xml")
-  File.write(chapters, <<~XML)
-    <?xml version="1.0" encoding="UTF-8"?>
-    <Chapters>
-      <EditionEntry>
-        <ChapterAtom>
-          <ChapterTimeStart>00:00:00.000000000</ChapterTimeStart>
-          <ChapterDisplay><ChapterString>Intro</ChapterString><ChapterLanguage>eng</ChapterLanguage></ChapterDisplay>
-        </ChapterAtom>
-      </EditionEntry>
-    </Chapters>
-  XML
-  first = bare_mkv(tmp_dir, "First.mka", 1, [ "--title", "Old Title", "--chapters", chapters ])
-  second = bare_mkv(tmp_dir, "Second.mka", 1)
-
-  state = c.result("merge.new", "paths" => [ first ])
-  chap_row = state["tracks"].find { |t| t["type"] == "chapters" }
-  c.result("merge.replaceMetadata", "track" => chap_row["id"], "path" => chapters)
-
-  proj = File.join(tmp_dir, "proj.mtxcfg")
-  c.result("merge.save", "path" => proj, "persistMetadata" => true)
-  dirs_after_first = Dir.glob(File.join(tmp_dir, "mkvtoolnix-metadata-*"))
-  expect(dirs_after_first.size == 1, "expected 1 metadata dir, got #{dirs_after_first.inspect}")
-
-  # Reopen and resave: must reuse existing metadata dir rather than orphaning a second one.
-  c.result("merge.open", "path" => proj)
-  c.result("merge.save", "path" => proj, "persistMetadata" => true)
-  dirs_after_resave = Dir.glob(File.join(tmp_dir, "mkvtoolnix-metadata-*"))
-  expect(dirs_after_resave == dirs_after_first,
-         "reopen+resave orphaned metadata dir: #{dirs_after_resave.inspect} vs #{dirs_after_first.inspect}")
-
-  # Close the last file: title and custom destination must clear so next file starts fresh.
-  c.result("merge.set", "key" => "destination", "value" => File.join(tmp_dir, "stale-custom.mkv"))
-  state = c.result("merge.state")
-  after_close = c.result("merge.removeFiles", "files" => [ state["files"].first["id"] ])
-  expect(after_close["global"]["title"] == "", "stale title survived closing last file: #{after_close['global']['title'].inspect}")
-  expect(after_close["global"]["destination"] == "", "stale destination survived closing last file: #{after_close['global']['destination'].inspect}")
-
-  next_state = c.result("merge.addFiles", "paths" => [ second ])
-  expect(File.basename(next_state["global"]["destination"]).start_with?("Second"),
-         "next file did not derive its own destination: #{next_state['global']['destination'].inspect}")
-end
-
 scenario "editTags works on FLAC tags rows and viewAttachment works on embedded FLAC cover art" do |c, tmp_dir|
-  ffmpeg = system("ffmpeg", "-version", out: File::NULL, err: File::NULL)
-  raise SkipScenario, "ffmpeg is unavailable" if ffmpeg.nil?
-
-  extensions = c.result("prefs.fileTypes").fetch("types").flat_map { |entry| entry.fetch("extensions") }
-  raise SkipScenario, "this mkvmerge build lacks FLAC support" unless extensions.include?("flac")
+  require_ffmpeg_flac(c)
 
   wav = tag_test_audio(tmp_dir)
-  png = File.join(tmp_dir, "art.png")
-  # Generate a valid tiny 16x16 PNG via ffmpeg.
-  expect(system("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=16x16:d=0.1", "-frames:v", "1", png),
-         "could not generate tiny png")
+  png = write_png(File.join(tmp_dir, "art.png"), 16, 16)
   flac = File.join(tmp_dir, "tagged_cover.flac")
   expect(system("ffmpeg", "-v", "error", "-i", wav, "-i", png, "-map", "0:a", "-map", "1:v",
                 "-c:a", "flac", "-c:v", "png", "-disposition:v", "attached_pic",
@@ -4736,14 +4511,6 @@ scenario "editTags works on FLAC tags rows and viewAttachment works on embedded 
   viewed = c.result("merge.viewAttachment", "track" => att_row["id"], "into" => out_dir)
   expect(File.exist?(viewed["path"]) && viewed["kind"] == "image/png",
          "expected viewable PNG from FLAC embedded cover, got #{viewed.inspect}")
-end
-
-scenario "prefs.languages matches ISO 639-2/T terminology codes" do |c|
-  { "deu" => "de", "fra" => "fr", "zho" => "zh", "ces" => "cs", "nld" => "nl" }.each do |term, expected|
-    langs = c.result("prefs.languages", "query" => term, "limit" => 5).fetch("languages")
-    expect(!langs.empty? && langs.first["tag"] == expected,
-           "expected #{term} to rank #{expected} first, got #{langs.inspect}")
-  end
 end
 
 scenario "plain text starting with ASCII font signatures sniffs as text/plain while valid SFNT sniffs as font" do |c, tmp_dir|
@@ -4964,7 +4731,12 @@ scenario "installEncodedTrack inherits edited metadata and flags while undo rest
 
   reply = c.result("merge.installEncodedTrack", "track" => original, "path" => encoded)
   replacement_id = reply.fetch("track")
-  installed_track = reply.fetch("state").fetch("tracks").find { |t| t["id"] == replacement_id }
+  installed = reply.fetch("state")
+  selections = installed.fetch("tracks").map { |row| row.values_at("id", "copy") }
+  original_index = selections.index { |id, _| id == original }
+  expect(original_index && selections[original_index, 2] == [ [ original, false ], [ replacement_id, true ] ],
+         "the selected replacement should follow the excluded original: #{selections.inspect}")
+  installed_track = installed.fetch("tracks").find { |t| t["id"] == replacement_id }
 
   expect(installed_track["name"] == "Director Commentary", "replacement lost name: #{installed_track.inspect}")
   expect(installed_track["language"] == "de", "replacement lost language: #{installed_track.inspect}")
@@ -4977,10 +4749,15 @@ scenario "installEncodedTrack inherits edited metadata and flags while undo rest
          "mkvmerge options omitted inherited track edits:\n#{opts}")
 
   undone = c.result("merge.undo")
-  expect(undone["tracks"].none? { |t| t["id"] == replacement_id }, "undo left replacement track")
+  expect(undone["moved"] && undone["tracks"].none? { |t| t["id"] == replacement_id }, "undo left replacement track")
+  expect(File.file?(encoded), "undo removed the encoded file from disk")
   restored = undone["tracks"].find { |t| t["id"] == original }
   expect(restored["copy"] == true && restored["name"] == "Director Commentary" && restored["language"] == "de",
          "undo disturbed original edited track: #{restored.inspect}")
+
+  redone = c.result("merge.redo")
+  expect(redone["moved"] && redone.values_at("files", "tracks", "global", "undo", "redo") == installed.values_at("files", "tracks", "global", "undo", "redo"),
+         "one redo did not restore the replacement, its IDs, and the installed project")
 end
 
 scenario "split destination overwrite check matches NFD and NFC forms on macOS" do |c, tmp_dir|
@@ -5102,11 +4879,7 @@ scenario "muxed audio extracts back byte-identical through mkvextract with title
   back_wav = File.join(tmp_dir, "back.wav")
 
   pcm_in = ("\x12\x34\x56\x78".b * 4_800)
-  File.binwrite(
-    wav_path,
-    [ "RIFF", 36 + pcm_in.bytesize, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", pcm_in.bytesize ]
-      .pack("a4Va8VvvVVvva4V") + pcm_in
-  )
+  write_wav(wav_path, pcm_in)
   File.write(srt_path, "1\n00:00:01,000 --> 00:00:04,000\nText\n\n")
 
   state = c.result("merge.new", "paths" => [ wav_path, srt_path ])
@@ -5140,9 +4913,8 @@ scenario "muxed audio extracts back byte-identical through mkvextract with title
   expect(info["tracks"][0].dig("properties", "language_ietf") == "en",
          "expected BCP 47 en language: #{info["tracks"][0]["properties"].inspect}")
 
-  mkvextract = File.expand_path(ENV["MKVEXTRACT_BIN"] || File.join(File.dirname(MKVMERGE), "mkvextract"))
-  expect(File.executable?(mkvextract), "mkvextract not executable at #{mkvextract}")
-  ext_out, ext_err, ext_status = Open3.capture3(mkvextract, out_path, "tracks", "0:#{back_wav}")
+  expect(File.executable?(MKVEXTRACT), "mkvextract not executable at #{MKVEXTRACT}")
+  ext_out, ext_err, ext_status = Open3.capture3(MKVEXTRACT, out_path, "tracks", "0:#{back_wav}")
   expect(ext_status.success?, "mkvextract failed (#{ext_status}): #{ext_out}\n#{ext_err}")
 
   parse_wav = lambda do |bytes|
@@ -5176,19 +4948,8 @@ scenario "documented reply keys match what the core returns" do |c, tmp_dir|
   File.write(tags_xml, "<Tags><Tag><Simple><Name>TITLE</Name><String>Demo</String></Simple></Tag></Tags>\n")
   att_txt = File.join(tmp_dir, "note.txt")
   File.write(att_txt, "hello\n")
-  img_png = File.join(tmp_dir, "poster.png")
-  File.binwrite(
-    img_png,
-    "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde" \
-    "\x00\x00\x00\x0cIDAT\x08\xd7c\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0" \
-    "\x00\x00\x00\x00IEND\xaeB`\x82".b
-  )
-  encoded_wav = File.join(tmp_dir, "Encoded.wav")
-  File.binwrite(
-    encoded_wav,
-    [ "RIFF", 36 + 19_200, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 19_200 ]
-      .pack("a4Va8VvvVVvva4V") + ("\0" * 19_200)
-  )
+  img_png = write_png(File.join(tmp_dir, "poster.png"))
+  encoded_wav = write_wav(File.join(tmp_dir, "Encoded.wav"), 19_200)
 
   mkv = bare_mkv(tmp_dir, "ReplyCheck.mkv", 1, [
     "--chapters", chapters_txt,

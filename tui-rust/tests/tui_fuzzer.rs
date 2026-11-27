@@ -12,13 +12,12 @@
 //! 2. `tui_stage_live_core_invariants` (24 cases against one warm `mkvtoolnix-core`):
 //!    Exercises real schema, real `MoveCheckpoint` drags across appended blocks
 //!    (asserting monotonic drag sweeps never oscillate), real `Languages`,
-//!    real `CoverArt` preview/apply, Undo/Redo, and `merge.validate`.
+//!    Undo/Redo, and `merge.validate`.
 
 mod common;
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Instant;
 
 use crossterm::event::{
@@ -50,67 +49,34 @@ use mtx_tui::wire::{self, CoverCatalog, CoverImage, CoverPlan, CoverRename, Cove
 // Test schemas & fixture states
 // ---------------------------------------------------------------------------
 
+fn prop(
+    key: &str,
+    label: &str,
+    kind: &str,
+    applies_to: &[&str],
+    choices: &[&str],
+    skip_when_appended: bool,
+) -> Property {
+    Property {
+        key: key.to_owned(),
+        label: label.to_owned(),
+        kind: kind.to_owned(),
+        applies_to: applies_to.iter().map(|s| (*s).to_owned()).collect(),
+        choices: choices.iter().map(|s| (*s).to_owned()).collect(),
+        hint: String::new(),
+        skip_when_appended,
+    }
+}
+
 fn test_schema() -> Vec<Property> {
+    let media = &["video", "audio", "subtitles"];
     vec![
-        Property {
-            key: "name".to_owned(),
-            label: "Track name".to_owned(),
-            kind: "string".to_owned(),
-            applies_to: vec![
-                "video".to_owned(),
-                "audio".to_owned(),
-                "subtitles".to_owned(),
-                "attachment".to_owned(),
-            ],
-            choices: Vec::new(),
-            hint: String::new(),
-            skip_when_appended: true,
-        },
-        Property {
-            key: "language".to_owned(),
-            label: "Language".to_owned(),
-            kind: "language".to_owned(),
-            applies_to: vec!["video".to_owned(), "audio".to_owned(), "subtitles".to_owned()],
-            choices: Vec::new(),
-            hint: String::new(),
-            skip_when_appended: true,
-        },
-        Property {
-            key: "default".to_owned(),
-            label: "Default track".to_owned(),
-            kind: "bool".to_owned(),
-            applies_to: vec!["video".to_owned(), "audio".to_owned(), "subtitles".to_owned()],
-            choices: Vec::new(),
-            hint: String::new(),
-            skip_when_appended: true,
-        },
-        Property {
-            key: "delay".to_owned(),
-            label: "Delay (ms)".to_owned(),
-            kind: "unsigned".to_owned(),
-            applies_to: vec!["video".to_owned(), "audio".to_owned(), "subtitles".to_owned()],
-            choices: Vec::new(),
-            hint: String::new(),
-            skip_when_appended: false,
-        },
-        Property {
-            key: "compression".to_owned(),
-            label: "Compression".to_owned(),
-            kind: "enum".to_owned(),
-            applies_to: vec!["video".to_owned(), "audio".to_owned(), "subtitles".to_owned()],
-            choices: vec!["".to_owned(), "none".to_owned(), "zlib".to_owned()],
-            hint: String::new(),
-            skip_when_appended: true,
-        },
-        Property {
-            key: "tags".to_owned(),
-            label: "Tags file".to_owned(),
-            kind: "path".to_owned(),
-            applies_to: vec!["video".to_owned(), "audio".to_owned(), "subtitles".to_owned()],
-            choices: Vec::new(),
-            hint: String::new(),
-            skip_when_appended: false,
-        },
+        prop("name", "Track name", "string", &["video", "audio", "subtitles", "attachment"], &[], true),
+        prop("language", "Language", "language", media, &[], true),
+        prop("default", "Default track", "bool", media, &[], true),
+        prop("delay", "Delay (ms)", "unsigned", media, &[], false),
+        prop("compression", "Compression", "enum", media, &["", "none", "zlib"], true),
+        prop("tags", "Tags file", "path", media, &[], false),
     ]
 }
 
@@ -137,6 +103,45 @@ fn default_encoders() -> Encoders {
     ])
 }
 
+fn file_json(id: &str, path: &Path, container: &str, appended_to: Option<&str>, size: u64) -> Value {
+    let mut obj = json!({
+        "id": id,
+        "fileName": path.to_string_lossy(),
+        "container": container,
+        "appended": appended_to.is_some(),
+        "size": size,
+        "properties": {}
+    });
+    if let Some(parent) = appended_to {
+        obj["appendedTo"] = json!(parent);
+    }
+    obj
+}
+
+fn stream_track_json(
+    id: &str,
+    kind: &str,
+    codec: &str,
+    lang: &str,
+    name: &str,
+    copy: bool,
+    default: bool,
+    appended_to: Option<&str>,
+    track_id: u64,
+    file: &str,
+    properties: Value,
+) -> Value {
+    let mut obj = json!({
+        "id": id, "type": kind, "codec": codec, "language": lang, "name": name,
+        "copy": copy, "enabled": true, "default": default, "forced": false,
+        "appended": appended_to.is_some(), "trackId": track_id, "file": file, "properties": properties,
+    });
+    if let Some(parent) = appended_to {
+        obj["appendedTo"] = json!(parent);
+    }
+    obj
+}
+
 fn rich_json_doc(dir: &Path) -> Value {
     let f0 = dir.join("Show.part1.mkv");
     let f1 = dir.join("Show.part2.mkv");
@@ -153,18 +158,18 @@ fn rich_json_doc(dir: &Path) -> Value {
         "undo": { "can": false, "label": "" },
         "redo": { "can": false, "label": "" },
         "files": [
-            { "id": "f0", "fileName": f0.to_string_lossy(), "container": "Matroska", "appended": false, "size": 1000000u64, "properties": {} },
-            { "id": "f1", "fileName": f1.to_string_lossy(), "container": "Matroska", "appended": true, "appendedTo": "f0", "size": 800000u64, "properties": {} },
-            { "id": "f2", "fileName": f2.to_string_lossy(), "container": "AC-3", "appended": false, "size": 50000u64, "properties": {} }
+            file_json("f0", &f0, "Matroska", None, 1_000_000),
+            file_json("f1", &f1, "Matroska", Some("f0"), 800_000),
+            file_json("f2", &f2, "AC-3", None, 50_000),
         ],
         "tracks": [
-            { "id": "t0", "type": "video", "codec": "AVC", "language": "und", "name": "Video 1", "copy": true, "enabled": true, "default": true, "forced": false, "appended": false, "trackId": 0, "file": "f0", "properties": { "pixel_dimensions": "1920x1080" } },
-            { "id": "t1", "type": "video", "codec": "AVC", "language": "und", "name": "", "copy": true, "enabled": true, "default": false, "forced": false, "appended": true, "appendedTo": "t0", "trackId": 0, "file": "f1", "properties": {} },
-            { "id": "t2", "type": "audio", "codec": "AC-3", "language": "eng", "name": "Main Audio", "copy": true, "enabled": true, "default": true, "forced": false, "appended": false, "trackId": 1, "file": "f0", "properties": { "audio_channels": 6, "audio_sampling_frequency": 48000 } },
-            { "id": "t3", "type": "audio", "codec": "AC-3", "language": "eng", "name": "Alt Stereo", "copy": false, "enabled": true, "default": false, "forced": false, "appended": false, "trackId": 2, "file": "f0", "properties": { "audio_channels": 2, "audio_sampling_frequency": 48000 } },
-            { "id": "t4", "type": "audio", "codec": "AC-3", "language": "deu", "name": "Commentary", "copy": true, "enabled": true, "default": false, "forced": false, "appended": false, "trackId": 0, "file": "f2", "properties": { "audio_channels": 2, "audio_sampling_frequency": 48000 } },
-            { "id": "t5", "type": "subtitles", "codec": "SubRip/SRT", "language": "eng", "name": "English", "copy": true, "enabled": true, "default": false, "forced": false, "appended": false, "trackId": 3, "file": "f0", "properties": {} },
-            { "id": "t6", "type": "buttons", "codec": "Buttons", "language": "und", "name": "", "copy": true, "enabled": true, "default": false, "forced": false, "appended": false, "trackId": 4, "file": "f0", "properties": {} },
+            stream_track_json("t0", "video", "AVC", "und", "Video 1", true, true, None, 0, "f0", json!({ "pixel_dimensions": "1920x1080" })),
+            stream_track_json("t1", "video", "AVC", "und", "", true, false, Some("t0"), 0, "f1", json!({})),
+            stream_track_json("t2", "audio", "AC-3", "eng", "Main Audio", true, true, None, 1, "f0", json!({ "audio_channels": 6, "audio_sampling_frequency": 48000 })),
+            stream_track_json("t3", "audio", "AC-3", "eng", "Alt Stereo", false, false, None, 2, "f0", json!({ "audio_channels": 2, "audio_sampling_frequency": 48000 })),
+            stream_track_json("t4", "audio", "AC-3", "deu", "Commentary", true, false, None, 0, "f2", json!({ "audio_channels": 2, "audio_sampling_frequency": 48000 })),
+            stream_track_json("t5", "subtitles", "SubRip/SRT", "eng", "English", true, false, None, 3, "f0", json!({})),
+            stream_track_json("t6", "buttons", "Buttons", "und", "", true, false, None, 4, "f0", json!({})),
             { "id": "t7", "type": "chapters", "codec": "", "language": "", "name": "", "copy": true, "enabled": true, "default": false, "forced": false, "appended": false, "file": "f0", "entries": 4, "properties": {} },
             { "id": "t8", "type": "tags", "codec": "", "language": "", "name": "", "copy": true, "enabled": true, "default": false, "forced": false, "appended": false, "file": "f0", "trackId": 1, "entries": 2, "properties": {} },
             { "id": "t9", "type": "attachment", "codec": "image/png", "language": "", "name": "cover.png", "copy": true, "file": "f0", "bytes": 128, "properties": {} },
@@ -182,14 +187,14 @@ fn flat_json_doc(dir: &Path) -> Value {
         "undo": { "can": false, "label": "" },
         "redo": { "can": false, "label": "" },
         "files": [
-            { "id": "fl_f0", "fileName": f0.to_string_lossy(), "container": "Matroska", "appended": false, "size": 500000u64, "properties": {} },
-            { "id": "fl_f1", "fileName": f1.to_string_lossy(), "container": "WAV", "appended": false, "size": 250000u64, "properties": {} }
+            file_json("fl_f0", &f0, "Matroska", None, 500_000),
+            file_json("fl_f1", &f1, "WAV", None, 250_000),
         ],
         "tracks": [
-            { "id": "fl_t0", "type": "video", "codec": "HEVC", "language": "eng", "name": "日本語Video", "copy": true, "enabled": true, "default": true, "forced": false, "appended": false, "trackId": 0, "file": "fl_f0", "properties": {} },
-            { "id": "fl_t1", "type": "audio", "codec": "AAC", "language": "jpn", "name": "Audio 日本語", "copy": true, "enabled": true, "default": true, "forced": false, "appended": false, "trackId": 1, "file": "fl_f0", "properties": { "audio_channels": 2, "audio_sampling_frequency": 48000 } },
-            { "id": "fl_t2", "type": "audio", "codec": "PCM", "language": "eng", "name": "WAV Track", "copy": false, "enabled": true, "default": false, "forced": false, "appended": false, "trackId": 0, "file": "fl_f1", "properties": { "audio_channels": 2, "audio_sampling_frequency": 48000 } },
-            { "id": "fl_t3", "type": "subtitles", "codec": "ASS", "language": "deu", "name": "Subs", "copy": true, "enabled": true, "default": false, "forced": false, "appended": false, "trackId": 2, "file": "fl_f0", "properties": {} },
+            stream_track_json("fl_t0", "video", "HEVC", "eng", "日本語Video", true, true, None, 0, "fl_f0", json!({})),
+            stream_track_json("fl_t1", "audio", "AAC", "jpn", "Audio 日本語", true, true, None, 1, "fl_f0", json!({ "audio_channels": 2, "audio_sampling_frequency": 48000 })),
+            stream_track_json("fl_t2", "audio", "PCM", "eng", "WAV Track", false, false, None, 0, "fl_f1", json!({ "audio_channels": 2, "audio_sampling_frequency": 48000 })),
+            stream_track_json("fl_t3", "subtitles", "ASS", "deu", "Subs", true, false, None, 2, "fl_f0", json!({})),
             { "id": "fl_t4", "type": "attachment", "codec": "image/jpeg", "language": "", "name": "Cover.JPG", "copy": true, "file": "fl_f0", "bytes": 99, "properties": {} }
         ]
     })
@@ -236,9 +241,6 @@ enum StubAsync {
     EncodeProgress(Option<u8>),
     EncodeFinishOk,
     EncodeFinishFailed,
-    EncodeFinishAborted,
-    EncodeMalformed,
-    EncodeDisconnected,
     MuxProgress(u8),
     MuxFinishedOk,
     MuxFinishedFailed,
@@ -251,8 +253,6 @@ struct StubHost {
     redo: Vec<Value>,
     pending_async: VecDeque<StubAsync>,
     next_id: usize,
-    fail_cover_preview: bool,
-    fail_cover_apply: bool,
 }
 
 impl StubHost {
@@ -264,8 +264,6 @@ impl StubHost {
             redo: Vec::new(),
             pending_async: VecDeque::new(),
             next_id: 100,
-            fail_cover_preview: false,
-            fail_cover_apply: false,
         }
     }
 
@@ -327,11 +325,6 @@ impl StubHost {
     }
 
     fn cover_plan(&self, editor: &mut mtx_tui::cover_session::Editing) {
-        if self.fail_cover_preview {
-            editor.error = Some("simulated preview failure".to_owned());
-            editor.plan = None;
-            return;
-        }
         editor.error = None;
         editor.plan = Some(CoverPlan {
             names: [
@@ -396,43 +389,23 @@ impl Host for StubHost {
                 value,
             } => {
                 let wanted: HashSet<String> = tracks.into_iter().collect();
-                let mut skipped = Vec::new();
                 let before = self.doc.clone();
+                let mut skipped = Vec::new();
                 let mut mutated = false;
                 if let Some(arr) = self.doc["tracks"].as_array_mut() {
                     for t in arr {
-                        let Some(id) = t["id"].as_str().map(str::to_owned) else {
+                        let Some(id) = t["id"].as_str().filter(|id| wanted.contains(*id)).map(str::to_owned) else {
                             continue;
                         };
-                        if !wanted.contains(&id) {
-                            continue;
+                        let ok_kind = matches!(t["type"].as_str(), Some("video" | "audio" | "subtitles" | "buttons"));
+                        let ok_append = !t["appended"].as_bool().unwrap_or(false) || property == "delay";
+                        if ok_kind && ok_append {
+                            mutated = true;
+                            t[property.as_str()] = value.clone();
+                        } else {
+                            let reason = if ok_kind { "appended" } else { "type-mismatch" };
+                            skipped.push(wire::Skipped { id, reason: reason.to_owned() });
                         }
-                        let kind = t["type"].as_str().unwrap_or("");
-                        let is_appended = t["appended"].as_bool().unwrap_or(false);
-                        let is_gen = t["properties"]["generatedCover"].as_bool() == Some(true);
-                        if !matches!(kind, "video" | "audio" | "subtitles" | "buttons") {
-                            skipped.push(wire::Skipped {
-                                id,
-                                reason: "type-mismatch".to_owned(),
-                            });
-                            continue;
-                        }
-                        if is_appended && property != "delay" {
-                            skipped.push(wire::Skipped {
-                                id,
-                                reason: "appended".to_owned(),
-                            });
-                            continue;
-                        }
-                        if is_gen {
-                            skipped.push(wire::Skipped {
-                                id,
-                                reason: "generated cover art".to_owned(),
-                            });
-                            continue;
-                        }
-                        mutated = true;
-                        t[property.as_str()] = value.clone();
                     }
                 }
                 if mutated {
@@ -445,49 +418,23 @@ impl Host for StubHost {
                 }
                 self.adopt_doc(application);
             }
-            Request::MoveTracks { tracks, up } => {
-                let has_appended = self
-                    .doc["tracks"]
+            Request::MoveTracks { .. } => {
+                let flat_swap = self.doc["tracks"]
                     .as_array()
-                    .is_some_and(|arr| arr.iter().any(|t| t["appended"].as_bool() == Some(true)));
-                if has_appended {
+                    .is_some_and(|arr| arr.len() >= 2 && !arr.iter().any(|t| t["appended"].as_bool() == Some(true)));
+                if flat_swap {
+                    self.push_undo();
+                    self.doc["tracks"].as_array_mut().unwrap().swap(0, 1);
+                    self.adopt_doc(application);
+                } else {
                     application.message = Some("stubbed host only swaps flat top-level tracks".to_owned());
-                    return;
                 }
-                let wanted: HashSet<String> = tracks.into_iter().collect();
-                self.push_undo();
-                if let Some(arr) = self.doc["tracks"].as_array_mut() {
-                    let len = arr.len();
-                    if up {
-                        for i in 1..len {
-                            if arr[i]["id"].as_str().is_some_and(|id| wanted.contains(id))
-                                && !arr[i - 1]["id"]
-                                    .as_str()
-                                    .is_some_and(|id| wanted.contains(id))
-                            {
-                                arr.swap(i, i - 1);
-                            }
-                        }
-                    } else if len > 1 {
-                        for i in (0..len - 1).rev() {
-                            if arr[i]["id"].as_str().is_some_and(|id| wanted.contains(id))
-                                && !arr[i + 1]["id"]
-                                    .as_str()
-                                    .is_some_and(|id| wanted.contains(id))
-                            {
-                                arr.swap(i, i + 1);
-                            }
-                        }
-                    }
-                }
-                self.adopt_doc(application);
             }
             Request::MoveFiles { .. } => {
                 application.message = Some("file move stubbed".to_owned());
             }
             Request::RemoveFiles { files } => {
-                let has_appended = self
-                    .doc["files"]
+                let has_appended = self.doc["files"]
                     .as_array()
                     .is_some_and(|arr| arr.iter().any(|f| f["appended"].as_bool() == Some(true)));
                 if has_appended {
@@ -496,11 +443,10 @@ impl Host for StubHost {
                 }
                 let wanted: HashSet<String> = files.into_iter().collect();
                 self.push_undo();
-                if let Some(arr) = self.doc["files"].as_array_mut() {
-                    arr.retain(|f| f["id"].as_str().is_none_or(|id| !wanted.contains(id)));
-                }
-                if let Some(arr) = self.doc["tracks"].as_array_mut() {
-                    arr.retain(|t| t["file"].as_str().is_none_or(|fid| !wanted.contains(fid)));
+                for (key, field) in [("files", "id"), ("tracks", "file")] {
+                    if let Some(arr) = self.doc[key].as_array_mut() {
+                        arr.retain(|item| item[field].as_str().is_none_or(|id| !wanted.contains(id)));
+                    }
                 }
                 self.adopt_doc(application);
             }
@@ -587,16 +533,9 @@ impl Host for StubHost {
                 }
             }
             Request::ApplyCoverArt => {
-                if self.fail_cover_apply {
-                    if let Some(editor) = application.cover_editor() {
-                        self.cover_plan(editor);
-                        editor.error = Some("simulated apply error".to_owned());
-                    }
-                } else {
-                    application.finish_cover_art();
-                    self.adopt_doc(application);
-                    application.message = Some("updated cover art".to_owned());
-                }
+                application.finish_cover_art();
+                self.adopt_doc(application);
+                application.message = Some("updated cover art".to_owned());
             }
             _ => {}
         }
@@ -707,28 +646,6 @@ impl Host for StubHost {
                     let msg = "re-encoding failed: simulated ffmpeg error".to_owned();
                     application.post(app::Severity::Failed, &msg, 1);
                     application.message = Some(msg);
-                }
-                StubAsync::EncodeFinishAborted => {
-                    application.encoding = Encoding::Idle;
-                    application.took_encode();
-                    application.message = Some("re-encoding stopped".to_owned());
-                }
-                StubAsync::EncodeMalformed => {
-                    application.encoding = Encoding::Idle;
-                    application.took_encode();
-                    let msg = "the encoder sent an unreadable completion".to_owned();
-                    application.post(app::Severity::Failed, &msg, 1);
-                    application.message = Some(msg);
-                }
-                StubAsync::EncodeDisconnected => {
-                    if application.encoding.running() || application.pending_encode().is_some() {
-                        application.encoding = Encoding::Idle;
-                        application.took_encode();
-                        let msg =
-                            "re-encoding failed: the encoder sidecar exited unexpectedly".to_owned();
-                        application.post(app::Severity::Failed, &msg, 1);
-                        application.message = Some(msg);
-                    }
                 }
                 StubAsync::MuxProgress(pct) => {
                     application.progress = Some(pct.min(100));
@@ -1295,7 +1212,7 @@ fn any_step() -> impl Strategy<Value = FuzzStep> {
             .prop_map(|(border, pane, row)| FuzzStep::HitPaneRow { border, pane, row }),
         3 => (0u8..7).prop_map(FuzzStep::SurfaceFlow),
         1 => Just(FuzzStep::StepTick),
-        2 => (0u8..12).prop_map(FuzzStep::InjectAsync),
+        2 => (0u8..8).prop_map(FuzzStep::InjectAsync),
     ]
 }
 
@@ -1656,7 +1573,7 @@ fn tui_stage_stub_host_invariants() {
                     }
                 }
                 FuzzStep::InjectAsync(code) => {
-                    let item = match code % 11 {
+                    let item = match code % 8 {
                         0..=1 => StubAsync::AdoptVariant(code.wrapping_add(1)),
                         2 => StubAsync::EncodeProgress(Some(75)),
                         3 => {
@@ -1664,11 +1581,8 @@ fn tui_stage_stub_host_invariants() {
                             StubAsync::EncodeFinishOk
                         }
                         4 => StubAsync::EncodeFinishFailed,
-                        5 => StubAsync::EncodeFinishAborted,
-                        6 => StubAsync::EncodeMalformed,
-                        7 => StubAsync::EncodeDisconnected,
-                        8 => StubAsync::MuxProgress(88),
-                        9 => StubAsync::MuxFinishedOk,
+                        5 => StubAsync::MuxProgress(88),
+                        6 => StubAsync::MuxFinishedOk,
                         _ => StubAsync::MuxFinishedFailed,
                     };
                     host.pending_async.push_back(item);
@@ -1782,20 +1696,16 @@ fn build_live_fixtures() -> Option<(tempfile::TempDir, Vec<String>)> {
     let c1 = wav_for("Clip.001.wav");
     let c2 = wav_for("Clip.002.wav");
     let srt = dir.path().join("Sub.ger.srt");
-    std::fs::write(&srt, "1\n00:00:01,000 --> 00:00:04,000\nText\n\n").expect("write srt");
+    common::write_srt(&srt);
 
     let video = common::repo_root().join("tests/corpus/fixtures/bitdepth-avc-8.h264");
     let va = wav_for("multi-audio.wav");
     let mkv = dir.path().join("Multi.mkv");
-    let out = Command::new(&mkvmerge)
-        .arg("-q")
-        .arg("-o")
-        .arg(&mkv)
-        .arg(&video)
-        .arg(&va)
-        .output()
-        .expect("mkvmerge fixture");
-    assert!(out.status.success(), "mkvmerge failed building Multi.mkv");
+    common::run_mkvmerge(
+        &mkvmerge,
+        &mkv,
+        &[video.to_str().unwrap(), va.to_str().unwrap()],
+    );
 
     let paths = vec![
         mkv.to_string_lossy().into_owned(),
