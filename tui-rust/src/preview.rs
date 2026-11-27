@@ -130,51 +130,19 @@ pub fn render_file_drag_feedback(
     file_cursor: usize,
     dragging: ui::DragFeedback,
 ) -> ratatui::buffer::Buffer {
-    let layout = &layout.fitted(state);
-    let mut terminal =
-        Terminal::new(TestBackend::new(width, height)).expect("the test backend cannot fail");
-    let theme = Theme::dark();
-
-    let facts = crate::app::Facts::of(state);
-    let view = View {
-        messages: &[],
-        log: crate::app::Log::Hidden,
-        now_ms: 0,
+    render_frame(
         state,
-        facts: &facts,
-        schema: &[],
         layout,
-        theme: &theme,
-        focus: Focus::Files,
-        row_cursor: 0,
-        file_cursor,
-        track_offset: 0,
-        file_offset: 0,
-        properties_offset: 0,
-        properties_cursor: 0,
-        measuring: Vec::new(),
-        mode: &crate::app::Mode::Browsing,
-        progress: None,
-        encoding: crate::app::Encoding::Idle,
-        mux_pace: None,
-        cell_takes_text: false,
-        dragging: Some(dragging),
-        elapsed_ms: 0,
-        cell: None,
-        selected: Vec::new(),
-        source_file: None,
-        message: None,
-        interrupt_armed: false,
-        hints: Vec::new(),
-    };
-
-    terminal
-        .draw(|frame| {
-            ui::render(frame, &view);
-        })
-        .expect("drawing cannot fail");
-
-    terminal.backend().buffer().clone()
+        width,
+        height,
+        Frame {
+            focus: Focus::Files,
+            file_cursor,
+            dragging: Some(dragging),
+            ..Frame::bare()
+        },
+    )
+    .0
 }
 
 /// Renders one frame with an active `cell` cursor on `row_cursor`.
@@ -225,20 +193,18 @@ pub fn render_prompt(
     row_cursor: usize,
     prompt: &crate::app::Prompt,
 ) -> ratatui::buffer::Buffer {
-    render_view_full(
+    let mode = crate::app::Mode::Entering(prompt.clone());
+    render_frame(
         state,
         layout,
-        &Theme::dark(),
         width,
         height,
-        row_cursor,
-        0,
-        Focus::Tracks,
-        None,
-        Some(crate::layout::Column::Name),
-        Vec::new(),
-        &crate::app::Mode::Entering(prompt.clone()),
-        None,
+        Frame {
+            row_cursor,
+            cell: Some(crate::layout::Column::Name),
+            mode: Some(&mode),
+            ..Frame::view()
+        },
     )
     .0
 }
@@ -252,20 +218,18 @@ pub fn render_typing(
     row_cursor: usize,
     typing: &crate::app::Typing,
 ) -> ratatui::buffer::Buffer {
-    render_view_full(
+    let mode = crate::app::Mode::Choosing(typing.clone());
+    render_frame(
         state,
         layout,
-        &Theme::dark(),
         width,
         height,
-        row_cursor,
-        0,
-        Focus::Tracks,
-        None,
-        Some(crate::layout::Column::Language),
-        Vec::new(),
-        &crate::app::Mode::Choosing(typing.clone()),
-        None,
+        Frame {
+            row_cursor,
+            cell: Some(crate::layout::Column::Language),
+            mode: Some(&mode),
+            ..Frame::view()
+        },
     )
     .0
 }
@@ -278,20 +242,16 @@ pub fn render_opening(
     height: u16,
     field: &crate::app::Opening,
 ) -> ratatui::buffer::Buffer {
-    render_view_full(
+    let mode = crate::app::Mode::Opening(field.clone());
+    render_frame(
         state,
         layout,
-        &Theme::dark(),
         width,
         height,
-        0,
-        0,
-        Focus::Tracks,
-        None,
-        None,
-        Vec::new(),
-        &crate::app::Mode::Opening(field.clone()),
-        None,
+        Frame {
+            mode: Some(&mode),
+            ..Frame::view()
+        },
     )
     .0
 }
@@ -304,20 +264,16 @@ pub fn render_confirm(
     height: u16,
     confirm: &crate::app::Confirm,
 ) -> ratatui::buffer::Buffer {
-    render_view_full(
+    let mode = crate::app::Mode::Confirming(confirm.clone());
+    render_frame(
         state,
         layout,
-        &Theme::dark(),
         width,
         height,
-        0,
-        0,
-        Focus::Tracks,
-        None,
-        None,
-        Vec::new(),
-        &crate::app::Mode::Confirming(confirm.clone()),
-        None,
+        Frame {
+            mode: Some(&mode),
+            ..Frame::view()
+        },
     )
     .0
 }
@@ -330,20 +286,16 @@ pub fn render_saving(
     height: u16,
     field: &crate::app::Saving,
 ) -> ratatui::buffer::Buffer {
-    render_view_full(
+    let mode = crate::app::Mode::Saving(field.clone());
+    render_frame(
         state,
         layout,
-        &Theme::dark(),
         width,
         height,
-        0,
-        0,
-        Focus::Tracks,
-        None,
-        None,
-        Vec::new(),
-        &crate::app::Mode::Saving(field.clone()),
-        None,
+        Frame {
+            mode: Some(&mode),
+            ..Frame::view()
+        },
     )
     .0
 }
@@ -387,20 +339,20 @@ pub fn render_view_measuring(
     cell: Option<crate::layout::Column>,
     measuring: Vec<String>,
 ) -> ratatui::buffer::Buffer {
-    render_view_full(
+    render_frame(
         state,
         layout,
-        &Theme::dark(),
         width,
         height,
-        row_cursor,
-        track_offset,
-        focus,
-        dragging,
-        cell,
-        measuring,
-        &crate::app::Mode::Browsing,
-        None,
+        Frame {
+            row_cursor,
+            track_offset,
+            focus,
+            dragging,
+            cell,
+            measuring,
+            ..Frame::view()
+        },
     )
     .0
 }
@@ -416,51 +368,19 @@ pub fn render_running(
     mux_pace: Option<crate::pace::Pace>,
     encoding: crate::app::Encoding,
 ) -> ratatui::buffer::Buffer {
-    let layout = &layout.fitted(state);
-    let mut terminal =
-        Terminal::new(TestBackend::new(width, height)).expect("the test backend cannot fail");
-    let theme = Theme::dark();
-
-    let facts = crate::app::Facts::of(state);
-    let view = View {
-        messages: &[],
-        log: crate::app::Log::Hidden,
-        now_ms: 0,
+    render_frame(
         state,
-        facts: &facts,
-        schema: &[],
         layout,
-        theme: &theme,
-        focus: Focus::Tracks,
-        row_cursor: 0,
-        file_cursor: 0,
-        track_offset: 0,
-        file_offset: 0,
-        properties_offset: 0,
-        properties_cursor: 0,
-        measuring: Vec::new(),
-        mode: &crate::app::Mode::Browsing,
-        progress,
-        encoding,
-        mux_pace,
-        cell_takes_text: false,
-        dragging: None,
-        elapsed_ms: 0,
-        cell: None,
-        selected: Vec::new(),
-        source_file: None,
-        message: None,
-        interrupt_armed: false,
-        hints: Vec::new(),
-    };
-
-    terminal
-        .draw(|frame| {
-            ui::render(frame, &view);
-        })
-        .expect("drawing cannot fail");
-
-    terminal.backend().buffer().clone()
+        width,
+        height,
+        Frame {
+            progress,
+            encoding,
+            mux_pace,
+            ..Frame::bare()
+        },
+    )
+    .0
 }
 
 /// Renders one frame and returns both the buffer and interactive pointer spots/scrollbars.
@@ -482,20 +402,16 @@ pub fn render_scrolled_with_spots(
     row_cursor: usize,
     track_offset: usize,
 ) -> (ratatui::buffer::Buffer, ui::Drawn) {
-    render_view_full(
+    render_frame(
         state,
         layout,
-        &Theme::dark(),
         width,
         height,
-        row_cursor,
-        track_offset,
-        Focus::Tracks,
-        None,
-        None,
-        Vec::new(),
-        &crate::app::Mode::Browsing,
-        None,
+        Frame {
+            row_cursor,
+            track_offset,
+            ..Frame::view()
+        },
     )
 }
 
@@ -520,20 +436,15 @@ pub fn render_in_mode(
     height: u16,
     mode: &crate::app::Mode,
 ) -> (ratatui::buffer::Buffer, ui::Drawn) {
-    render_view_full(
+    render_frame(
         state,
         layout,
-        &Theme::dark(),
         width,
         height,
-        0,
-        0,
-        Focus::Tracks,
-        None,
-        None,
-        Vec::new(),
-        mode,
-        None,
+        Frame {
+            mode: Some(mode),
+            ..Frame::view()
+        },
     )
 }
 
@@ -546,23 +457,18 @@ pub fn render_in_theme(
     height: u16,
     row_cursor: usize,
 ) -> ratatui::buffer::Buffer {
-    let (buffer, _) = render_view_full(
+    render_frame(
         state,
         layout,
-        theme,
         width,
         height,
-        row_cursor,
-        0,
-        Focus::Tracks,
-        None,
-        None,
-        Vec::new(),
-        &crate::app::Mode::Browsing,
-        None,
-    );
-
-    buffer
+        Frame {
+            theme: Some(theme),
+            row_cursor,
+            ..Frame::view()
+        },
+    )
+    .0
 }
 
 /// Renders one frame with an optional status `said` message, returning the buffer and pointer targets.
@@ -573,81 +479,89 @@ pub fn said_with_spots(
     height: u16,
     said: Option<String>,
 ) -> (ratatui::buffer::Buffer, ui::Drawn) {
-    render_view_full(
+    render_frame(
         state,
         layout,
-        &Theme::dark(),
         width,
         height,
-        0,
-        0,
-        Focus::Tracks,
-        None,
-        None,
-        Vec::new(),
-        &crate::app::Mode::Browsing,
-        said,
+        Frame {
+            said,
+            ..Frame::view()
+        },
     )
 }
 
-fn render_view_full(
-    state: &State,
-    layout: &Layout,
-    theme: &Theme,
-    width: u16,
-    height: u16,
-    row_cursor: usize,
-    track_offset: usize,
+struct Frame<'a> {
+    theme: Option<&'a Theme>,
     focus: Focus,
+    row_cursor: usize,
+    file_cursor: usize,
+    track_offset: usize,
     dragging: Option<ui::DragFeedback>,
     cell: Option<crate::layout::Column>,
     measuring: Vec<String>,
-    mode: &crate::app::Mode,
+    mode: Option<&'a crate::app::Mode>,
+    progress: Option<u8>,
+    encoding: crate::app::Encoding,
+    mux_pace: Option<crate::pace::Pace>,
     said: Option<String>,
+    with_view_defaults: bool,
+}
+
+impl Frame<'_> {
+    fn bare() -> Self {
+        Self {
+            theme: None,
+            focus: Focus::Tracks,
+            row_cursor: 0,
+            file_cursor: 0,
+            track_offset: 0,
+            dragging: None,
+            cell: None,
+            measuring: Vec::new(),
+            mode: None,
+            progress: None,
+            encoding: crate::app::Encoding::Idle,
+            mux_pace: None,
+            said: None,
+            with_view_defaults: false,
+        }
+    }
+
+    fn view() -> Self {
+        Self {
+            with_view_defaults: true,
+            ..Self::bare()
+        }
+    }
+}
+
+fn render_frame(
+    state: &State,
+    layout: &Layout,
+    width: u16,
+    height: u16,
+    frame: Frame<'_>,
 ) -> (ratatui::buffer::Buffer, ui::Drawn) {
     let layout = &layout.fitted(state);
-
     let mut terminal =
         Terminal::new(TestBackend::new(width, height)).expect("the test backend cannot fail");
-
-    let cursor_track = crate::app::rows_of(state)
-        .get(row_cursor)
-        .and_then(|row| row.track())
-        .and_then(|at| state.track(at));
-    let selected = cursor_track
-        .map(|track| vec![track.id.clone()])
-        .unwrap_or_default();
+    let dark = Theme::dark();
+    let theme = frame.theme.unwrap_or(&dark);
+    let browsing = crate::app::Mode::Browsing;
+    let mode = frame.mode.unwrap_or(&browsing);
     let facts = crate::app::Facts::of(state);
-    let view = View {
-        messages: &[],
-        log: crate::app::Log::Hidden,
-        now_ms: 0,
-        state,
-        facts: &facts,
-        schema: &[],
-        layout,
-        theme,
-        focus,
-        row_cursor,
-        file_cursor: 0,
-        track_offset,
-        file_offset: 0,
-        properties_offset: 0,
-        properties_cursor: 0,
-        measuring,
-        mode,
-        progress: None,
-        encoding: crate::app::Encoding::Idle,
-        mux_pace: None,
-        cell_takes_text: mode.choosing().is_some() || cell == Some(crate::layout::Column::Language),
-        dragging,
-        elapsed_ms: 0,
-        cell,
-        selected,
-        source_file: cursor_track.and_then(|track| track.file.as_deref()),
-        message: said,
-        interrupt_armed: false,
-        hints: crate::keys::hints(&crate::keys::default_keymap())
+
+    let (selected, source_file, hints, cell_takes_text) = if frame.with_view_defaults {
+        let cursor_track = crate::app::rows_of(state)
+            .get(frame.row_cursor)
+            .and_then(|row| row.track())
+            .and_then(|at| state.track(at));
+        let selected = cursor_track
+            .map(|track| vec![track.id.clone()])
+            .unwrap_or_default();
+        let source_file = cursor_track.and_then(|track| track.file.as_deref());
+        let hints = crate::keys::hints(&crate::keys::default_keymap())
             .into_iter()
             .filter(|(_, actions)| actions != &[crate::app::Action::CycleLog])
             .map(|(hint, actions)| ui::Hint {
@@ -659,7 +573,44 @@ fn render_view_full(
                 rank: actions[0].rank(),
                 action: (actions.len() == 1).then(|| actions[0]),
             })
-            .collect(),
+            .collect();
+        let cell_takes_text =
+            mode.choosing().is_some() || frame.cell == Some(crate::layout::Column::Language);
+        (selected, source_file, hints, cell_takes_text)
+    } else {
+        (Vec::new(), None, Vec::new(), false)
+    };
+
+    let view = View {
+        messages: &[],
+        log: crate::app::Log::Hidden,
+        now_ms: 0,
+        state,
+        facts: &facts,
+        schema: &[],
+        layout,
+        theme,
+        focus: frame.focus,
+        row_cursor: frame.row_cursor,
+        file_cursor: frame.file_cursor,
+        track_offset: frame.track_offset,
+        file_offset: 0,
+        properties_offset: 0,
+        properties_cursor: 0,
+        measuring: frame.measuring,
+        mode,
+        progress: frame.progress,
+        encoding: frame.encoding,
+        mux_pace: frame.mux_pace,
+        cell_takes_text,
+        dragging: frame.dragging,
+        elapsed_ms: 0,
+        cell: frame.cell,
+        selected,
+        source_file,
+        message: frame.said,
+        interrupt_armed: false,
+        hints,
     };
 
     let mut drawn = ui::Drawn::default();

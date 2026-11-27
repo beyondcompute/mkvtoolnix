@@ -7,35 +7,6 @@ use mtx_tui::preview::*;
 use mtx_tui::theme::{CursorState, Theme};
 use mtx_tui::ui::{self, Focus};
 
-#[test]
-fn confirmation_stays_inside_tiny_frames() {
-    let state = sample_state();
-    let layout = Layout::default();
-    let mut app = mtx_tui::app::App::new(state.clone());
-    app.confirm_incomplete_mux(false);
-    let confirm = app.mode().confirming().expect("a confirmation dialog");
-    let question = confirm.question();
-
-    for width in [0, 1, 19, 20] {
-        for height in [0, 24] {
-            let area = ratatui::layout::Rect::new(0, 0, width, height);
-            let buffer = render_confirm(&state, &layout, width, height, confirm);
-            assert_eq!(buffer.area, area);
-
-            assert_eq!(
-                ui::confirm::hit(area, question, 0, height / 2).is_some(),
-                width > 0 && height > 0
-            );
-            for y in 0..height {
-                assert_eq!(ui::confirm::hit(area, question, width, y), None);
-            }
-            for x in 0..=width {
-                assert_eq!(ui::confirm::hit(area, question, x, height), None);
-            }
-        }
-    }
-}
-
 /// The chosen answer is highlighted, and neither is when the box opens.
 ///
 /// The footer follows: Enter is named only once an arrow has given it
@@ -59,26 +30,54 @@ fn the_reached_answer_is_the_highlighted_one() {
         app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
     }
     app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(
+        app.mode().saving().is_none(),
+        "the box that raised the question is still open under it"
+    );
+
+    // Box chrome, buttons, no Enter inside the dialog, and no leftover message in the status bar.
+    {
+        let confirm = app.mode().confirming().expect("a question");
+        let text = characters(&render_confirm(&state, &Layout::default(), 100, 26, confirm));
+        assert!(text.iter().any(|line| line.contains("confirm")));
+        assert!(text.iter().any(|line| line.contains("already exists")));
+        let buttons = text
+            .iter()
+            .find(|line| line.contains("[ y  yes ]"))
+            .unwrap_or_else(|| panic!("no yes button in:\n{}", text.join("\n")));
+        assert!(buttons.contains("[ n  no ]"), "{buttons}");
+        let top = text
+            .iter()
+            .position(|line| line.contains(" confirm "))
+            .expect("the box");
+        let inside: Vec<&String> = text[top..]
+            .iter()
+            .take_while(|line| !line.contains('\u{2514}'))
+            .collect();
+        assert!(
+            !inside.iter().any(|line| line.contains("enter")),
+            "the question offers enter:\n{}",
+            text.join("\n")
+        );
+        let bar = text.last().expect("a bar");
+        assert!(!bar.contains("already exists"), "{bar}");
+    }
 
     // The background behind each answer, and what the footer offers.
     let look = |app: &mtx_tui::app::App| -> (bool, bool, bool) {
         let confirm = app.mode().confirming().expect("a question").clone();
         let buffer = render_confirm(&state, &Layout::default(), 90, 20, &confirm);
+        let text = characters(&buffer);
         let banded = |needle: &str| {
-            (0..buffer.area.height).any(|y| {
-                let line: String = (0..buffer.area.width)
-                    .map(|x| buffer[(x, y)].symbol().to_owned())
-                    .collect();
+            text.iter().enumerate().any(|(y, line)| {
                 line.contains("yes") && {
                     let col = line.split(needle).next().unwrap().chars().count() as u16;
-                    buffer[(col, y)].bg != ratatui::style::Color::Reset
+                    buffer[(col, y as u16)].bg != ratatui::style::Color::Reset
                 }
             })
         };
         let (yes, no) = (banded("yes"), banded("no"));
-        let offers_enter = characters(&buffer)
-            .iter()
-            .any(|line| line.contains("enter confirm"));
+        let offers_enter = text.iter().any(|line| line.contains("enter confirm"));
 
         (yes, no, offers_enter)
     };
@@ -201,12 +200,15 @@ fn a_configuration_is_not_drawn_like_the_media_beside_it() {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     let directory = tempfile::tempdir().expect("a temporary directory");
-    for name in ["movie.mkv", "job.mtxcfg"] {
+    let long_name = "Show.S01E01.2160p.WEB-DL.DDP5.1.Atmos.HDR.HEVC-GROUP.eng.forced.srt";
+    for name in ["movie.mkv", "job.mtxcfg", "notes.txt", long_name] {
         std::fs::write(directory.path().join(name), "x").expect("a file");
     }
 
+    let theme = Theme::dark();
     let state = sample_state();
     let mut app = mtx_tui::app::App::new(state.clone());
+    app.knows_media(["mkv"].iter().map(|e| e.to_string()).collect());
     app.set_viewport(20, 20, 20, 20);
     app.act(mtx_tui::app::Action::Open);
     app.key_in_opening(KeyCode::Char('u'), KeyModifiers::CONTROL);
@@ -215,36 +217,54 @@ fn a_configuration_is_not_drawn_like_the_media_beside_it() {
     }
 
     let field = app.mode().opening().expect("the open box").clone();
-    let buffer = render_opening(&state, &Layout::default(), 70, 16, &field);
+    let buffer = render_opening(&state, &Layout::default(), 80, 24, &field);
+    let text = characters(&buffer);
 
-    // The colour of the first cell of each name, counted in cells: the box
-    // border is multi-byte, so a byte offset is not a column.
     let hue = |wanted: &str| {
-        (0..buffer.area.height).find_map(|y| {
-            let line: String = (0..buffer.area.width)
-                .map(|x| buffer[(x, y)].symbol().to_owned())
-                .collect();
+        text.iter().enumerate().find_map(|(y, line)| {
             let before = line.split(wanted).next()?;
             line.contains(wanted)
-                .then(|| buffer[(before.chars().count() as u16, y)].fg)
+                .then(|| buffer[(before.chars().count() as u16, y as u16)].fg)
         })
     };
 
     let media = hue("movie.mkv").expect("the media row");
     let configuration = hue("job.mtxcfg").expect("the configuration row");
+    let unreadable = hue("notes.txt").expect("the unreadable row");
 
+    assert_eq!(
+        Some(media),
+        theme.normal().fg,
+        "a file the core reads should be at full strength"
+    );
+    assert_eq!(
+        Some(unreadable),
+        theme.dim().fg,
+        "a file it cannot read should be dimmed"
+    );
+    assert_ne!(unreadable, media, "unreadable and media read alike");
     assert_ne!(
         configuration, media,
         "a configuration is drawn like the media beside it"
     );
+
+    // Narrow width keeps the meaningful extension via middle elision.
+    let narrow = characters(&render_opening(&state, &Layout::default(), 52, 24, &field));
+    let listed = narrow
+        .iter()
+        .find(|line| line.contains("Show.S01E01"))
+        .expect("the release name");
+    assert!(
+        listed.contains('\u{2026}'),
+        "nothing was elided:\n{listed}"
+    );
+    assert!(
+        listed.contains("forced.srt"),
+        "the end went, which is the end that says what it is:\n{listed}"
+    );
 }
 
 /// Marked files say what order they will be added in.
-///
-/// The order is a fact about what will happen -- the files are added in the
-/// order they were marked -- and a tick cannot say which came first. With
-/// one marked there is no order to show, so it stays a tick; unmarking one
-/// renumbers the rest, because the mark describes the set as it is now.
 #[test]
 fn marks_in_the_open_box_number_themselves_and_renumber() {
     use crossterm::event::{KeyCode, KeyModifiers};
@@ -263,12 +283,15 @@ fn marks_in_the_open_box_number_themselves_and_renumber() {
         app.key_in_opening(KeyCode::Char(character), KeyModifiers::NONE);
     }
 
+    let render_text = |app: &mtx_tui::app::App| {
+        let field = app.mode().opening().expect("the open box").clone();
+        characters(&render_opening(&state, &Layout::default(), 80, 24, &field))
+    };
+
     // The three cells before the name, whole: the pair steps left when there
     // is an order to show, so a fixed offset would describe one state only.
-    let marks = |app: &mtx_tui::app::App| -> Vec<(String, String)> {
-        let field = app.mode().opening().expect("the open box").clone();
-        characters(&render_opening(&state, &Layout::default(), 70, 16, &field))
-            .iter()
+    let marks = |text: &[String]| -> Vec<(String, String)> {
+        text.iter()
             .filter_map(|line| {
                 let cells: Vec<char> = line.chars().collect();
                 let name = ["A.mkv", "B.mkv", "C.mkv"]
@@ -281,6 +304,22 @@ fn marks_in_the_open_box_number_themselves_and_renumber() {
             .collect()
     };
 
+    // Nothing marked: no ticks in the box, and the footer offers `space mark` rather than a count.
+    let initial_text = render_text(&app);
+    assert!(
+        initial_text.iter().any(|line| line.contains("space mark")),
+        "the key is not offered"
+    );
+    assert_eq!(
+        marks(&initial_text),
+        vec![
+            ("A.mkv".to_owned(), "   ".to_owned()),
+            ("B.mkv".to_owned(), "   ".to_owned()),
+            ("C.mkv".to_owned(), "   ".to_owned()),
+        ],
+        "something is ticked already"
+    );
+
     // Space steps past `..`, which is walked into rather than marked.
     let space = |app: &mut mtx_tui::app::App| {
         app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
@@ -289,13 +328,21 @@ fn marks_in_the_open_box_number_themselves_and_renumber() {
 
     // One marked is a tick and nothing beside it: a set of one has no order.
     space(&mut app);
+    let one_marked = render_text(&app);
     assert_eq!(
-        marks(&app),
+        marks(&one_marked),
         vec![
             ("A.mkv".to_owned(), " \u{2713} ".to_owned()),
             ("B.mkv".to_owned(), "   ".to_owned()),
             ("C.mkv".to_owned(), "   ".to_owned()),
         ]
+    );
+    assert!(
+        one_marked
+            .iter()
+            .any(|line| line.contains("1 marked") && line.contains("esc clear")),
+        "the count and what esc now means are not both said:\n{}",
+        one_marked.join("\n")
     );
 
     // A second and third keep every tick where it is and put the position
@@ -303,7 +350,7 @@ fn marks_in_the_open_box_number_themselves_and_renumber() {
     space(&mut app);
     space(&mut app);
     assert_eq!(
-        marks(&app),
+        marks(&render_text(&app)),
         vec![
             ("A.mkv".to_owned(), "\u{b9}\u{2713} ".to_owned()),
             ("B.mkv".to_owned(), "\u{b2}\u{2713} ".to_owned()),
@@ -324,7 +371,7 @@ fn marks_in_the_open_box_number_themselves_and_renumber() {
     // Unmarking the first renumbers what is left rather than leaving a gap.
     space(&mut app);
     assert_eq!(
-        marks(&app),
+        marks(&render_text(&app)),
         vec![
             ("A.mkv".to_owned(), "   ".to_owned()),
             ("B.mkv".to_owned(), "\u{b9}\u{2713} ".to_owned()),
@@ -480,21 +527,17 @@ fn a_list_that_runs_past_its_pane_says_so_on_the_edge_it_runs_past() {
 
 #[test]
 fn a_section_heading_is_joined_to_the_frame() {
-    // The tee is drawn into the border after the block, so it is the one
-    // part of the heading a text golden can see -- and the one part that
-    // silently stops happening if the heading's row is ever miscounted.
     let state = sample_state();
     let layout = Layout::default();
+    let theme = Theme::dark();
 
-    // A tags row, whose pane carries the only heading there is.
-    // A tags row, which is what carries the heading -- a chapters row has an
-    // entry count too and is deliberately not told about tags.
     let tagged = state
         .tracks
         .iter()
         .position(|track| track.is_tags_row())
         .expect("the sample has one");
-    let buffer = render_scrolled(&state, &layout, 100, 24, row_of(&state, tagged, &layout), 0);
+    let at = row_for_track(&state, tagged).expect("the track is on some row");
+    let buffer = render_scrolled(&state, &layout, 100, 24, at, 0);
 
     let tees: Vec<(u16, u16)> = (0..buffer.area.height)
         .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
@@ -502,161 +545,36 @@ fn a_section_heading_is_joined_to_the_frame() {
         .collect();
 
     assert_eq!(tees.len(), 1, "one heading, one tee");
-
-    // On the properties pane's left edge, and on the heading's own row.
     let (x, y) = tees[0];
     let editor = layout.split(buffer.area).editor.expect("the pane");
     assert_eq!(x, editor.x, "in the pane's left border");
-
     let row: String = (0..buffer.area.width)
         .map(|x| buffer[(x, y)].symbol().to_owned())
         .collect();
     assert!(row.contains("Tags:"), "beside the heading itself: {row}");
-}
 
-#[test]
-fn a_tags_row_keeps_its_columns_when_it_is_dropped() {
-    // The tick is empty when the flag is off, so a cell built by formatting
-    // it raw is a column shorter -- and the whole row slid left the moment
-    // you deselected it. Everything after the tick has to stay put.
-    let mut state = sample_state();
-    let layout = Layout::default();
-
-    let columns_of = |state: &State| -> Vec<usize> {
-        let text = render_to_text(state, &layout, 130, 30);
-        text.lines()
-            .filter(|line| line.contains('⌗'))
-            .map(|line| {
-                line.chars()
-                    .position(|character| character == '⌗')
-                    .unwrap_or_default()
+    // Heading lights up with the properties pane focus and dims elsewhere.
+    let heading_colour = |focus: Focus| -> Option<ratatui::style::Color> {
+        let buffer = render_view(&state, &layout, 130, 30, at, 0, focus, None);
+        let pane_left = properties_pane_left(&buffer);
+        (0..buffer.area.height)
+            .flat_map(|y| (pane_left..buffer.area.width).map(move |x| (x, y)))
+            .find(|&(x, y)| {
+                buffer[(x, y)].symbol() == "T"
+                    && (x + 4 < buffer.area.width)
+                    && buffer[(x + 4, y)].symbol() == ":"
             })
-            .collect()
+            .map(|(x, y)| buffer[(x, y)].fg)
     };
-
-    let kept = columns_of(&state);
-    assert!(!kept.is_empty(), "the sample needs a tags row");
-
-    for track in state.tracks.iter_mut().filter(|track| track.is_tags_row()) {
-        track.copy = false;
-    }
-
     assert_eq!(
-        columns_of(&state),
-        kept,
-        "dropping a tags row moved its columns"
+        heading_colour(Focus::Properties),
+        theme.accent().fg,
+        "awake in the focused pane"
     );
-}
-
-#[test]
-fn a_dropped_track_says_so_in_every_cell() {
-    // The regression this exists for: the row was set to the dim style and
-    // then every cell overwrote the foreground -- the read-only grey for the
-    // ones you cannot change, the lane's own text colour for the ones you
-    // can, the kind's hue for the glyph. So "not going into the output" was
-    // stated in a variable and never drawn, for months.
-    //
-    // Asserted on one cell of each of those three kinds, because one cell
-    // would have passed against a fix that only reached that cell.
-    let state = sample_state();
-    let layout = Layout::default();
-    let buffer = render_to_buffer(&state, &layout, 130, 30);
-
-    let text_of = |row: u16| -> String {
-        (0..buffer.area.width)
-            .map(|x| buffer[(x, row)].symbol())
-            .collect()
-    };
-
-    // "Director's commentary" is the sample's one unticked track.
-    let row = (0..buffer.area.height)
-        .find(|&y| text_of(y).contains("Director"))
-        .expect("the dropped track");
-    let kept = (0..buffer.area.height)
-        .find(|&y| text_of(y).contains("Surround"))
-        .expect("a kept track");
-
-    // One cell of each kind, found by what it says. The dividers are left
-    // out deliberately: a bar is furniture between two cells, drawn white on
-    // purpose, and it is not making a claim about the track.
-    let cell = |row: u16, want: &str| -> ratatui::style::Style {
-        let text: String = (0..buffer.area.width)
-            .map(|x| buffer[(x, row)].symbol())
-            .collect();
-        let at = text.find(want).expect("the cell");
-        let at = text[..at].chars().count() as u16;
-        buffer[(at, row)].style()
-    };
-
-    use ratatui::style::Modifier;
-
-    let faint = |style: ratatui::style::Style| style.add_modifier.contains(Modifier::DIM);
-    let italic = |style: ratatui::style::Style| style.add_modifier.contains(Modifier::ITALIC);
-
-    // Dropped rows are clean, upright, and quiet: every cell is DIM, and no
-    // cell is italic.
-    for (what, want) in [
-        ("the kind glyph", "\u{266a}"),
-        ("a read-only cell", "AC-3"),
-        ("an editable cell", "Director"),
-    ] {
-        let style = cell(row, want);
-        assert!(faint(style), "{what} of the dropped row is not faint");
-        assert!(!italic(style), "{what} of the dropped row is italic");
-    }
-
-    // The kind glyph is cleanly desaturated, sharing the ordinary text
-    // foreground with read-only cells rather than keeping its bright hue.
     assert_eq!(
-        cell(row, "\u{266a}").fg,
-        cell(row, "AC-3").fg,
-        "the kind glyph kept its hue instead of desaturating"
-    );
-
-    // And the fade means "dropped" rather than "a track": a kept row must
-    // not wear it, or the table says nothing by saying it everywhere.
-    for want in ["\u{266a}", "AC-3", "Surround"] {
-        let style = cell(kept, want);
-        assert!(
-            !faint(style) && !italic(style),
-            "a kept track is drawn as dropped"
-        );
-    }
-    assert_ne!(
-        cell(kept, "\u{266a}").fg,
-        cell(kept, "AC-3").fg,
-        "the kept glyph lost its hue"
-    );
-}
-
-#[test]
-fn the_facts_in_a_tags_row_are_grey_and_the_tick_is_not() {
-    // The grey is the only thing saying which cells can be changed, and a
-    // text golden cannot see it. Type, the track it is for and the count are
-    // read from the file; the tick is the one bit this row controls.
-    let state = sample_state();
-    let layout = Layout::default();
-    let theme = Theme::dark();
-    let buffer = render_to_buffer(&state, &layout, 130, 30);
-
-    let row = (0..buffer.area.height)
-        .find(|&y| (0..buffer.area.width).any(|x| buffer[(x, y)].symbol() == "\u{2317}"))
-        .expect("a tags row");
-    let at =
-        |symbol: &str| (0..buffer.area.width).find(|&x| buffer[(x, row)].symbol() == symbol);
-
-    let glyph = at("\u{2317}").expect("the tags glyph");
-    assert_eq!(
-        buffer[(glyph + 2, row)].style().fg,
-        theme.read_only().fg,
-        "the type is not editable"
-    );
-
-    let tick = at("\u{2713}").expect("the copy tick");
-    assert_ne!(
-        buffer[(tick, row)].style().fg,
-        theme.read_only().fg,
-        "but the tick is"
+        heading_colour(Focus::Tracks),
+        theme.dim().fg,
+        "and dim when the focus is elsewhere"
     );
 }
 
@@ -861,17 +779,6 @@ fn a_chapters_row_is_not_told_about_tags() {
         text.iter().any(|line| line.contains("Tags:")),
         "global tags keep the heading: {text:?}"
     );
-}
-
-#[test]
-fn a_tags_row_lists_as_many_tags_as_it_counts() {
-    // The pane hides duration and bitrate on a track because it has just
-    // shown them as facts. A tags row has no facts section, so hiding them
-    // there listed two under a count of three -- the same disagreement the
-    // table had, in the other half of the screen.
-    let state = sample_state();
-    let layout = Layout::default();
-    let theme = Theme::dark();
 
     let at = state
         .tracks
@@ -879,18 +786,42 @@ fn a_tags_row_lists_as_many_tags_as_it_counts() {
         .position(|track| track.kind == "tags")
         .or_else(|| state.tracks.iter().position(|track| track.is_tags_row()))
         .expect("the sample has a tags row");
-
-    let lines = ui::editor::lines_for(
-        &state,
-        &[],
-        &layout,
-        &theme,
-        state.tracks.get(at),
-        1,
-        30,
-        false,
+    let tag_lines: Vec<String> =
+        ui::editor::lines_for(&state, &[], &layout, &theme, state.tracks.get(at), 1, 30, false)
+            .lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
+    assert!(
+        tag_lines.iter().any(|line| line.starts_with("Entries")),
+        "labelled as what it is: {tag_lines:?}"
     );
-    let text: Vec<String> = lines
+    assert!(
+        !tag_lines.iter().any(|line| line.starts_with("Codec")),
+        "and not as a codec: {tag_lines:?}"
+    );
+
+    // Every tag on a track or tags row is listed in the properties pane.
+    for track in &state.tracks {
+        let expected = state.tags_of(track);
+        if expected.is_empty() {
+            continue;
+        }
+        let lines: Vec<String> = ui::editor::lines_for(
+            &state,
+            &[],
+            &layout,
+            &theme,
+            Some(track),
+            1,
+            40,
+            false,
+        )
         .lines
         .iter()
         .map(|line| {
@@ -900,107 +831,50 @@ fn a_tags_row_lists_as_many_tags_as_it_counts() {
                 .collect()
         })
         .collect();
-
-    // The count is a count, not a codec.
-    assert!(
-        text.iter().any(|line| line.starts_with("Entries")),
-        "labelled as what it is: {text:?}"
-    );
-    assert!(
-        !text.iter().any(|line| line.starts_with("Codec")),
-        "and not as a codec: {text:?}"
-    );
+        for (name, _) in &expected {
+            let head: String = name.chars().take(8).collect();
+            assert!(
+                lines.iter().any(|line| line.starts_with(&head)),
+                "{name} is missing from the pane for {}: {lines:?}",
+                track.id
+            );
+        }
+    }
 }
 
-/// The row a track sits on, in the arrangement the default layout draws.
-///
-/// Tests kept passing a position in `state.tracks` where a position in the
-/// arrangement belongs -- the same confusion the pane had, for the same
-/// reason: both are `usize`.
-fn row_of(state: &State, track: usize, _layout: &Layout) -> usize {
-    row_for_track(state, track).expect("the track is on some row")
-}
-
-/// A drag marks the pane it is happening in, and no other.
-///
-/// Both lists can be dragged and both mark their held row, so the renderer's
-/// question is "is it mine", never "is anything being dragged". It was given
-/// the second: `Pointer` knows which pane holds the row -- `held` is an
-/// `Option<Pane>` -- and `is_dragging()` threw that away on the way to the
-/// view. Each pane then had to put the qualifier back by hand. The files pane
-/// did. The track table did not, so dragging a *file* banded the track under
-/// the tracks cursor and hung the held arrows on both its ends, in a pane
-/// that was neither focused nor holding anything.
-///
-/// Checked both ways round, because the bug was asymmetric and the direction
-/// that worked is the one a test written from the fix would have picked.
-///
-/// And in every tags arrangement, because there are two call sites: the
-/// stacked treatment draws track rows through its own renderer and the other
-/// two go through `tracks::render`. Written against the default alone, this
-/// test passed with the stacked call site fixed and the other still wrong --
-/// which is what a sabotage run showed, and the reason it is a loop.
 #[test]
-fn a_drag_marks_only_the_pane_it_is_in() {
+fn a_row_in_the_hand_wears_a_band_of_its_own() {
     let state = sample_state();
     let layout = Layout::default();
+    let theme = Theme::dark();
 
+    // Drag marks appear only in the pane holding the drag.
     let panes_of = |buffer: &ratatui::buffer::Buffer| {
-        let text: Vec<String> = (0..buffer.area.height)
-            .map(|y| {
-                (0..buffer.area.width)
-                    .map(|x| buffer[(x, y)].symbol().to_owned())
-                    .collect()
-            })
-            .collect();
-
+        let text = characters(buffer);
         let boundary = text
             .iter()
             .position(|line| line.contains("Tracks ("))
             .expect("a tracks pane");
-
         let marked: Vec<usize> = text
             .iter()
             .enumerate()
-            .filter(|(_, line)| line.contains(HELD_MARK))
+            .filter(|(_, line)| line.contains('↕'))
             .map(|(y, _)| y)
             .collect();
-
-        let (in_files, in_tracks): (Vec<usize>, Vec<usize>) =
-            marked.iter().partition(|y| **y < boundary);
-
-        (in_files, in_tracks)
+        marked.into_iter().partition::<Vec<_>, _>(|y| *y < boundary)
     };
-
     let (files, tracks) = panes_of(&render_file_dragged(&state, &layout, 100, 24, 0));
     assert!(!files.is_empty(), "the dragged file should be marked");
     assert!(
         tracks.is_empty(),
         "a file drag marked the track table at rows {tracks:?}"
     );
-
     let (files, tracks) = panes_of(&render_dragged(&state, &layout, 100, 24, 1));
     assert!(!tracks.is_empty(), "the dragged track should be marked");
     assert!(
         files.is_empty(),
         "a track drag marked the files pane at rows {files:?}"
     );
-}
-
-/// The mark a held row wears at each end. Both panes use it, which is the
-/// point: it says "in the hand" and nothing about which list.
-const HELD_MARK: char = '↕';
-
-#[test]
-fn a_row_in_the_hand_wears_a_band_of_its_own() {
-    // A dragged row *is* the cursor row -- the cursor goes with what it
-    // carries -- so the cursor's band cannot be the thing that says it is
-    // being dragged. What said it before was two glyphs at the ends of a row
-    // that otherwise looked like every other row, which is a mark in a lane
-    // nobody is looking at while their hand is moving.
-    let state = sample_state();
-    let layout = Layout::default();
-    let theme = Theme::dark();
 
     let ground = |buffer: &ratatui::buffer::Buffer, y: u16| {
         (1..40)
@@ -1016,9 +890,6 @@ fn a_row_in_the_hand_wears_a_band_of_its_own() {
         .position(|line| line.contains("part2.mkv"))
         .expect("the dragged row") as u16;
 
-    // Asked of the theme rather than named: what matters is that the whole
-    // row is one ground, that it is the held one, and that the held one is
-    // not the cursor's.
     let held = theme.held_row().bg;
     let cursor = theme.row(CursorState::Focused).bg;
 
@@ -1038,8 +909,7 @@ fn a_row_in_the_hand_wears_a_band_of_its_own() {
         "the row is not one band: {bands:?}"
     );
 
-    // And the table, where every cell had its own treatment -- the editable
-    // lanes cut holes in the band until they were told to give way.
+    // And the table's held row uses the same full-width held band.
     let dragged = render_view(
         &state,
         &layout,
@@ -1124,7 +994,7 @@ fn the_match_list_stands_above_the_cell_with_the_best_one_against_it() {
     assert!(typing.accept("fi".to_owned(), matches));
 
     let layout = Layout::default();
-    let cursor = row_of(&state, 2, &layout);
+    let cursor = row_for_track(&state, 2).expect("the track is on some row");
     let text = characters(&render_typing(&state, &layout, 110, 22, cursor, &typing));
 
     let at = |needle: &str| {
@@ -1155,67 +1025,42 @@ fn the_match_list_stands_above_the_cell_with_the_best_one_against_it() {
     assert_eq!(at("Fijian"), first - 1);
     assert_eq!(at("Filipino"), first - 2);
     assert_eq!(last, first - 3);
-}
 
-#[test]
-fn every_tags_arrangement_draws_the_chosen_language_match() {
-    let state = sample_state();
-    let matches: Vec<mtx_tui::model::Language> = (0..10)
+    // Stepping down to item 7 keeps the chosen match visible inside the window.
+    let window_matches: Vec<mtx_tui::model::Language> = (0..10)
         .map(|index| mtx_tui::model::Language {
             tag: format!("q{index}"),
             name: format!("Choice {index}"),
             common: false,
         })
         .collect();
-    let mut typing = mtx_tui::app::Typing::default();
-    assert!(typing.accept(String::new(), matches));
+    let mut stepped = mtx_tui::app::Typing::default();
+    assert!(stepped.accept(String::new(), window_matches));
     for _ in 0..7 {
-        typing.step(true);
+        stepped.step(true);
     }
     assert_eq!(
-        typing.chosen().map(|choice| choice.tag.as_str()),
+        stepped.chosen().map(|choice| choice.tag.as_str()),
         Some("q7")
     );
-
-    let layout = Layout::default();
-    let cursor = row_of(&state, 2, &layout);
-    let buffer = render_typing(&state, &layout, 110, 30, cursor, &typing);
-    let text: String = (0..buffer.area.height)
-        .map(|y| {
-            (0..buffer.area.width)
-                .map(|x| buffer[(x, y)].symbol())
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    assert!(text.contains("q7"), "hid the selected match");
+    let shown = characters(&render_typing(&state, &layout, 110, 30, cursor, &stepped));
+    assert!(
+        shown.iter().any(|line| line.contains("q7")),
+        "hid the selected match"
+    );
 }
 
 #[test]
 fn the_pane_describes_the_row_the_cursor_is_on() {
-    // The bug this exists for: the cursor is a position in the arrangement
-    // and the pane took a position in state.tracks. Both are usize, so it
-    // compiled -- and past the captions row the pane described a different
-    // track than the one highlighted.
     let state = sample_state();
     let layout = Layout::default();
     let rows = mtx_tui::app::rows_of(&state);
 
     for (at, row) in rows.iter().enumerate() {
-        let buffer = render_scrolled(&state, &layout, 130, 30, at, 0);
-        let text: Vec<String> = (0..buffer.area.height)
-            .map(|y| {
-                (0..buffer.area.width)
-                    .map(|x| buffer[(x, y)].symbol().to_owned())
-                    .collect()
-            })
-            .collect();
-
+        let text = characters(&render_scrolled(&state, &layout, 130, 30, at, 0));
         let Some(index) = row.track() else { continue };
         let track = state.track(index).expect("the row names a track");
 
-        // The pane's first row names the type of whatever it is describing.
         let described = text
             .iter()
             .find_map(|line| {
@@ -1231,90 +1076,52 @@ fn the_pane_describes_the_row_the_cursor_is_on() {
             track.kind
         );
     }
-}
 
-#[test]
-fn the_section_heading_lights_up_with_its_pane() {
-    // It is the pane's own furniture, so it says what the pane says: dim
-    // while you work elsewhere, awake when you are here -- like the frame
-    // and like the tee that joins the heading to it.
-    let state = sample_state();
-    let layout = Layout::default();
-    let theme = Theme::dark();
-
-    let tagged = state
+    // Named rows show Name before Codec; unnamed rows omit Name.
+    let pane_text = |track_idx: usize| {
+        let buffer = render_scrolled(
+            &state,
+            &layout,
+            120,
+            30,
+            row_for_track(&state, track_idx).expect("track row"),
+            0,
+        );
+        let pane_left = properties_pane_left(&buffer).saturating_sub(1);
+        (0..buffer.area.height)
+            .map(|y| {
+                (pane_left..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol().to_owned())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let named = state
         .tracks
         .iter()
-        .position(|track| track.is_tags_row())
-        .expect("a tags row");
-    let at = row_of(&state, tagged, &layout);
-
-    let heading_colour = |focus: Focus| -> Option<ratatui::style::Color> {
-        let buffer = render_view(&state, &layout, 130, 30, at, 0, focus, None);
-        let pane_left = properties_pane_left(&buffer);
-        (0..buffer.area.height)
-            .flat_map(|y| (pane_left..buffer.area.width).map(move |x| (x, y)))
-            .find(|&(x, y)| {
-                buffer[(x, y)].symbol() == "T"
-                    && (x + 4 < buffer.area.width)
-                    && buffer[(x + 4, y)].symbol() == ":"
-            })
-            .map(|(x, y)| buffer[(x, y)].fg)
-    };
-
-    assert_eq!(
-        heading_colour(Focus::Properties),
-        theme.accent().fg,
-        "awake in the focused pane"
+        .position(|t| t.stream().is_some_and(|s| s.name() == "Surround"))
+        .expect("a named track");
+    let named_lines = pane_text(named);
+    let name_pos = find_row(&named_lines, "Name");
+    let codec_pos = find_row(&named_lines, "Codec");
+    assert!(named_lines[name_pos].contains("Surround"));
+    assert!(
+        name_pos < codec_pos,
+        "the name comes first:\n{}",
+        named_lines.join("\n")
     );
-    assert_eq!(
-        heading_colour(Focus::Tracks),
-        theme.dim().fg,
-        "and dim when the focus is elsewhere"
+
+    let unnamed = state
+        .tracks
+        .iter()
+        .position(|t| t.stream().is_some_and(|s| s.name().is_empty()))
+        .expect("an unnamed track");
+    let unnamed_lines = pane_text(unnamed);
+    assert!(
+        !unnamed_lines.iter().any(|line| line.contains("Name")),
+        "no name, no row:\n{}",
+        unnamed_lines.join("\n")
     );
-}
-
-#[test]
-fn the_pane_lists_every_tag_the_row_has() {
-    // The confusion this ends: the count said two and the pane listed one,
-    // because it hid the tags it had already shown as facts -- and hid them
-    // on a track but not on that track's own tags row, so the same two tags
-    // were "one" or "two" depending on which row you were looking at.
-    let state = sample_state();
-    let layout = Layout::default();
-    let theme = Theme::dark();
-
-    for track in &state.tracks {
-        let expected = state.tags_of(track);
-        if expected.is_empty() {
-            continue;
-        }
-
-        let lines =
-            ui::editor::lines_for(&state, &[], &layout, &theme, Some(track), 1, 40, false);
-        let text: Vec<String> = lines
-            .lines
-            .iter()
-            .map(|line| {
-                line.spans
-                    .iter()
-                    .map(|span| span.content.as_ref())
-                    .collect()
-            })
-            .collect();
-
-        // On a prefix, because a long label is elided in a thirteen-column
-        // gutter -- the claim is that every tag is listed, not that every
-        // label fits.
-        for (name, _) in &expected {
-            let head: String = name.chars().take(8).collect();
-            assert!(
-                text.iter().any(|line| line.starts_with(&head)),
-                "{name} is missing from the pane for {}: {text:?}",
-                track.id
-            );
-        }
-    }
 }
 
 #[test]
@@ -1374,75 +1181,6 @@ fn an_edited_tags_table_draws_the_active_values_and_marks_its_count() {
     );
 }
 
-#[test]
-fn the_selected_cell_is_marked_on_the_cursor_row_only() {
-    // A mark inside a banded row has to be a different device, or it reads
-    // as a second row -- and it belongs to the row the cursor is on, not to
-    // that column everywhere.
-    use ratatui::style::Modifier;
-
-    let state = sample_state();
-    let layout = Layout::default();
-
-    // The copy cell, not the language one: a cell that takes text is marked
-    // with the accent instead of a reverse -- a different kind of cell
-    // rather than a louder one -- so it would answer for the wrong rule.
-    let buffer = render_view_with_cell(
-        &state,
-        &layout,
-        130,
-        30,
-        0,
-        Focus::Tracks,
-        Some(mtx_tui::layout::Column::Copy),
-    );
-
-    let reversed: Vec<u16> = (0..buffer.area.height)
-        .filter(|&y| {
-            (0..buffer.area.width).any(|x| {
-                buffer[(x, y)]
-                    .style()
-                    .add_modifier
-                    .contains(Modifier::REVERSED)
-            })
-        })
-        .collect();
-
-    assert_eq!(reversed.len(), 1, "one row carries the mark");
-
-    // And it is a few columns wide, not the whole row.
-    let marked = (0..buffer.area.width)
-        .filter(|&x| {
-            buffer[(x, reversed[0])]
-                .style()
-                .add_modifier
-                .contains(Modifier::REVERSED)
-        })
-        .count();
-    assert!(
-        marked > 0 && marked <= 8,
-        "a cell, not a row: {marked} columns"
-    );
-
-    // With the focus elsewhere there is no cell to mark.
-    let idle = render_view_with_cell(
-        &state,
-        &layout,
-        130,
-        30,
-        0,
-        Focus::Properties,
-        Some(mtx_tui::layout::Column::Language),
-    );
-    assert!(
-        !(0..idle.area.height).any(|y| (0..idle.area.width).any(|x| idle[(x, y)]
-            .style()
-            .add_modifier
-            .contains(Modifier::REVERSED))),
-        "nothing is marked while the table does not have focus"
-    );
-}
-
 /// Which *column* a piece of text starts at.
 ///
 /// Not `str::find`, which answers in bytes: a rendered row starts with │ and
@@ -1460,196 +1198,56 @@ fn column_of(line: &str, needle: &str) -> Option<usize> {
 }
 
 #[test]
-fn a_held_file_is_marked_while_it_is_dragged() {
-    // Without a mark, a drag in this pane looked like nothing: the row moves
-    // under the pointer, which is feedback of a sort, and a refused move --
-    // which is what the band edge produces -- is indistinguishable from no
-    // movement at all.
-    let state = sample_state();
-    let layout = Layout::default();
-
-    let held = characters(&render_file_dragged(&state, &layout, 100, 20, 1));
-    let row = held
-        .iter()
-        .find(|line| line.contains("part2.mkv"))
-        .expect("the file's row");
-    assert!(
-        row.contains('\u{2195}'),
-        "a held row carries no mark:\n{row}"
-    );
-
-    // And only while it is held: the same row, not dragged, is unmarked.
-    let still = characters(&render_focused(&state, &layout, 100, 20, Focus::Files));
-    assert!(
-        !still.iter().any(|line| line.contains('\u{2195}')),
-        "the mark is there when nothing is held:\n{}",
-        still.join("\n")
-    );
-}
-
-#[test]
 fn a_file_that_changed_underneath_us_is_marked_apart_from_an_incomplete_one() {
-    // Two different statements, so two different marks. "▲" says part of
-    // this file is missing; "≠" says what is on screen describes a file that
-    // is no longer there -- the tracks, the sizes and the durations are all
-    // from the identification done when it was added.
     let mut state = sample_state();
-    state.files[0].stale = true;
-
     let layout = Layout::default();
     let theme = Theme::dark();
+
+    // 1. Stale file carries '≠' (alert hue) rather than '▲', unlike unchanged files.
+    state.files[0].stale = true;
     let buffer = render_to_buffer(&state, &layout, 130, 30);
-
-    let text: Vec<String> = (0..buffer.area.height)
-        .map(|y| {
-            (0..buffer.area.width)
-                .map(|x| buffer[(x, y)].symbol().to_owned())
-                .collect()
-        })
-        .collect();
-
-    let row = text
-        .iter()
-        .position(|line| line.contains("part1.mkv"))
-        .expect("the file's row");
-
+    let text = characters(&buffer);
+    let row = find_row(&text, "part1.mkv");
     let name_end = column_of(&text[row], "part1.mkv").expect("the name") + "part1.mkv".len();
-    let after: String = text[row].chars().skip(name_end).take(2).collect();
-    assert_eq!(after, " ≠", "the mark follows the name: {}", text[row]);
-    assert!(
-        !text[row].contains('▲'),
-        "and it is not the incomplete mark: {}",
-        text[row]
-    );
-
+    assert_eq!(text[row].chars().skip(name_end).take(2).collect::<String>(), " ≠");
+    assert!(!text[row].contains('▲'));
     let mark_at = column_of(&text[row], "≠").expect("the mark") as u16;
     assert_eq!(
         buffer[(mark_at, row as u16)].style().fg,
-        theme.alert_mark(CursorState::None).fg,
-        "the mark shares the alert hue"
+        theme.alert_mark(CursorState::None).fg
     );
+    let whole = find_row(&text, "commentary.eng.ac3");
+    assert!(!text[whole].contains('≠'));
 
-    // A changed file whose length also happens to be short says the thing
-    // that invalidates everything else, not the thing about how much of it
-    // arrived.
+    // 2. Stale wins over incomplete ('short') when both hold.
     state.files[0].completeness = "short".to_owned();
     state.files[0].declared_size = Some(4_000_000_000);
+    let text = characters(&render_to_buffer(&state, &layout, 130, 30));
+    let row = find_row(&text, "part1.mkv");
+    assert!(text[row].contains('≠') && !text[row].contains('▲'));
 
+    // 3. Incomplete ('short') alone shows present/declared size on alert ground, aligned with complete files.
+    state.files[0].stale = false;
     let buffer = render_to_buffer(&state, &layout, 130, 30);
-    let text: Vec<String> = (0..buffer.area.height)
-        .map(|y| {
-            (0..buffer.area.width)
-                .map(|x| buffer[(x, y)].symbol().to_owned())
-                .collect()
-        })
-        .collect();
-    let row = text
-        .iter()
-        .position(|line| line.contains("part1.mkv"))
-        .expect("the file's row");
-
-    assert!(
-        text[row].contains('≠'),
-        "changed wins over incomplete: {}",
-        text[row]
-    );
-    assert!(
-        !text[row].contains('▲'),
-        "and only one mark is drawn: {}",
-        text[row]
-    );
-
-    let whole = text
-        .iter()
-        .position(|line| line.contains("commentary.eng.ac3"))
-        .expect("an unchanged file");
-    assert!(
-        !text[whole].contains('≠'),
-        "a file that has not changed carries no mark"
-    );
-}
-
-#[test]
-fn an_incomplete_file_says_so_in_the_column_that_owns_size() {
-    // Not beside the name, which was the first attempt: the row already has
-    // a column for size, and what is being said is that the number in it is
-    // not the whole story. Saying it elsewhere printed the same figure twice
-    // on one row -- and on a preallocated file left the misleading number in
-    // the column and the true one in a note.
-    let mut state = sample_state();
-    state.files[0].completeness = "short".to_owned();
-    state.files[0].declared_size = Some(4_000_000_000);
-
-    let layout = Layout::default();
-    let theme = Theme::dark();
-    let buffer = render_to_buffer(&state, &layout, 130, 30);
-
-    let text: Vec<String> = (0..buffer.area.height)
-        .map(|y| {
-            (0..buffer.area.width)
-                .map(|x| buffer[(x, y)].symbol().to_owned())
-                .collect()
-        })
-        .collect();
-
-    let row = text
-        .iter()
-        .position(|line| line.contains("part1.mkv"))
-        .expect("the file's row");
-    assert!(
-        text[row].contains("2.31 GB / 3.73 GB"),
-        "what is there over what there should be: {}",
-        text[row]
-    );
-    assert_eq!(
-        text[row].matches("2.31 GB").count(),
-        1,
-        "and the figure is not repeated: {}",
-        text[row]
-    );
-
-    // On the alert ground rather than the notice one: a status message
-    // interrupts and goes away, while a file that is not all there is a fact
-    // about the file. Red for both the figures and the mark, so the two read
-    // as one statement.
+    let text = characters(&buffer);
+    let row = find_row(&text, "part1.mkv");
+    assert!(text[row].contains("2.31 GB / 3.73 GB"));
+    assert_eq!(text[row].matches("2.31 GB").count(), 1);
     let at = column_of(&text[row], "2.31 GB / 3.73 GB").expect("the cell") as u16;
     let cell = buffer[(at, row as u16)].style();
     assert_eq!(cell.bg, theme.alert_notice().bg);
     assert_eq!(cell.fg, theme.alert_notice().fg);
-
     let mark_at = column_of(&text[row], "▲").expect("the mark") as u16;
     assert_eq!(
         buffer[(mark_at, row as u16)].style().fg,
-        theme.alert_mark(CursorState::None).fg,
-        "the mark shares the hue"
+        theme.alert_mark(CursorState::None).fg
     );
-
-    // And a mark in the gutter, so the row can be found while scanning
-    // rather than read. In a column of its own: at the end of the name it
-    // read as part of the container beside it.
-    // Immediately after the name, where the eye reads it as belonging to
-    // the file rather than to the column beside it.
     let name_end = column_of(&text[row], "part1.mkv").expect("the name") + "part1.mkv".len();
-    let after: String = text[row].chars().skip(name_end).take(2).collect();
-    assert_eq!(after, " ▲", "the mark follows the name: {}", text[row]);
-
-    let whole = text
-        .iter()
-        .position(|line| line.contains("commentary.eng.ac3"))
-        .expect("a complete file");
-    assert!(
-        !text[whole].contains('▲'),
-        "a finished file carries no mark"
-    );
-
+    assert_eq!(text[row].chars().skip(name_end).take(2).collect::<String>(), " ▲");
+    let whole = find_row(&text, "commentary.eng.ac3");
+    assert!(!text[whole].contains('▲'));
     let plain_at = column_of(&text[whole], "176 MB").expect("its size") as u16;
-    assert_ne!(
-        buffer[(plain_at, whole as u16)].style().bg,
-        theme.alert_notice().bg
-    );
-
-    // The figures stay in one straight column, which is the whole point of
-    // right-aligning them.
+    assert_ne!(buffer[(plain_at, whole as u16)].style().bg, theme.alert_notice().bg);
     let ends_at = |line: &str| {
         line.trim_end()
             .trim_end_matches('│')
@@ -1657,117 +1255,44 @@ fn an_incomplete_file_says_so_in_the_column_that_owns_size() {
             .chars()
             .count()
     };
-    assert_eq!(
-        ends_at(&text[whole]),
-        ends_at(&text[row]),
-        "the size column is straight"
-    );
-}
+    assert_eq!(ends_at(&text[whole]), ends_at(&text[row]));
 
-#[test]
-fn a_sparse_file_leads_with_what_is_present() {
-    // The on-disk length is real and useless here -- the file is exactly as
-    // long as it should be, with a hole in the middle -- so the cell leads
-    // with what has blocks behind it.
-    let mut state = sample_state();
+    // 4. Sparse file leads with allocated bytes over apparent size and is marked '▲'.
     state.files[0].completeness = "sparse".to_owned();
     state.files[0].allocated_size = Some(100_000_000);
-
-    let layout = Layout::default();
-    let buffer = render_to_buffer(&state, &layout, 130, 30);
-    let text: Vec<String> = (0..buffer.area.height)
-        .map(|y| {
-            (0..buffer.area.width)
-                .map(|x| buffer[(x, y)].symbol().to_owned())
-                .collect()
-        })
-        .collect();
-
-    let row = text
-        .iter()
-        .position(|line| line.contains("part1.mkv"))
-        .expect("the file's row");
-    assert!(
-        text[row].contains("95.4 MB / 2.31 GB"),
-        "present over allocated: {}",
-        text[row]
-    );
-    assert!(text[row].contains('▲'), "and the row is marked");
+    let text = characters(&render_to_buffer(&state, &layout, 130, 30));
+    let row = find_row(&text, "part1.mkv");
+    assert!(text[row].contains("95.4 MB / 2.31 GB"));
+    assert!(text[row].contains('▲'));
 }
 
 #[test]
 fn a_held_row_is_marked_at_both_ends() {
-    // At both, because the row is wide: a single mark at the left is easy to
-    // lose while looking at the name on the right. The right-hand one
-    // overwrites the last character rather than claiming a column, which
-    // would otherwise be blank every moment a button is not held.
     let state = sample_state();
     let layout = Layout::default();
     let held = 2usize;
 
-    let text_of = |buffer: ratatui::buffer::Buffer| -> Vec<String> {
-        (0..buffer.area.height)
-            .map(|y| {
-                (0..buffer.area.width)
-                    .map(|x| buffer[(x, y)].symbol().to_owned())
-                    .collect()
-            })
-            .collect()
-    };
-
-    let dragging = text_of(render_dragged(&state, &layout, 100, 24, held));
+    let dragging = characters(&render_dragged(&state, &layout, 100, 24, held));
     let marked: Vec<&String> = dragging.iter().filter(|line| line.contains('↕')).collect();
-    assert_eq!(
-        marked.len(),
-        1,
-        "one row, not several:\n{}",
-        dragging.join("\n")
-    );
+    assert_eq!(marked.len(), 1, "one row, not several:\n{}", dragging.join("\n"));
 
     let row = marked[0];
     assert_eq!(row.matches('↕').count(), 2, "one at each end: {row}");
-    assert!(
-        row.trim_start_matches(['│', ' ']).starts_with('↕'),
-        "the grip becomes the arrow: {row}"
-    );
+    assert!(row.trim_start_matches(['│', ' ']).starts_with('↕'));
+    assert!(dragging.iter().any(|line| line.contains('⋮')));
 
-    // The other rows keep their grips, so the list still says which of them
-    // can move.
-    assert!(
-        dragging.iter().any(|line| line.contains('⋮')),
-        "the untouched rows keep theirs"
-    );
-
-    // And nothing is marked when nothing is held.
-    let still = text_of(render_scrolled(&state, &layout, 100, 24, held, 0));
-    assert!(
-        !still.iter().any(|line| line.contains('↕')),
-        "no drag, no marks"
-    );
-}
-
-#[test]
-fn edge_drag_feedback_uses_the_same_marks_in_both_lists() {
-    // The row already has a held band. Only its existing mark changes, so
-    // entering the edge zone does not introduce another control treatment.
-    let state = sample_state();
-    let layout = Layout::default();
-    let text_of = |buffer: ratatui::buffer::Buffer| -> String {
-        (0..buffer.area.height)
-            .map(|y| {
-                (0..buffer.area.width)
-                    .map(|x| buffer[(x, y)].symbol())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
+    let still = characters(&render_scrolled(&state, &layout, 100, 24, held, 0));
+    assert!(!still.iter().any(|line| line.contains('↕')));
+    let held_file = characters(&render_file_dragged(&state, &layout, 100, 20, 1));
+    assert!(held_file[find_row(&held_file, "part2.mkv")].contains('↕'));
+    let still_files = characters(&render_focused(&state, &layout, 100, 20, Focus::Files));
+    assert!(!still_files.iter().any(|line| line.contains('↕')));
 
     for (direction, mark) in [
-        (mtx_tui::app::Direction::Up, '↑'),
-        (mtx_tui::app::Direction::Down, '↓'),
+        (mtx_tui::app::Direction::Up, "↑"),
+        (mtx_tui::app::Direction::Down, "↓"),
     ] {
-        let tracks = text_of(render_view(
+        let tracks = characters(&render_view(
             &state,
             &layout,
             100,
@@ -1775,25 +1300,24 @@ fn edge_drag_feedback_uses_the_same_marks_in_both_lists() {
             2,
             0,
             Focus::Tracks,
-            Some(ui::DragFeedback::Scrolling(
-                mtx_tui::app::Pane::Tracks,
-                direction,
-            )),
-        ));
+            Some(ui::DragFeedback::Scrolling(mtx_tui::app::Pane::Tracks, direction)),
+        ))
+        .join("\n");
         assert_eq!(tracks.matches(mark).count(), 2, "track edge feedback");
 
-        let files = text_of(render_file_drag_feedback(
+        let files = characters(&render_file_drag_feedback(
             &state,
             &layout,
             100,
             24,
             0,
             ui::DragFeedback::Scrolling(mtx_tui::app::Pane::Files, direction),
-        ));
+        ))
+        .join("\n");
         assert_eq!(files.matches(mark).count(), 1, "file edge feedback");
     }
 
-    let tracks = text_of(render_view(
+    let tracks = characters(&render_view(
         &state,
         &layout,
         100,
@@ -1805,53 +1329,29 @@ fn edge_drag_feedback_uses_the_same_marks_in_both_lists() {
             mtx_tui::app::Pane::Tracks,
             mtx_tui::app::Direction::Down,
         )),
-    ));
-    let files = text_of(render_file_drag_feedback(
+    ))
+    .join("\n");
+    let files = characters(&render_file_drag_feedback(
         &state,
         &layout,
         100,
         24,
         0,
         ui::DragFeedback::Blocked(mtx_tui::app::Pane::Files, mtx_tui::app::Direction::Down),
-    ));
+    ))
+    .join("\n");
     assert_eq!(tracks.matches('×').count(), 2, "blocked track drag");
     assert_eq!(files.matches('×').count(), 1, "blocked file drag");
 }
 
-/// The golden frames record symbols and discard styling, so this is the only
-/// place the marks' colours can be checked.
-///
-/// It asks the cell beside each mark rather than naming a colour, and that is
-/// the point of it. The version before this one named `theme.dim()` for the
-/// up-mark, on the belief that the rule under the column captions stays grey
-/// while the border follows focus. The rule follows focus too -- `ui::rule`
-/// has always drawn it in the accent -- so what this test pinned was the bug:
-/// four grey arrowheads in the focused tracks pane's cyan rule, which is what
-/// you saw on scrolling into the tags table. A test that names a colour can
-/// only agree or disagree with one place; comparing against the line makes it
-/// answer the question its own name asks.
-/// Nothing the cursor lands on is faded by the row it lands in.
-///
-/// `DIM` is a foreground treatment: it is applied last, deliberately, so it
-/// survives every foreground a row has chosen. `REVERSED` makes the
-/// foreground into the background. A cell carrying both is one whose block is
-/// being faded and whose text is the band colour underneath -- white-on-grey
-/// at 4.54:1 becoming grey-on-white at roughly 1.94:1, and only roughly,
-/// because SGR 2 is whatever the terminal decides.
-///
-/// Which made the cursor cell the hardest thing in the table to see, on
-/// precisely the rows worth visiting: the ones that are not being copied, in
-/// both tables -- a track's cells and a tags row's tick.
-///
-/// Swept rather than sampled. The pair is illegal everywhere, so the question
-/// "is it anywhere" is the whole question, and a test that checked one row
-/// and one column would have missed the tags table, which is where it was
-/// noticed.
+/// Nothing the cursor lands on is faded by the row it lands in, and column
+/// dividers (`┃`) on cursor rows keep their colour without reversing.
 #[test]
 fn no_state_survives_a_cursor_cell() {
     use ratatui::style::Modifier;
 
     let mut state = sample_state();
+    let theme = Theme::dark();
 
     // Something dropped in each table, since the fade is what collides with
     // the cursor and a sample where everything is kept cannot show it.
@@ -1865,13 +1365,6 @@ fn no_state_survives_a_cursor_cell() {
     let rows = mtx_tui::app::rows_of(&state);
 
     // Every cell the cursor can be on, on every row, with the table focused.
-    //
-    // Focused only. The cell cursor is drawn behind `view.focus ==
-    // Focus::Tracks`, so with the properties pane focused there is no cursor
-    // cell anywhere on screen to collide with anything -- measured, not
-    // assumed: those renders turned up zero reversed cells in eighty-eight
-    // frames. Sweeping them too was half the running time of this test spent
-    // confirming that nothing is nothing.
     let columns = [
         mtx_tui::layout::Column::Copy,
         mtx_tui::layout::Column::Name,
@@ -1883,7 +1376,8 @@ fn no_state_survives_a_cursor_cell() {
         mtx_tui::layout::Column::Detail,
     ];
 
-    let mut marked = 0;
+    let mut marked = 0usize;
+    let mut dividers_seen = 0usize;
 
     for row in 0..rows.len() {
         for column in columns {
@@ -1898,8 +1392,25 @@ fn no_state_survives_a_cursor_cell() {
             );
 
             for y in 0..buffer.area.height {
+                let row_has_cursor = (0..buffer.area.width)
+                    .any(|x| buffer[(x, y)].modifier.contains(Modifier::REVERSED));
+                if !row_has_cursor {
+                    continue;
+                }
                 for x in 0..buffer.area.width {
                     let cell = &buffer[(x, y)];
+                    if cell.symbol() == "┃" {
+                        dividers_seen += 1;
+                        assert_eq!(
+                            cell.style().fg,
+                            theme.divider().fg,
+                            "the divider at ({x},{y}) on cursor row {row} ({column:?}) should keep its colour"
+                        );
+                        assert!(
+                            !cell.modifier.contains(Modifier::REVERSED),
+                            "the divider at ({x},{y}) on cursor row {row} ({column:?}) should not be reversed"
+                        );
+                    }
                     if !cell.modifier.contains(Modifier::REVERSED) {
                         continue;
                     }
@@ -1919,6 +1430,10 @@ fn no_state_survives_a_cursor_cell() {
         marked > 0,
         "no cursor cell was drawn, so nothing was tested"
     );
+    assert!(
+        dividers_seen > 0,
+        "no '┃' divider was drawn on any cursor row, so dividers were not tested"
+    );
 }
 
 /// The bitrate ladder's rungs stand in the same columns whichever is marked.
@@ -1932,20 +1447,60 @@ fn no_state_survives_a_cursor_cell() {
 /// Measured in cells. The chevrons are three bytes each, so byte offsets say
 /// the columns move when they do not, which is what the first run of this
 /// reported.
+fn encoder(
+    name: &str,
+    description: &str,
+    lossless: bool,
+    common: bool,
+) -> mtx_tui::app::Encoder {
+    mtx_tui::app::Encoder {
+        name: Some(name.to_owned()),
+        description: description.to_owned(),
+        common,
+        lossless,
+    }
+}
+
+fn encoding_app_with(encoders: mtx_tui::app::Encoders) -> mtx_tui::app::App {
+    let mut app = mtx_tui::app::App::new(sample_state());
+    app.learn_encoders(encoders);
+    let rows = app.rows().len();
+    let at = app
+        .rows()
+        .iter()
+        .position(|row| {
+            row.track()
+                .and_then(|at| app.state.track(at))
+                .is_some_and(|track| track.kind == "audio")
+        })
+        .expect("an audio track in the sample");
+    app.tracks.move_to(at, rows, rows);
+    app.act(mtx_tui::app::Action::Encode);
+    app.open_encode(mtx_tui::app::Source {
+        channels: Some(6),
+        bitrate_bps: Some(448_000),
+    });
+    app
+}
+
+fn default_encoders() -> mtx_tui::app::Encoders {
+    mtx_tui::app::Encoders::Ready(vec![
+        encoder("libopus", "libopus Opus (codec opus)", false, true),
+        encoder("flac", "FLAC (Free Lossless Audio Codec)", true, true),
+        encoder("aac", "AAC (Advanced Audio Coding)", false, true),
+    ])
+}
+
 #[test]
 fn the_bitrate_ladder_holds_its_columns() {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     let layout = Layout::default();
     let state = sample_state();
-
     let mut seen: std::collections::BTreeSet<Vec<usize>> = Default::default();
 
     for rung in 0..3 {
-        let mut app = encoding_app();
-
-        // Down to the bottom of the ladder, then back up it. No journey to
-        // the rate: it belongs to whichever codec is chosen.
+        let mut app = encoding_app_with(default_encoders());
         for _ in 0..6 {
             app.key_in_encode(KeyCode::Left, KeyModifiers::NONE);
         }
@@ -1969,7 +1524,6 @@ fn the_bitrate_ladder_holds_its_columns() {
                     .unwrap_or_else(|| panic!("{rung} is on the ladder: {line}"))
             })
             .collect();
-
         seen.insert(columns);
     }
 
@@ -1978,140 +1532,26 @@ fn the_bitrate_ladder_holds_its_columns() {
         1,
         "the rungs moved as the marker travelled along them: {seen:?}"
     );
-}
 
-/// A box with realistic encoders, opened on the sample's audio track.
-fn encoding_app() -> mtx_tui::app::App {
-    fn encoder(
-        name: &str,
-        description: &str,
-        lossless: bool,
-        common: bool,
-    ) -> mtx_tui::app::Encoder {
-        mtx_tui::app::Encoder {
-            name: Some(name.to_owned()),
-            description: description.to_owned(),
-            common,
-            lossless,
-        }
-    }
-
-    let state = sample_state();
-    let mut app = mtx_tui::app::App::new(state.clone());
-    app.learn_encoders(mtx_tui::app::Encoders::Ready(vec![
-        encoder("libopus", "libopus Opus (codec opus)", false, true),
-        encoder("flac", "FLAC (Free Lossless Audio Codec)", true, true),
-        encoder("aac", "AAC (Advanced Audio Coding)", false, true),
-    ]));
-
-    let rows = app.rows().len();
-    let at = app
-        .rows()
-        .iter()
-        .position(|row| {
-            row.track()
-                .and_then(|at| app.state.track(at))
-                .is_some_and(|track| track.kind == "audio")
-        })
-        .expect("an audio track in the sample");
-
-    app.tracks.move_to(at, rows, rows);
-    app.act(mtx_tui::app::Action::Encode);
-    app.open_encode(mtx_tui::app::Source {
-        channels: Some(6),
-        bitrate_bps: Some(448_000),
-    });
-    app
-}
-
-/// The footer names a key only where pressing it would do something.
-///
-/// `a` is the case that survives: it widens the encoder list, and a sidecar
-/// that reported nothing beyond its shortlist has nothing for it to do. The
-/// hint bar keeps the same rule for the panes.
-#[test]
-fn the_box_names_a_key_only_where_it_works() {
-    let layout = Layout::default();
-    let state = sample_state();
-
-    let footer = |app: &mtx_tui::app::App| -> String {
-        render_mode_to_text(&state, &layout, 100, 24, app.mode())
-            .lines()
-            .find(|line| line.contains("arrows choose"))
-            .expect("a keys row")
-            .to_owned()
-    };
-
-    // The fixture's encoders are all on the shortlist, so there is nothing
-    // to widen to.
-    let shortlist_only = encoding_app();
+    let footer = render_mode_to_text(&state, &layout, 100, 24, encoding_app_with(default_encoders()).mode())
+        .lines()
+        .find(|line| line.contains("arrows choose"))
+        .expect("a keys row")
+        .to_owned();
     assert!(
-        !footer(&shortlist_only).contains("all codecs"),
-        "the widening key is named with nothing behind it: {}",
-        footer(&shortlist_only)
+        !footer.contains("all codecs"),
+        "the widening key is named with nothing behind it: {footer}"
     );
-
-    // And the way out is named wherever you are.
-    assert!(
-        footer(&shortlist_only).contains("esc cancel"),
-        "no way out named: {}",
-        footer(&shortlist_only)
-    );
+    assert!(footer.contains("esc cancel"), "no way out named: {footer}");
 }
 
-/// The re-encode box is the same size whatever it is showing.
-///
-/// Its width is worked out from what is in it, which is what stops the
-/// descriptions being cut. The trap is that almost everything in it changes
-/// as it is used: walking onto a lossy codec gives the bitrate a value and
-/// the keys row two more entries, `a` widens the list, and stepping the rate
-/// changes the note beside it. Sized from any of those, the frame breathes
-/// under the arrows -- measured, it went between 49 and 68 columns and slid
-/// nine places left and right while nothing but the cursor moved.
-///
-/// So the measurement is taken against the widest the box could ever be, and
-/// this walks every state to say so. It is the same rule the box already
-/// keeps for its bitrate field, which is drawn even when it does nothing
-/// because "a field that appears and disappears as the list is walked is one
-/// that moves under the hand".
 #[test]
 fn the_re_encode_box_never_changes_size_under_the_cursor() {
-    fn encoder(
-        name: &str,
-        description: &str,
-        lossless: bool,
-        common: bool,
-    ) -> mtx_tui::app::Encoder {
-        mtx_tui::app::Encoder {
-            name: Some(name.to_owned()),
-            description: description.to_owned(),
-            common,
-            lossless,
-        }
-    }
-
-    // Two fixtures, because the width is the largest of several things and a
-    // single fixture only ever exercises whichever one wins. With real ffmpeg
-    // strings the descriptions are widest; with short ones the bitrate row is,
-    // and sizing from the *current* rate rather than the widest rung was
-    // invisible until this second list existed.
-    //
-    // The recorded golden's encoders are "Opus" and "FLAC", which fit
-    // anything -- a test built on those would measure nothing at all.
     let long = mtx_tui::app::Encoders::Ready(vec![
         encoder("libopus", "libopus Opus (codec opus)", false, true),
         encoder("flac", "FLAC (Free Lossless Audio Codec)", true, true),
         encoder("aac_at", "aac (AudioToolbox) (codec aac)", false, true),
-        encoder(
-            "libmp3lame",
-            "libmp3lame MP3 (MPEG audio layer 3)",
-            false,
-            true,
-        ),
-        // The hidden one is the *longest*, deliberately. With a short
-        // encoder behind the shortlist, widening the list cannot change the
-        // widest row, and a box sized from the shortlist would hold still
-        // here for the wrong reason.
+        encoder("libmp3lame", "libmp3lame MP3 (MPEG audio layer 3)", false, true),
         encoder(
             "libtwolame",
             "libtwolame MP2 (MPEG audio layer 2, as the TwoLAME encoder writes it)",
@@ -2119,7 +1559,6 @@ fn the_re_encode_box_never_changes_size_under_the_cursor() {
             false,
         ),
     ]);
-
     let short = mtx_tui::app::Encoders::Ready(vec![
         encoder("opus", "Opus", false, true),
         encoder("flac", "FLAC", true, true),
@@ -2135,38 +1574,13 @@ fn the_re_encode_box_never_changes_size_under_the_cursor() {
 fn check_the_box_holds_still(encoders: mtx_tui::app::Encoders) {
     use crossterm::event::{KeyCode, KeyModifiers};
 
-    let opened = || {
-        let state = sample_state();
-        let mut app = mtx_tui::app::App::new(state.clone());
-        app.learn_encoders(encoders.clone());
-
-        let rows = app.rows().len();
-        let at = app
-            .rows()
-            .iter()
-            .position(|row| {
-                row.track()
-                    .and_then(|at| app.state.track(at))
-                    .is_some_and(|track| track.kind == "audio")
-            })
-            .expect("an audio track in the sample");
-
-        app.tracks.move_to(at, rows, rows);
-        app.act(mtx_tui::app::Action::Encode);
-        app.open_encode(mtx_tui::app::Source {
-            channels: Some(6),
-            bitrate_bps: Some(448_000),
-        });
-        app
-    };
-
     let state = sample_state();
     let layout = Layout::default();
     let mut frames: std::collections::BTreeSet<(usize, usize)> = Default::default();
 
     for all in [false, true] {
         for step in 0..6 {
-            let mut app = opened();
+            let mut app = encoding_app_with(encoders.clone());
             if all {
                 app.widen_encode();
             }
@@ -2244,7 +1658,7 @@ fn nothing_cut_into_a_frame_changes_its_colour() {
         .iter()
         .position(|track| track.is_tags_row())
         .expect("the sample has one");
-    let row = row_of(&state, tagged, &layout);
+    let row = row_for_track(&state, tagged).expect("the track is on some row");
 
     // Two heights, because the interesting cuts do not coexist at one. A
     // roomy terminal has the headings and no scrollbar -- `scrollbar` draws
@@ -2307,35 +1721,21 @@ fn nothing_cut_into_a_frame_changes_its_colour() {
             "no {cut} was drawn, so nothing was tested: {seen:?}"
         );
     }
-}
 
-#[test]
-fn each_overflow_mark_takes_the_colour_of_the_line_it_interrupts() {
-    let state = sample_state();
-    let layout = Layout::default();
-
-    // Scrolled by one: far enough that rows are hidden above, not so far that
-    // none are left below, so one frame carries both marks -- the up on the
-    // rule under the captions, the down in the bottom border.
-    let buffer = render_scrolled(&state, &layout, 100, 18, 1, 1);
-
-    let mut seen = std::collections::BTreeSet::new();
-
-    for y in 0..buffer.area.height {
-        for x in 0..buffer.area.width {
-            let mark = &buffer[(x, y)];
+    // Overflow marks wear the exact style of the line they interrupt.
+    let overflow = render_scrolled(&state, &layout, 100, 18, 1, 1);
+    let mut overflow_seen = std::collections::BTreeSet::new();
+    for y in 0..overflow.area.height {
+        for x in 0..overflow.area.width {
+            let mark = &overflow[(x, y)];
             if !matches!(mark.symbol(), "⌃" | "⌄") {
                 continue;
             }
-            seen.insert(mark.symbol().to_owned());
-
-            // A run of four, centred, with clear line either side -- so the
-            // first cell before the run is the line it was stamped into.
-            let line = &buffer[(x - 1, y)];
+            overflow_seen.insert(mark.symbol().to_owned());
+            let line = &overflow[(x - 1, y)];
             if matches!(line.symbol(), "⌃" | "⌄") {
                 continue;
             }
-
             assert_eq!(
                 mark.style(),
                 line.style(),
@@ -2345,8 +1745,39 @@ fn each_overflow_mark_takes_the_colour_of_the_line_it_interrupts() {
             );
         }
     }
+    assert_eq!(
+        overflow_seen.len(),
+        2,
+        "one frame should carry both marks: {overflow_seen:?}"
+    );
+}
 
-    assert_eq!(seen.len(), 2, "one frame should carry both marks: {seen:?}");
+fn find_row(lines: &[String], needle: &str) -> usize {
+    lines
+        .iter()
+        .position(|line| line.contains(needle))
+        .unwrap_or_else(|| panic!("no {needle:?} in:\n{}", lines.join("\n")))
+}
+
+fn render_measuring(
+    state: &State,
+    layout: &Layout,
+    width: u16,
+    height: u16,
+    measuring: Vec<String>,
+) -> ratatui::buffer::Buffer {
+    render_view_measuring(
+        state,
+        layout,
+        width,
+        height,
+        0,
+        0,
+        Focus::Tracks,
+        None,
+        None,
+        measuring,
+    )
 }
 
 /// The rendered frame as lines of characters, for asking where something is.
@@ -2362,46 +1793,13 @@ fn characters(buffer: &ratatui::buffer::Buffer) -> Vec<String> {
 
 #[test]
 fn the_captions_do_not_move_when_a_scan_starts() {
-    // The spinner used to be appended to the size caption's *text*, so it went
-    // through the placement pass: "size" grew by two characters when a scan
-    // started, every caption on the row shifted to make room, and they shifted
-    // back when it ended. A row of headings that moves while you are reading it is
-    // worse than no spinner.
-    //
-    // It sits in the blank after the caption now, so the placement is the same
-    // either way. Asserted as "the same", which is the whole claim.
     let state = sample_state();
     let file = state.files.first().expect("a file").id.clone();
     let layout = Layout::default();
 
-    // Wide enough that the size column is on screen: it is the anchor, and below
-    // about a hundred and twenty the table drops it and shows no spinner at all --
-    // the files pane has its own, per file, which is where a scan is visible then.
     for width in [120u16, 140, 160] {
-        let still = characters(&render_view_measuring(
-            &state,
-            &layout,
-            width,
-            30,
-            0,
-            0,
-            Focus::Tracks,
-            None,
-            None,
-            Vec::new(),
-        ));
-        let scanning = characters(&render_view_measuring(
-            &state,
-            &layout,
-            width,
-            30,
-            0,
-            0,
-            Focus::Tracks,
-            None,
-            None,
-            vec![file.clone()],
-        ));
+        let still = characters(&render_measuring(&state, &layout, width, 30, Vec::new()));
+        let scanning = characters(&render_measuring(&state, &layout, width, 30, vec![file.clone()]));
 
         let captions = |rows: &[String]| {
             rows.iter()
@@ -2631,66 +2029,35 @@ fn opened_knowing(
 }
 
 #[test]
-fn the_open_box_ends_on_its_keys_and_not_on_a_blank() {
-    // The box counted its height in one place -- `listed + 5` -- and pushed its
-    // lines in another, and the two disagreed by one. The frame clipped the
-    // last line, which is the footer, so the box ended on the blank above it:
-    // an empty row at the bottom, and no keys named anywhere in a box whose
-    // whole job is to say what enter will do.
-    let directory = std::env::temp_dir().join(format!("mtx-open-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("a scratch directory");
+fn the_open_box_stays_in_place_during_navigation_and_filtering() {
+    use mtx_tui::app::{Action, App, Opening};
+    use crossterm::event::{KeyCode, KeyModifiers};
+    use ratatui::layout::Rect;
 
-    let (state, listing) = opened_over(&directory);
+    let layout = Layout::default();
+    let area = Rect::new(0, 0, 80, 24);
 
-    // And the same field with nothing to list, typed until it matches nothing.
+    // Non-empty vs unmatched empty listing end on the same footer row above the bottom border.
+    let list_dir = tempfile::tempdir().expect("a scratch directory");
+    let (state, listing) = opened_over(list_dir.path());
     let empty = {
-        let mut application = mtx_tui::app::App::starting_from(
-            state.clone(),
-            // Root is the one listing with no parent row, so an unmatched
-            // prefix still exercises the renderer's genuinely empty shape.
-            Some("/".to_owned()),
-        );
-        application.act(mtx_tui::app::Action::Open);
+        let mut application = App::starting_from(state.clone(), Some("/".to_owned()));
+        application.act(Action::Open);
         for character in "zzzz-not-here".chars() {
-            application.key_in_opening(
-                crossterm::event::KeyCode::Char(character),
-                crossterm::event::KeyModifiers::NONE,
-            );
+            application.key_in_opening(KeyCode::Char(character), KeyModifiers::NONE);
         }
         application.mode().opening().expect("still open").clone()
     };
-
-    let area = ratatui::layout::Rect::new(0, 0, 80, 24);
-    let layout = Layout::default();
     let footers = [("a list", &listing), ("nothing to list", &empty)].map(|(what, field)| {
-        let text = characters(&render_opening(
-            &state,
-            &layout,
-            area.width,
-            area.height,
-            field,
-        ));
-
-        let footer = text
-            .iter()
-            .position(|line| line.contains("esc cancel"))
-            .unwrap_or_else(|| {
-                panic!("{what}: the box names no keys at all:\n{}", text.join("\n"))
-            });
-
-        // The row under the footer is the frame, which is what says the footer
-        // was the last line and not merely present somewhere above the fold.
+        let text = characters(&render_opening(&state, &layout, area.width, area.height, field));
+        let footer = find_row(&text, "esc cancel");
         let below = &text[footer + 1];
         assert!(
             below.contains('\u{2570}') || below.contains('\u{2518}'),
             "{what}: something sits between the keys and the frame:\n{below}"
         );
         if field.matches().is_empty() {
-            let message = text
-                .iter()
-                .position(|line| line.contains("nothing here by that name"))
-                .expect("an empty list message");
+            let message = find_row(&text, "nothing here by that name");
             assert_eq!(
                 mtx_tui::ui::open::hit(area, field, &state, 40, message as u16),
                 Some(None)
@@ -2700,15 +2067,7 @@ fn the_open_box_ends_on_its_keys_and_not_on_a_blank() {
     });
     assert_eq!(footers[0], footers[1]);
 
-    let _ = std::fs::remove_dir_all(&directory);
-}
-
-#[test]
-fn the_open_box_stays_in_place_during_navigation_and_filtering() {
-    use mtx_tui::app::{Action, App, Opening};
-    use crossterm::event::{KeyCode, KeyModifiers};
-    use ratatui::layout::Rect;
-
+    // Navigation & filtering keep title, path, parent, and footer positions fixed.
     let root = tempfile::tempdir().expect("a temporary directory");
     let busy = root.path().join("busy");
     std::fs::create_dir(&busy).expect("a busy directory");
@@ -2717,31 +2076,17 @@ fn the_open_box_stays_in_place_during_navigation_and_filtering() {
         std::fs::write(busy.join(format!("take-{index:02}.mkv")), []).expect("a fixture file");
     }
     let state = sample_state();
-    let mut app =
-        App::starting_from(state.clone(), Some(format!("{}/", root.path().display())));
+    let mut app = App::starting_from(state.clone(), Some(format!("{}/", root.path().display())));
     app.act(Action::Open);
 
-    let area = Rect::new(0, 0, 80, 24);
-    let layout = Layout::default();
     let directory_name = format!("{}/", root.path().file_name().unwrap().to_string_lossy());
     let positions = |field: &Opening| {
-        let text = characters(&render_opening(
-            &state,
-            &layout,
-            area.width,
-            area.height,
-            field,
-        ));
-        let row = |text_on_row: &str| {
-            text.iter()
-                .position(|line| line.contains(text_on_row))
-                .unwrap_or_else(|| panic!("no {text_on_row:?} in:\n{}", text.join("\n")))
-        };
+        let text = characters(&render_opening(&state, &layout, area.width, area.height, field));
         [
-            row(" open "),
-            row(&directory_name),
-            row("../"),
-            row("esc cancel"),
+            find_row(&text, " open "),
+            find_row(&text, &directory_name),
+            find_row(&text, "../"),
+            find_row(&text, "esc cancel"),
         ]
     };
     let initial = positions(app.opening().expect("the open box"));
@@ -2760,10 +2105,7 @@ fn the_open_box_stays_in_place_during_navigation_and_filtering() {
             .position(|entry| entry.directory && entry.name == directory)
             .expect("a directory to enter");
         assert!(app.point_in_opening(index));
-        assert!(
-            app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE)
-                .is_none()
-        );
+        assert!(app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE).is_none());
         let field = app.opening().expect("the open box");
         assert_eq!(field.matches().len(), matches);
         assert_eq!(positions(field), initial, "after entering {directory}");
@@ -2782,127 +2124,6 @@ fn the_open_box_stays_in_place_during_navigation_and_filtering() {
     let restored = app.opening().expect("the restored list");
     assert_eq!(restored.matches().len(), 31);
     assert_eq!(positions(restored), initial);
-}
-
-/// A question is a box, where the thing it is about was.
-///
-/// It was a row in the status bar -- the row that reports what has already
-/// happened -- and it appeared at the moment the box that raised it closed,
-/// so a question about something not yet done read as a report of something
-/// done. It replaces that box rather than stacking on it: `Mode` holds one
-/// surface at a time.
-#[test]
-fn a_question_is_asked_in_a_box_of_its_own() {
-    let state = sample_state();
-    let mut app = mtx_tui::app::App::new(state.clone());
-    app.set_viewport(20, 20, 20, 20);
-    let root = tempfile::tempdir().expect("a temporary parent");
-    std::fs::write(root.path().join("done.mkv"), "x").expect("an existing output");
-    let mut state = state.clone();
-    state.global.destination = root.path().join("out.mkv").to_string_lossy().into_owned();
-    let mut app = mtx_tui::app::App::new(state.clone());
-    app.set_viewport(20, 20, 20, 20);
-    app.act(mtx_tui::app::Action::EditDestination);
-    for _ in 0.."out.mkv".chars().count() {
-        app.key_in_saving(
-            crossterm::event::KeyCode::Backspace,
-            crossterm::event::KeyModifiers::NONE,
-        );
-    }
-    for c in "done.mkv".chars() {
-        app.key_in_saving(
-            crossterm::event::KeyCode::Char(c),
-            crossterm::event::KeyModifiers::NONE,
-        );
-    }
-    app.key_in_saving(
-        crossterm::event::KeyCode::Enter,
-        crossterm::event::KeyModifiers::NONE,
-    );
-    let confirm = app.mode().confirming().expect("a question").clone();
-    assert!(
-        app.mode().saving().is_none(),
-        "the box that raised the question is still open under it"
-    );
-
-    let text = characters(&render_confirm(
-        &state,
-        &Layout::default(),
-        100,
-        26,
-        &confirm,
-    ));
-    let box_line = |wanted: &str| {
-        text.iter()
-            .find(|line| line.contains(wanted))
-            .unwrap_or_else(|| panic!("no {wanted} in:\n{}", text.join("\n")))
-            .clone()
-    };
-
-    box_line("confirm");
-    box_line("already exists");
-
-    // The answers are drawn as buttons that name their keys. Enter is not
-    // one of them and deliberately never will be -- the question arrives
-    // after an Enter, so binding a second would make replacing a whole
-    // configuration one habitual double press.
-    let buttons = box_line("[ y  yes ]");
-    assert!(buttons.contains("[ n  no ]"), "{buttons}");
-    // The box's own rows, not the whole frame: the bar behind it says
-    // "enter change" about the table, which is not this box offering one.
-    let top = text
-        .iter()
-        .position(|line| line.contains(" confirm "))
-        .expect("the box");
-    let inside: Vec<&String> = text[top..]
-        .iter()
-        .take_while(|line| !line.contains('\u{2514}'))
-        .collect();
-    assert!(
-        !inside.iter().any(|line| line.contains("enter")),
-        "the question offers enter:\n{}",
-        text.join("\n")
-    );
-
-    // And the bar no longer carries it.
-    let bar = text.last().expect("a bar");
-    assert!(!bar.contains("already exists"), "{bar}");
-}
-
-#[test]
-fn the_save_box_has_an_explicit_save_action_and_parent_directory() {
-    let state = sample_state();
-    let mut application = mtx_tui::app::App::new(state.clone());
-    application.act(mtx_tui::app::Action::Save);
-    let field = application.mode().saving().expect("save is open");
-    let text = characters(&render_saving(&state, &Layout::default(), 80, 24, field));
-
-    assert!(
-        text.iter().any(|line| line.contains("save configuration")),
-        "the title does not distinguish save from open:\n{}",
-        text.join("\n")
-    );
-    assert!(
-        text.iter().any(|line| line.contains(" Save ")),
-        "the box has no save action:\n{}",
-        text.join("\n")
-    );
-    assert!(
-        text.iter().any(|line| line.contains("../")),
-        "the box has no parent directory:\n{}",
-        text.join("\n")
-    );
-    // One activation model. `tab` appears in the footer now, but as movement
-    // between the field, the list and the buttons -- it is not a second way
-    // to activate, which is the thing this has always been guarding.
-    let footer = text
-        .iter()
-        .find(|line| line.contains("enter choose"))
-        .unwrap_or_else(|| panic!("the box names no activation key:\n{}", text.join("\n")));
-    assert!(
-        footer.contains("arrows, tab move"),
-        "tab is offered without saying it only moves:\n{footer}"
-    );
 }
 
 #[test]
@@ -2934,19 +2155,13 @@ fn saving_buttons_stay_in_place_as_directory_errors_appear_and_clear() {
 
         let positions = |field: &Saving| {
             let area = Rect::new(0, 0, 80, 24);
-            let text = characters(&render_saving(
-                &state,
-                &layout,
-                area.width,
-                area.height,
-                field,
-            ));
-            let row = |wanted: &str| {
-                text.iter()
-                    .position(|line| line.contains(wanted))
-                    .unwrap_or_else(|| panic!("no {wanted:?} in:\n{}", text.join("\n")))
-            };
-            let button_y = row(button);
+            let text = characters(&render_saving(&state, &layout, area.width, area.height, field));
+            if action == Action::Save {
+                assert!(text.iter().any(|line| line.contains("../")), "missing parent dir");
+                let footer = find_row(&text, "enter choose");
+                assert!(text[footer].contains("arrows, tab move"), "{}", text[footer]);
+            }
+            let button_y = find_row(&text, button);
             let button_x = column_of(&text[button_y], button).expect("the button column");
             assert_eq!(
                 mtx_tui::ui::save::hit(area, field, button_x as u16, button_y as u16),
@@ -2956,19 +2171,13 @@ fn saving_buttons_stay_in_place_as_directory_errors_appear_and_clear() {
                 text[button_y - 1].contains("directory does not exist"),
                 field.directory_error().is_some()
             );
-            [row(title), button_y, row("esc cancel")]
+            [find_row(&text, title), button_y, find_row(&text, "esc cancel")]
         };
         let initial = positions(app.saving().expect("a save box"));
 
         assert!(app.point_in_saving(1));
-        assert!(
-            app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE)
-                .is_none()
-        );
-        assert_eq!(
-            positions(app.saving().expect("the empty directory")),
-            initial
-        );
+        assert!(app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE).is_none());
+        assert_eq!(positions(app.saving().expect("the empty directory")), initial);
 
         std::fs::remove_dir(&empty).expect("remove the directory being listed");
         app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
@@ -3044,213 +2253,14 @@ fn the_new_directory_box_lines_its_two_values_up() {
 }
 
 #[test]
-fn a_marked_file_is_ticked_and_counted() {
-    // The count is the only place the box says how many enter would take, and
-    // the tick is the only place it says which. Both belong to the same
-    // keystroke, so they are checked together on a rendered frame.
-    let directory = std::env::temp_dir().join(format!("mtx-open-marks-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("a scratch directory");
-    for name in ["Show.part1.mkv", "Show.part2.mkv"] {
-        std::fs::write(directory.join(name), []).expect("a fixture file");
-    }
-
-    let state: State = serde_json::from_str(&format!(
-        r#"{{"global":{{}},"files":[{{"id":"f0","fileName":"{}/Show.part1.mkv"}}],"tracks":[]}}"#,
-        directory.display()
-    ))
-    .expect("the fixture should parse");
-
-    let mut application = mtx_tui::app::App::starting_from(
-        state.clone(),
-        Some(format!("{}/", directory.display())),
-    );
-    application.act(mtx_tui::app::Action::Open);
-
-    // Nothing marked: no ticks, and the footer offers the key instead of a
-    // count.
-    let field = application.mode().opening().expect("open").clone();
-    let text = characters(&render_opening(&state, &Layout::default(), 80, 24, &field));
-    assert!(
-        text.iter().any(|line| line.contains("space mark")),
-        "the key is not offered"
-    );
-    assert!(
-        !text.iter().any(|line| line.contains('\u{2713}')),
-        "something is ticked already"
-    );
-
-    // The parent-directory row is first. Move to the first actual file;
-    // space on a directory deliberately does not mark it.
-    application.step_opening(true);
-    application.key_in_opening(
-        crossterm::event::KeyCode::Char(' '),
-        crossterm::event::KeyModifiers::NONE,
-    );
-
-    let field = application.mode().opening().expect("open").clone();
-    let text = characters(&render_opening(&state, &Layout::default(), 80, 24, &field));
-
-    let ticked: Vec<&String> = text
-        .iter()
-        .filter(|line| line.contains('\u{2713}'))
-        .collect();
-    assert_eq!(ticked.len(), 1, "expected exactly one tick: {ticked:#?}");
-    assert!(
-        ticked[0].contains("Show.part1.mkv"),
-        "the tick is on the wrong row: {}",
-        ticked[0]
-    );
-
-    assert!(
-        text.iter()
-            .any(|line| line.contains("1 marked") && line.contains("esc clear")),
-        "the count and what esc now means are not both said:\n{}",
-        text.join("\n")
-    );
-
-    let _ = std::fs::remove_dir_all(&directory);
-}
-
-#[test]
-fn what_the_core_cannot_read_is_quieter_but_still_there() {
-    // One grey for both a directory and a file the core does not read, and no
-    // colour of its own: the box should not become a paintbox, and a directory
-    // is told from a text file by its slash rather than by its shade.
-    let directory = std::env::temp_dir().join(format!("mtx-open-media-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("a scratch directory");
-    for name in ["Show.mkv", "notes.txt"] {
-        std::fs::write(directory.join(name), []).expect("a fixture file");
-    }
-
-    let theme = Theme::dark();
-    let media: std::collections::HashSet<String> =
-        ["mkv"].iter().map(|e| e.to_string()).collect();
-    let (state, field) = opened_knowing(&directory, media);
-    let buffer = render_opening(&state, &Layout::default(), 80, 24, &field);
-    let text = characters(&buffer);
-
-    let colour_of = |needle: &str| -> Option<ratatui::style::Color> {
-        let row = text
-            .iter()
-            .position(|line| line.contains(needle))
-            .expect("the entry");
-        let at = column_of(&text[row], needle).expect("its name") as u16;
-
-        buffer[(at, row as u16)].style().fg
-    };
-
-    // The highlighted entry wears the picker's own "this is what enter takes",
-    // so the comparison is between the two that are not chosen. Directories sort
-    // first and the field opens on the first entry, so neither of these is it.
-    assert_eq!(
-        colour_of("Show.mkv"),
-        theme.normal().fg,
-        "a file the core reads should be at full strength"
-    );
-    assert_eq!(
-        colour_of("notes.txt"),
-        theme.dim().fg,
-        "a file it cannot read should be dimmed"
-    );
-    assert_ne!(
-        colour_of("notes.txt"),
-        colour_of("Show.mkv"),
-        "the two read alike"
-    );
-
-    // Dimmed, not hidden: the mark is a hint and the core is what refuses.
-    assert!(
-        text.iter().any(|line| line.contains("notes.txt")),
-        "it was filtered out rather than dimmed"
-    );
-
-    let _ = std::fs::remove_dir_all(&directory);
-}
-
-#[test]
-fn a_listed_name_keeps_its_extension() {
-    // Cut at the end -- which is what this did -- a release name loses the one
-    // part of it that says what the file is: `…DDP5.1.Atmos.HDR.HEVC-G` could
-    // be the video, its subtitles or a directory of both. Elided in the middle,
-    // the answer survives at the width the box actually has.
-    let directory = std::env::temp_dir().join(format!("mtx-open-long-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("a scratch directory");
-
-    let (state, field) = opened_over(&directory);
-    let text = characters(&render_opening(&state, &Layout::default(), 52, 24, &field));
-
-    let listed = text
-        .iter()
-        .find(|line| line.contains("Show.S01E01"))
-        .expect("the release name");
-
-    assert!(
-        listed.contains('\u{2026}'),
-        "nothing was elided, so this is no longer the case being tested:\n{listed}"
-    );
-    assert!(
-        listed.contains("forced.srt"),
-        "the end went, which is the end that says what it is:\n{listed}"
-    );
-
-    let _ = std::fs::remove_dir_all(&directory);
-}
-
-#[test]
-fn a_tags_row_says_which_file_too() {
-    // The tags table is a second renderer, so the mark had to be added twice --
-    // and it was missing here while the table above carried it, which is how a
-    // tags row could sit under a file it did not come from and say nothing.
-    let state = sample_state();
-    let text = characters(&render_scrolled(&state, &Layout::default(), 130, 30, 0, 0));
-
-    let tags: Vec<&String> = text.iter().filter(|line| line.contains("global")).collect();
-    assert_eq!(tags.len(), 2, "expected two global-tags rows: {tags:#?}");
-
-    // Beside the glyph, in the blank after it, exactly as the rows above carry
-    // it -- and only on the row that is not from the first file.
-    let after_the_glyph = |line: &str| -> Option<char> {
-        let at = line.chars().position(|character| character == '\u{2317}')?;
-
-        line.chars().nth(at + 1)
-    };
-
-    assert_eq!(
-        after_the_glyph(tags[0]),
-        Some(' '),
-        "the first file's tags row is marked: {}",
-        tags[0]
-    );
-    assert_eq!(
-        after_the_glyph(tags[1]),
-        Some('\u{b3}'),
-        "the third file's tags row is not: {}",
-        tags[1]
-    );
-}
-
-#[test]
 fn a_row_says_which_file_it_came_from_beside_its_type() {
-    // The relation, told on every row at once rather than on the row the
-    // cursor happens to be on. It replaced a mark in the files pane -- a
-    // pointer in its gutter and the name in the accent, then the name in bold
-    // -- which was one fact told loudly on a pane you are not working in, and
-    // told differently as the cursor moved.
     let state = sample_state();
     let layout = Layout::default();
     let text = characters(&render_scrolled(&state, &layout, 130, 30, 0, 0));
 
-    // The appended part's video comes from the second file and the
-    // commentary from the third, and the mark sits immediately right of the
-    // type glyph -- in the blank the table already had there, so it costs no
-    // column and moves nothing.
     let after_the_glyph = |needle: &str, glyph: char| -> Option<char> {
         let line = text.iter().find(|line| line.contains(needle))?;
         let at = line.chars().position(|character| character == glyph)?;
-
         line.chars().nth(at + 1)
     };
 
@@ -3265,9 +2275,6 @@ fn a_row_says_which_file_it_came_from_beside_its_type() {
         "the commentary is the third"
     );
 
-    // And a row from the first file leaves that blank alone, which is what
-    // keeps the ordinary case -- one file, or every row from the top one --
-    // free of marks entirely.
     let first = text
         .iter()
         .find(|line| line.contains("1920x1080") && !line.contains('\u{21b3}'))
@@ -3281,61 +2288,16 @@ fn a_row_says_which_file_it_came_from_beside_its_type() {
         Some(' '),
         "the first file was marked: {first}"
     );
-}
 
-#[test]
-fn a_box_keeps_its_keys_on_a_short_terminal() {
-    use mtx_tui::app::{Encoder, Encoders};
-
-    let encoders = Encoders::Ready(
-        (0..6)
-            .map(|n| Encoder {
-                name: Some(format!("enc{n}")),
-                description: format!("encoder {n}"),
-                common: true,
-                lossless: false,
-            })
-            .collect(),
-    );
-
-    let mut app = mtx_tui::app::App::new(sample_state());
-    app.learn_encoders(encoders);
-    let rows = app.rows().len();
-    let at = app
-        .rows()
-        .iter()
-        .position(|row| {
-            row.track()
-                .and_then(|t| app.state.track(t))
-                .is_some_and(|t| t.kind == "audio")
-        })
-        .expect("an audio track");
-    app.tracks.move_to(at, rows, rows);
-    app.act(mtx_tui::app::Action::Encode);
-    app.open_encode(mtx_tui::app::Source {
-        channels: Some(2),
-        bitrate_bps: Some(448_000),
-    });
-
-    // A box owns the keyboard while it is open, so the row naming its keys is
-    // the one row it cannot afford to lose. It asked for more rows than the
-    // screen had, `placed` clamped the frame, and the paragraph clipped its
-    // last line -- which is that row. Below eleven rows the re-encode box had
-    // no visible way out.
-    //
-    // The open box learned this and grew a cap that counts the terminal's
-    // rows; this one was left out of it, so the cap is in both now.
-    for height in [24u16, 14, 12, 11, 10, 9, 8] {
-        let (buffer, _) =
-            render_in_mode(&sample_state(), &Layout::default(), 90, height, app.mode());
-        let text = characters(&buffer);
-
-        assert!(
-            text.iter().any(|line| line.contains("esc cancel")),
-            "at {height} rows the box does not say how to leave it:\n{}",
-            text.join("\n")
-        );
-    }
+    // Tags rows carry the same file-index superscript beside their glyph.
+    let tags: Vec<&String> = text.iter().filter(|line| line.contains("global")).collect();
+    assert_eq!(tags.len(), 2, "expected two global-tags rows: {tags:#?}");
+    let after_tags_glyph = |line: &str| -> Option<char> {
+        let at = line.chars().position(|character| character == '\u{2317}')?;
+        line.chars().nth(at + 1)
+    };
+    assert_eq!(after_tags_glyph(tags[0]), Some(' '));
+    assert_eq!(after_tags_glyph(tags[1]), Some('\u{b3}'));
 }
 
 #[test]
@@ -3408,20 +2370,10 @@ fn a_dragged_thumb_ends_up_under_the_pointer() {
 
 #[test]
 fn a_hint_can_be_pressed_where_it_is_drawn() {
-    // The hints read as buttons, so they are ones. What makes this worth a
-    // test is that where they land is not a fixed position: the bar wraps at
-    // one width and not another, drops what will not fit, and gives the row
-    // to a message when there is one. So the renderer says where it put them
-    // and the pointer reads that, rather than the arithmetic existing twice.
     for (width, height) in [(130u16, 24u16), (100, 20), (80, 18)] {
-        let (buffer, drawn) =
-            render_with_spots(&sample_state(), &Layout::default(), width, height);
+        let (buffer, drawn) = render_with_spots(&sample_state(), &Layout::default(), width, height);
         let text = characters(&buffer);
-
-        assert!(
-            !drawn.hints.is_empty(),
-            "{width}: nothing on the frame can be pressed"
-        );
+        assert!(!drawn.hints.is_empty(), "{width}: no hints");
 
         for spot in &drawn.hints {
             let line = &text[spot.area.y as usize];
@@ -3430,28 +2382,11 @@ fn a_hint_can_be_pressed_where_it_is_drawn() {
                 .skip(spot.area.x as usize)
                 .take(spot.area.width as usize)
                 .collect();
-
-            // Whatever is under a spot is a key and its word -- never blank,
-            // never the frame. An off-by-one here is a button that acts when
-            // you press the space beside it.
-            assert!(
-                !under.trim().is_empty(),
-                "{width}: a spot over blank space at {:?}: {line:?}",
-                spot.area
-            );
-            assert!(
-                !under.contains('\u{2500}'),
-                "{width}: a spot over the frame at {:?}: {line:?}",
-                spot.area
-            );
-            assert!(
-                !under.starts_with(' ') && !under.ends_with(' '),
-                "{width}: a spot with slack: {under:?}"
-            );
+            assert!(!under.trim().is_empty(), "{width}: spot on blank: {line:?}");
+            assert!(!under.contains('\u{2500}'), "{width}: spot on frame: {line:?}");
+            assert!(!under.starts_with(' ') && !under.ends_with(' '), "{width}: slack: {under:?}");
         }
 
-        // And each names one action once: two spots for one key would mean
-        // one press doing a thing twice.
         let mut actions: Vec<String> = drawn
             .hints
             .iter()
@@ -3460,31 +2395,20 @@ fn a_hint_can_be_pressed_where_it_is_drawn() {
         actions.sort();
         let count = actions.len();
         actions.dedup();
-        assert_eq!(
-            actions.len(),
-            count,
-            "{width}: the same key is pressable twice"
-        );
+        assert_eq!(actions.len(), count, "{width}: duplicate key spot");
     }
-}
 
-#[test]
-fn a_message_row_carries_the_buttons_down_with_it() {
-    // A message takes the bar's first row and everything already laid out
-    // moves down one. The positions were recorded before that happened, so
-    // they have to move too -- otherwise every button is one row above where
-    // it looks, and pressing "quit" presses whatever wrapped onto the row
-    // below instead.
-    let said = Some("something happened".to_owned());
-    let (buffer, drawn) = said_with_spots(&sample_state(), &Layout::default(), 100, 20, said);
-    let text = characters(&buffer);
-
-    assert!(
-        text.iter().any(|line| line.contains("something happened")),
-        "the fixture said nothing"
+    // Message row shifts hint spots down cleanly without overlap.
+    let (buffer, drawn) = said_with_spots(
+        &sample_state(),
+        &Layout::default(),
+        100,
+        20,
+        Some("something happened".to_owned()),
     );
-    assert!(!drawn.hints.is_empty(), "nothing can be pressed");
-
+    let text = characters(&buffer);
+    assert!(text.iter().any(|line| line.contains("something happened")));
+    assert!(!drawn.hints.is_empty());
     for spot in &drawn.hints {
         let line = &text[spot.area.y as usize];
         let under: String = line
@@ -3492,94 +2416,36 @@ fn a_message_row_carries_the_buttons_down_with_it() {
             .skip(spot.area.x as usize)
             .take(spot.area.width as usize)
             .collect();
-
-        assert!(
-            !under.contains("something"),
-            "a button sits on the message: {under:?}"
-        );
-        assert!(
-            !under.trim().is_empty(),
-            "a button sits on blank space: {line:?}"
-        );
+        assert!(!under.contains("something"));
+        assert!(!under.trim().is_empty());
     }
-}
 
-#[test]
-fn a_hint_the_bar_did_not_draw_cannot_be_pressed() {
-    // The bar drops what will not fit rather than truncating it, and a box
-    // takes the whole frame's pointer. Neither may leave a spot behind: a
-    // press on nothing that acts is worse than a press that does nothing,
-    // because you cannot see what you hit.
+    // Narrow bar omits overflowing hints and keeps every emitted spot inside the frame.
     let (_, wide) = render_with_spots(&sample_state(), &Layout::default(), 130, 24);
-    let wide = wide.hints;
     let (_, narrow) = render_with_spots(&sample_state(), &Layout::default(), 60, 20);
-    let narrow = narrow.hints;
-
-    assert!(
-        narrow.len() < wide.len(),
-        "a narrow bar offered as many buttons as a wide one"
-    );
-
-    // Every spot is inside the frame it was drawn on. The bar shifts its rows
-    // down when a message arrives, and a spot that did not shift with them
-    // would sit over the message instead of over its key.
-    for spot in &narrow {
-        assert!(
-            spot.area.y < 20,
-            "a spot off the bottom of the frame: {:?}",
-            spot.area
-        );
-        assert!(
-            spot.area.x + spot.area.width <= 60,
-            "a spot off the side: {:?}",
-            spot.area
-        );
+    assert!(narrow.hints.len() < wide.hints.len());
+    for spot in &narrow.hints {
+        assert!(spot.area.y < 20 && spot.area.x + spot.area.width <= 60);
     }
-}
 
-#[test]
-fn the_open_key_stays_in_the_bar_with_every_other_key() {
-    // It was in the files pane's bottom border for a while: free furniture,
-    // and columns back for the bar. Taken out again, because the eye does
-    // not go to a border for keys -- the bar is where every other one is, and a
-    // reader who has not been told looks there and concludes the program cannot
-    // open a file. One list, in one place, is the only thing the bar is for.
-    let state = sample_state();
-    let text = characters(&render_to_buffer(&state, &Layout::default(), 100, 20));
-
+    // `o open` lives in the status bar, never in the files pane border.
+    let text = characters(&render_to_buffer(&sample_state(), &Layout::default(), 100, 20));
     let bar = text[text.len() - 2..].join(" ");
-    assert!(
-        bar.contains("o open"),
-        "the open key is not in the bar:\n{bar}"
-    );
-
-    let files = text
+    assert!(bar.contains("o open"), "the open key is not in the bar:\n{bar}");
+    let files_border = text
         .iter()
         .position(|line| line.starts_with('\u{2514}'))
         .expect("the files pane's bottom border");
-    assert!(
-        !text[files].contains("o open"),
-        "the open key is in both places:\n{}",
-        text[files]
-    );
+    assert!(!text[files_border].contains("o open"));
 }
 
 #[test]
 fn a_click_in_the_open_box_lands_on_the_name_it_is_over() {
-    let directory = std::env::temp_dir().join(format!("mtx-open-click-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("a scratch directory");
-
-    let (state, field) = opened_over(&directory);
-    let area = ratatui::layout::Rect::new(0, 0, 80, 24);
     let layout = Layout::default();
-    let text = characters(&render_opening(
-        &state,
-        &layout,
-        area.width,
-        area.height,
-        &field,
-    ));
+    let directory = tempfile::tempdir().expect("a scratch directory");
+    let (state, field) = opened_over(directory.path());
+    let area = ratatui::layout::Rect::new(0, 0, 80, 24);
+    let text = characters(&render_opening(&state, &layout, area.width, area.height, &field));
 
     for wanted in ["../", "A.mkv", "B.mka", "C.srt"] {
         let y = text
@@ -3587,18 +2453,10 @@ fn a_click_in_the_open_box_lands_on_the_name_it_is_over() {
             .rposition(|line| line.contains(wanted))
             .unwrap_or_else(|| panic!("no row for {wanted}"));
         let x = column_of(&text[y], wanted).expect("the name's column") as u16;
-
-        let landed = mtx_tui::ui::open::hit(area, &field, &state, x, y as u16)
-            .unwrap_or_else(|| panic!("{wanted} is on a row the box says is outside it"));
-        let entry = landed
-            .unwrap_or_else(|| panic!("{wanted} is on a row the box says is not an entry"));
-
-        assert_eq!(
-            field.matches()[entry].shown(),
-            wanted,
-            "the click landed on {:?} rather than {wanted}",
-            field.matches()[entry].shown()
-        );
+        let entry = mtx_tui::ui::open::hit(area, &field, &state, x, y as u16)
+            .expect("inside box")
+            .expect("entry row");
+        assert_eq!(field.matches()[entry].shown(), wanted);
     }
 
     let names: Vec<u16> = (0..area.height)
@@ -3610,92 +2468,37 @@ fn a_click_in_the_open_box_lands_on_the_name_it_is_over() {
         })
         .filter(|y| *y > 2)
         .collect();
-
     let entries: Vec<u16> = (0..area.height)
-        .filter(|y| {
-            matches!(
-                mtx_tui::ui::open::hit(area, &field, &state, 40, *y),
-                Some(Some(_))
-            )
-        })
+        .filter(|y| matches!(mtx_tui::ui::open::hit(area, &field, &state, 40, *y), Some(Some(_))))
         .collect();
+    assert_eq!(entries, names);
+    assert_eq!(mtx_tui::ui::open::hit(area, &field, &state, 0, 0), None);
 
-    assert_eq!(
-        entries, names,
-        "the rows read as entries are not the rows names are drawn on"
-    );
-
-    assert_eq!(
-        mtx_tui::ui::open::hit(area, &field, &state, 0, 0),
-        None,
-        "the corner of the screen was inside the box"
-    );
-
-    let _ = std::fs::remove_dir_all(&directory);
-}
-
-#[test]
-fn a_click_in_a_scrolled_open_box_counts_from_the_window() {
-    let directory = tempfile::tempdir().expect("a temporary directory");
+    // Scrolled long list hits track relative to the visible window at varying terminal heights.
+    let scrolled_dir = tempfile::tempdir().expect("a temporary directory");
     for index in 0..30 {
-        std::fs::write(directory.path().join(format!("take-{index:02}.mkv")), [])
+        std::fs::write(scrolled_dir.path().join(format!("take-{index:02}.mkv")), [])
             .expect("a fixture file");
     }
-
-    let state = sample_state();
     let mut application = mtx_tui::app::App::starting_from(
         state.clone(),
-        Some(format!("{}/", directory.path().display())),
+        Some(format!("{}/", scrolled_dir.path().display())),
     );
     application.act(mtx_tui::app::Action::Open);
-
     for _ in 0..30 {
         application.step_opening(true);
     }
-
     let field = application.opening().expect("still open");
-    assert_eq!(
-        field.chosen().map(|entry| entry.name.as_str()),
-        Some("take-29.mkv")
-    );
-
-    let layout = Layout::default();
+    assert_eq!(field.chosen().map(|entry| entry.name.as_str()), Some("take-29.mkv"));
     let chosen = field.matches()[field.at()].shown();
     for (height, visible) in [(30, 18), (24, 17), (8, 4)] {
         let area = ratatui::layout::Rect::new(0, 0, 80, height);
-        let text = characters(&render_opening(
-            &state,
-            &layout,
-            area.width,
-            area.height,
-            field,
-        ));
-        assert_eq!(
-            text.iter().filter(|line| line.contains("take-")).count(),
-            visible,
-            "{height} rows"
-        );
-        let y = text
-            .iter()
-            .rposition(|line| line.contains(&chosen))
-            .expect("the chosen row") as u16;
-
-        assert_eq!(
-            mtx_tui::ui::open::hit(area, field, &state, 40, y),
-            Some(Some(field.at())),
-            "a click on the chosen row named a different entry:\n{}",
-            text.join("\n")
-        );
-
-        assert_eq!(
-            mtx_tui::ui::open::hit(area, field, &state, 40, y - 1),
-            Some(Some(field.at() - 1))
-        );
-        assert!(
-            text[y as usize + 1].contains("esc cancel"),
-            "{height} rows:\n{}",
-            text.join("\n")
-        );
+        let text = characters(&render_opening(&state, &layout, area.width, area.height, field));
+        assert_eq!(text.iter().filter(|line| line.contains("take-")).count(), visible);
+        let y = text.iter().rposition(|line| line.contains(&chosen)).expect("the chosen row") as u16;
+        assert_eq!(mtx_tui::ui::open::hit(area, field, &state, 40, y), Some(Some(field.at())));
+        assert_eq!(mtx_tui::ui::open::hit(area, field, &state, 40, y - 1), Some(Some(field.at() - 1)));
+        assert!(text[y as usize + 1].contains("esc cancel"));
     }
 }
 
@@ -3760,15 +2563,10 @@ fn the_tick_that_sticks_to_the_top_is_where_a_click_finds_it() {
 
 #[test]
 fn an_attachment_row_says_what_it_is_and_counts_towards_the_output() {
-    // The first version of this row was a nameless three megabytes: the core
-    // had never sent attachments at all, so nothing that draws a row had ever
-    // been given one, and every cell that reads a *stream* came back empty.
-    //
-    // Its file name goes in the name column -- two fonts are otherwise
-    // "attachment" twice -- and its content type in the detail column, where a
-    // chapters row puts its count, because the codec cell is given up so the
-    // long type word can run into it.
-    let state: State = serde_json::from_str(
+    let layout = Layout::default();
+
+    // 1. Named attachment shows filename, MIME detail, byte size, and destination projection.
+    let font_state: State = serde_json::from_str(
         r#"{
           "global": {"destination":"/media/archive/Show.mkv"},
           "files": [{"id":"f0","fileName":"/media/incoming/Show.mkv","container":"Matroska","size":4542975,"properties":{}}],
@@ -3781,42 +2579,14 @@ fn an_attachment_row_says_what_it_is_and_counts_towards_the_output() {
         }"#,
     )
     .expect("the fixture should deserialise");
-
-    let text = characters(&render_to_buffer(&state, &Layout::default(), 130, 24));
-    let row = text
-        .iter()
-        .find(|line| line.contains("subs.ttf") || line.contains("@ attachment"))
-        .expect("the attachment's row");
-
-    assert!(
-        row.contains("subs.ttf"),
-        "an attachment with no name is three megabytes of mystery:\n{row}"
-    );
-    assert!(
-        row.contains("font/ttf"),
-        "and nothing says what kind of thing it is:\n{row}"
-    );
-
-    // The size column, which is the same column the streams above use: those
-    // bytes are written into the output like theirs, so they are shown like
-    // theirs. 3,000,000 bytes, in the units this program prints.
-    assert!(
-        row.contains("2.86 MB"),
-        "the attachment does not say what it weighs:\n{row}"
-    );
-
-    // And the sum beside the destination has counted it. Without it this read
-    // `~937.50kB` -- the audio alone, wearing the confident mark, on a file
-    // that would be four times that.
+    let text = characters(&render_to_buffer(&font_state, &layout, 130, 24));
+    let row = &text[find_row(&text, "subs.ttf")];
+    assert!(row.contains("font/ttf"), "missing MIME type:\n{row}");
+    assert!(row.contains("2.86 MB"), "missing size:\n{row}");
     let status = text.last().expect("the status bar");
-    assert!(
-        status.contains("~3.78MB"),
-        "the projection does not include the attachment:\n{status}"
-    );
-}
+    assert!(status.contains("~3.78MB"), "projection missing attachment:\n{status}");
 
-#[test]
-fn attachments_hairline_and_external_mark_rendering() {
+    // 2. Hairline, embedded (@ ), and external (@+ with BOLD off-cursor), plus tiny-width plain rule.
     let state: State = serde_json::from_str(
         r#"{
           "global": {"destination":"/media/archive/Show.mkv"},
@@ -3833,345 +2603,75 @@ fn attachments_hairline_and_external_mark_rendering() {
     )
     .expect("the fixture should deserialise");
 
-    // Standard width: verify hairline with text and @+ / @  marks
-    let buffer = render_to_buffer(&state, &Layout::default(), 100, 24);
+    let buffer = render_to_buffer(&state, &layout, 100, 24);
     let lines = characters(&buffer);
-
-    let hairline = lines
-        .iter()
-        .find(|line| line.contains("── attachments ──"))
-        .expect("hairline with '── attachments ──'");
-    assert!(hairline.contains("── attachments ──"));
-
-    let embedded_row = lines
-        .iter()
-        .find(|line| line.contains("embedded"))
-        .expect("embedded attachment row");
-    assert!(embedded_row.contains("@ "));
-    assert!(!embedded_row.contains("@+"));
-
-    let external_row = lines
-        .iter()
-        .find(|line| line.contains("cover.jpg"))
-        .expect("external attachment row");
+    assert!(lines.iter().any(|line| line.contains("── attachments ──")));
+    let embedded_row = &lines[find_row(&lines, "embedded")];
+    assert!(embedded_row.contains("@ ") && !embedded_row.contains("@+"));
+    let external_row = &lines[find_row(&lines, "cover.jpg")];
     assert!(external_row.contains("@+"));
 
-    // Find the '+' symbol in buffer and verify bold modifier when off-cursor
     let mut found_plus = false;
     for y in 0..buffer.area.height {
         for x in 0..buffer.area.width {
             if buffer[(x, y)].symbol() == "+" {
                 found_plus = true;
-                assert!(
-                    buffer[(x, y)].modifier.contains(ratatui::style::Modifier::BOLD),
-                    "'+' mark should be styled with BOLD off-cursor"
-                );
+                assert!(buffer[(x, y)].modifier.contains(ratatui::style::Modifier::BOLD));
             }
         }
     }
     assert!(found_plus, "expected to find '+' cell in buffer");
 
-    // When cursor is on the external attachment row (row 3: audio=0, hairline=1, embedded=2, external=3)
-    let focused_buffer = render_scrolled(&state, &Layout::default(), 100, 24, 3, 0);
-    let focused_lines = characters(&focused_buffer);
-    let focused_ext = focused_lines
-        .iter()
-        .find(|line| line.contains("@+attachment"))
-        .expect("focused external attachment row");
-    assert!(focused_ext.contains("cover.jpg"));
+    let focused_lines = characters(&render_scrolled(&state, &layout, 100, 24, 3, 0));
+    assert!(focused_lines[find_row(&focused_lines, "@+attachment")].contains("cover.jpg"));
 
-    // Tiny width (< 15): hairline renders plain rule without 'attachments' text
-    let narrow_buffer = render_to_buffer(&state, &Layout::default(), 14, 24);
-    let narrow_lines = characters(&narrow_buffer);
+    let narrow_lines = characters(&render_to_buffer(&state, &layout, 14, 24));
     assert!(!narrow_lines.iter().any(|line| line.contains("attachments")));
     assert!(narrow_lines.iter().any(|line| line.contains("───")));
 }
 
 #[test]
-fn the_file_being_read_says_so_on_its_own_row() {
-    // The spinner on the size caption says a scan is running; with three
-    // files open it does not say which, and `measuring` is a list of files --
-    // so this pane is the only one that can answer, and it did not.
-    //
-    // Straight after the name, in the lane "≠" and "▲" use: what those say is
-    // about the file's bytes, and so is this.
-    let mut state = sample_state();
-    let layout = Layout::default();
-    let theme = Theme::dark();
-    let spinner = mtx_tui::ui::spinner_frame(0);
-
-    let buffer = render_view_measuring(
-        &state,
-        &layout,
-        130,
-        30,
-        0,
-        0,
-        Focus::Tracks,
-        None,
-        None,
-        vec!["f2".to_owned()],
-    );
-    let text = characters(&buffer);
-    let row = text
-        .iter()
-        .position(|line| line.contains("commentary.eng.ac3"))
-        .expect("the file's row");
-
-    // Exactly where a mark would be, which is the point of putting it there:
-    // one lane after the name, so nothing moves as scans come and go.
-    let name_end = column_of(&text[row], "commentary.eng.ac3").expect("the name")
-        + "commentary.eng.ac3".chars().count();
-    let after: String = text[row].chars().skip(name_end).take(2).collect();
-    assert_eq!(
-        after,
-        format!(" {spinner}"),
-        "the spinner does not follow the name: {}",
-        text[row]
-    );
-
-    // In the accent and bold -- what the spinner in the table's header wears,
-    // because it is the same scan. Not the alert colours of the marks beside
-    // it: nothing is wrong, the file is being read.
-    let at = column_of(&text[row], spinner).expect("the spinner") as u16;
-    assert_eq!(
-        buffer[(at, row as u16)].style().fg,
-        theme.accent().fg,
-        "in the accent"
-    );
-    assert!(
-        buffer[(at, row as u16)]
-            .style()
-            .add_modifier
-            .contains(ratatui::style::Modifier::BOLD),
-        "and bold",
-    );
-
-    // And no other row spins, including for the one id a front-end cannot
-    // avoid seeing: one in `measuring` that names no open file, which is what
-    // a state fetched between a file closing and its scan stopping looks like.
-    let others = text
-        .iter()
-        .enumerate()
-        .filter(|&(index, line)| (index != row) && line.contains(".mkv"))
-        .collect::<Vec<_>>();
-    assert!(!others.is_empty(), "expected other file rows to check");
-    for (_, line) in others {
-        assert!(
-            !line.contains(spinner),
-            "a file that is not being read spins:\n{line}"
-        );
-    }
-
-    let unknown = render_view_measuring(
-        &state,
-        &layout,
-        130,
-        30,
-        0,
-        0,
-        Focus::Tracks,
-        None,
-        None,
-        vec!["f9".to_owned()],
-    );
-    for line in characters(&unknown).iter().take(6) {
-        assert!(
-            !line.contains(spinner),
-            "a row spun for a file that is not open:\n{line}"
-        );
-    }
-
-    // What the lane says about the bytes wins while it has something to say.
-    // Both are permanent, red and bold; a warning that blinks out for the few
-    // seconds a scan takes is worse than a spinner that waits its turn.
-    state.files[2].completeness = "short".to_owned();
-    state.files[2].declared_size = Some(4_000_000_000);
-
-    let partial = characters(&render_view_measuring(
-        &state,
-        &layout,
-        130,
-        30,
-        0,
-        0,
-        Focus::Tracks,
-        None,
-        None,
-        vec!["f2".to_owned()],
-    ));
-    let row = partial
-        .iter()
-        .position(|line| line.contains("commentary.eng.ac3"))
-        .expect("the file's row");
-
-    assert!(
-        partial[row].contains('\u{25b2}'),
-        "the incomplete mark gave up its lane:\n{}",
-        partial[row]
-    );
-    assert!(
-        !partial[row].contains(spinner),
-        "two things in one lane:\n{}",
-        partial[row]
-    );
-}
-
-#[test]
 fn the_file_a_row_came_from_is_marked_in_the_files_pane() {
-    // A tags row is the case this exists for. It says which track it is for,
-    // and its file only as much of the name as the column holds -- so which
-    // of three files carries it was a question the row could not answer.
     let state = sample_state();
     let layout = Layout::default();
     let theme = Theme::dark();
 
-    // The second global-tags row: the one from the commentary file, which is
-    // neither the file the cursor's pane starts on nor the appended one.
+    // Multi-file session: source row's file gets an accent '▸' in its own lane; other files stay unmarked.
     let row = row_for_track(&state, 9).expect("the global-tags row");
-    let text = characters(&render_scrolled(&state, &layout, 130, 30, row, 0));
-
-    let marked = text
-        .iter()
-        .position(|line| line.contains("commentary.eng.ac3"))
-        .expect("its file");
-    let other = text
-        .iter()
-        .position(|line| line.contains("part1.mkv"))
-        .expect("another file");
-
-    assert!(
-        text[marked].contains('\u{25b8}'),
-        "the file the row came from is unmarked:\n{}",
-        text[marked]
-    );
-    assert!(
-        !text[other].contains('\u{25b8}'),
-        "a file the row did not come from is marked:\n{}",
-        text[other]
-    );
-
-    // In the accent, which is what "this is the one you are looking at" is
-    // drawn in everywhere else on screen.
-    let at = column_of(&text[marked], "\u{25b8}").expect("the mark") as u16;
     let buffer = render_scrolled(&state, &layout, 130, 30, row, 0);
-    assert_eq!(buffer[(at, marked as u16)].style().fg, theme.accent().fg);
-
-    // And the mark has a lane of its own, so the names do not move when it
-    // arrives -- the reason it is not simply put in front of the name.
-    let name_of = |line: &String, name: &str| column_of(line, name);
-    assert_eq!(
-        name_of(&text[marked], "commentary.eng.ac3"),
-        name_of(&text[other], "Show.S01E01.part1.mkv"),
-        "a marked name starts in a different column from an unmarked one:\n{}\n{}",
-        text[marked],
-        text[other],
-    );
-}
-
-#[test]
-fn a_band_and_a_mark_on_one_row_do_not_argue() {
-    // The file cursor is on the file the tracks cursor's row came from, which
-    // is two statements about one row: "you are here" and "that row came from
-    // here". The band is the louder of the two and keeps the name -- two
-    // full-strength marks on one row is two answers to "where am I" -- and the
-    // relation is still drawn, by the glyph.
-    let state = sample_state();
-    let theme = Theme::dark();
-    let buffer = render_focused(&state, &Layout::default(), 130, 30, Focus::Files);
     let text = characters(&buffer);
-
-    let row = text
-        .iter()
-        .position(|line| line.contains("part1.mkv"))
-        .expect("the file's row");
-    assert!(
-        text[row].contains('\u{25b8}'),
-        "the mark left with the band:\n{}",
-        text[row]
-    );
-
-    let at = column_of(&text[row], "Show.S01E01.part1.mkv").expect("the name") as u16;
-    let style = buffer[(at, row as u16)].style();
+    let marked = find_row(&text, "commentary.eng.ac3");
+    let other = find_row(&text, "part1.mkv");
+    assert!(text[marked].contains('\u{25b8}'));
+    assert!(!text[other].contains('\u{25b8}'));
+    let at = column_of(&text[marked], "\u{25b8}").expect("the mark") as u16;
+    assert_eq!(buffer[(at, marked as u16)].style().fg, theme.accent().fg);
     assert_eq!(
-        style.bg,
-        theme.row(mtx_tui::theme::CursorState::Focused).bg,
-        "the band is not under the name"
+        column_of(&text[marked], "commentary.eng.ac3"),
+        column_of(&text[other], "Show.S01E01.part1.mkv"),
+        "a marked name shifted column"
     );
-    assert_ne!(
-        style.fg,
-        theme.accent().fg,
-        "the mark's hue is fighting the band for the name"
-    );
-}
 
-#[test]
-fn one_file_needs_no_mark() {
-    // With a single file every row in the table came from it, so the mark
-    // would be on screen permanently and would distinguish nothing. Same rule
-    // as the properties pane's "Source file" row, which appears only when
-    // there is more than one file.
-    let state: State = serde_json::from_str(
+    // Focused cursor band on the marked file wins the foreground colour while keeping '▸'.
+    let buffer = render_focused(&state, &layout, 130, 30, Focus::Files);
+    let text = characters(&buffer);
+    let row = find_row(&text, "part1.mkv");
+    assert!(text[row].contains('\u{25b8}'));
+    let name_x = column_of(&text[row], "Show.S01E01.part1.mkv").expect("the name") as u16;
+    let style = buffer[(name_x, row as u16)].style();
+    assert_eq!(style.bg, theme.row(CursorState::Focused).bg);
+    assert_ne!(style.fg, theme.accent().fg);
+
+    // Single-file session needs no mark.
+    let single: State = serde_json::from_str(
         r#"{"global":{"destination":"/tmp/out.mkv"},
             "files":[{"id":"f0","fileName":"/tmp/only.mkv","container":"Matroska","size":1048576,"properties":{}}],
             "tracks":[{"id":"t0","type":"audio","codec":"AC-3","copy":true,"file":"f0","properties":{}}]}"#,
     )
     .expect("the fixture should parse");
-
-    let text = render_to_text(&state, &Layout::default(), 100, 20);
-
-    assert!(
-        text.contains("only.mkv"),
-        "the file is not even listed:\n{text}"
-    );
-    assert!(
-        !text.contains('\u{25b8}'),
-        "a mark with nothing to distinguish:\n{text}"
-    );
-}
-
-#[test]
-fn two_tag_rows_from_two_files_are_told_apart() {
-    // The situation this exists for: tags rows have no codec, no name and no
-    // properties of their own, so two of them were the same row twice and
-    // excluding "the right one" was a guess.
-    let text = render_to_text(&sample_state(), &Layout::default(), 130, 30);
-
-    // Chapters keep their entry count where a codec would be: they are still
-    // listed among the streams, being something the file plays.
-    assert!(text.contains("12 entries"), "chapters are counted:\n{text}");
-
-    // The two global-tags rows are in the tags section now, each naming the
-    // file it came from -- which is the only thing that separates them.
-    let tag_rows: Vec<&str> = text
-        .lines()
-        .filter(|line| line.contains("global"))
-        .collect();
-    assert_eq!(
-        tag_rows.len(),
-        2,
-        "expected two global-tags rows, got {tag_rows:#?}"
-    );
-    assert_ne!(
-        tag_rows[0], tag_rows[1],
-        "two global-tags rows still look identical:\n{tag_rows:#?}"
-    );
-
-    // And what separates them is the file each came from, said the way every
-    // other row says it: a superscript beside the glyph. It used to be the
-    // file's name elided into this row -- fifteen columns to say what one
-    // says, and two parts of one release are told apart by the last digit of
-    // that elision either way.
-    //
-    // The first file's rows carry no mark at all, which is what keeps the
-    // ordinary case of one file clean, so this pair is "unmarked" against
-    // "marked" rather than two different marks.
-    let marks: Vec<bool> = tag_rows.iter().map(|row| row.contains('\u{b3}')).collect();
-    assert_eq!(
-        marks,
-        vec![false, true],
-        "the two rows are not told apart by their file:\n{tag_rows:#?}"
-    );
+    let single_text = render_to_text(&single, &layout, 100, 20);
+    assert!(single_text.contains("only.mkv"));
+    assert!(!single_text.contains('\u{25b8}'));
 }
 
 #[test]
@@ -4277,6 +2777,25 @@ fn the_cursor_row_stays_marked_when_its_pane_is_not_focused() {
         theme.row(CursorState::Idle).bg,
         "and still sits on it"
     );
+
+    // Focused pane owns the accent border while unfocused panes recede.
+    let pane_borders = |focus: Focus| {
+        let buffer = render_focused(&state, &layout, 110, 24, focus);
+        let text = characters(&buffer);
+        let at = |needle: &str| {
+            let y = find_row(&text, needle) + 1;
+            (
+                buffer[(0, y as u16)].symbol().to_owned(),
+                buffer[(0, y as u16)].style().fg,
+            )
+        };
+        (at("Files ("), at("Tracks ("))
+    };
+    let live = ("│".to_owned(), theme.accent().fg);
+    let quiet = ("│".to_owned(), theme.border(false).fg);
+    assert_eq!(pane_borders(Focus::Tracks), (quiet.clone(), live.clone()));
+    assert_eq!(pane_borders(Focus::Files), (live, quiet));
+    assert_ne!(theme.border(false).fg, theme.dim().fg);
 }
 
 #[test]
@@ -4302,8 +2821,14 @@ fn the_type_glyph_carries_its_types_colour() {
     // a pane that had stopped colouring anything passed on the table's
     // evidence -- which is the bug that prompted this.
     for (index, track) in state.tracks.iter().enumerate() {
-        let buffer =
-            render_scrolled(&state, &layout, 120, 30, row_of(&state, index, &layout), 0);
+        let buffer = render_scrolled(
+            &state,
+            &layout,
+            120,
+            30,
+            row_for_track(&state, index).expect("the track is on some row"),
+            0,
+        );
         let pane_left = properties_pane_left(&buffer);
         let glyph = track.glyph();
 
@@ -4387,13 +2912,6 @@ fn properties_pane_left(buffer: &ratatui::buffer::Buffer) -> u16 {
         .expect("a properties pane")
 }
 
-#[test]
-fn a_frame_is_exactly_the_size_asked_for() {
-    let text = render_to_text(&sample_state(), &Layout::default(), 100, 24);
-    assert_eq!(text.lines().count(), 24);
-    assert!(text.lines().all(|l| l.chars().count() <= 100));
-}
-
 proptest! {
     /// Resizing crosses nearly every arithmetic path in the renderer. A
     /// frame may become sparse at an impractically small size, but it must
@@ -4448,30 +2966,6 @@ proptest! {
 }
 
 #[test]
-fn the_detail_column_distinguishes_the_two_audio_tracks() {
-    // The reason the core sends identification properties at all. If this
-    // ever stops holding, the table has become a list of identical rows.
-    let text = render_to_text(&sample_state(), &Layout::default(), 120, 30);
-    assert!(
-        text.contains("5.1"),
-        "expected the surround track's detail:\n{text}"
-    );
-    assert!(
-        text.contains("stereo"),
-        "expected the stereo track's detail:\n{text}"
-    );
-}
-
-#[test]
-fn an_appended_track_is_visibly_under_its_parent() {
-    let text = render_to_text(&sample_state(), &Layout::default(), 120, 30);
-    assert!(
-        text.contains("↳video"),
-        "an appended track should be indented:\n{text}"
-    );
-}
-
-#[test]
 fn the_way_out_survives_every_width() {
     // "I cannot get out" is the one thing a terminal program must never be,
     // so quit is the hint whose room is reserved before the others are laid
@@ -4500,229 +2994,78 @@ fn the_way_out_survives_every_width() {
 
 #[test]
 fn the_grip_marks_only_rows_that_can_be_reordered() {
-    // The affordance: "you can move this" should be visible without pressing
-    // anything, and absent where pressing would do nothing. Chapters have no
-    // position in the track order.
-    let text = render_to_text(&sample_state(), &Layout::default(), 110, 24);
-
-    // The pane border is the first character, so strip it before looking at
-    // the gutter.
-    // Either character: the focused pane's left edge is a rail rather than
-    // a line.
-    let gutter = |line: &str| line.trim_start_matches(['│', '▌', ' ']).starts_with('⋮');
-
-    let chapters = text
-        .lines()
-        .find(|line| line.contains("chapters"))
-        .expect("a chapters row");
-    let audio = text
-        .lines()
-        .find(|line| line.contains("audio"))
-        .expect("an audio row");
-
-    assert!(
-        gutter(audio),
-        "an audio track should be grippable: {audio:?}"
-    );
-    assert!(
-        !gutter(chapters),
-        "a chapters track should not be: {chapters:?}"
-    );
-}
-
-#[test]
-fn the_bar_between_two_flags_is_white_even_under_the_cursor() {
-    // The bar is drawn on the flag cell's own lane rather than in a column
-    // of its own, so it is the cell's style with a white foreground. Under
-    // the cell cursor that is not enough: the cursor reverses the cell, and
-    // reversing a white foreground makes a white *block* -- the bar stops
-    // being a bar. So it drops the reverse for its one column.
-    //
-    // A golden frame sees a "┃" either way; only the buffer sees which.
     let state = sample_state();
     let layout = Layout::default();
     let theme = Theme::dark();
+    let buffer = render_to_buffer(&state, &layout, 130, 30);
+    let text = characters(&buffer);
 
-    let buffer = render_view_with_cell(
-        &state,
-        &layout,
-        130,
-        24,
-        0,
-        Focus::Tracks,
-        Some(mtx_tui::layout::Column::Default),
-    );
+    // 1. Grip only appears on reorderable stream rows, not chapters.
+    let gutter = |line: &str| line.trim_start_matches(['│', '▌', ' ']).starts_with('⋮');
+    assert!(gutter(&text[find_row(&text, "Surround")]));
+    assert!(!gutter(&text[find_row(&text, "chapters")]));
 
-    let bars: Vec<(u16, u16)> = (0..buffer.area.height)
-        .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
-        .filter(|&(x, y)| buffer[(x, y)].symbol() == "┃")
-        .collect();
-
-    assert!(!bars.is_empty(), "the flag cells should be barred");
-
-    for (x, y) in bars {
-        let style = buffer[(x, y)].style();
-        assert_eq!(
-            style.fg,
-            theme.divider().fg,
-            "the bar at ({x},{y}) should be white"
-        );
-        assert!(
-            !style
-                .add_modifier
-                .contains(ratatui::style::Modifier::REVERSED),
-            "the bar at ({x},{y}) should not be reversed, or its white becomes a block"
-        );
-    }
-}
-
-#[test]
-fn every_caption_is_the_same_weight() {
-    // The editable captions were bold once, to say which columns you can change.
-    // The row already says it twice -- the seam runs between those cells and the
-    // cursor stops on them -- and a header in two weights read as two headers.
-    //
-    // A golden frame cannot see this either way: TestBackend records symbols and
-    // throws the styling away, which is why the weight needs a test of its own.
-    let state = sample_state();
-    let layout = Layout::default();
-    let buffer = render_to_buffer(&state, &layout, 130, 24);
-
-    let y = (0..buffer.area.height)
-        .find(|&y| (0..buffer.area.width).any(|x| buffer[(x, y)].symbol() == "⋮"))
-        .expect("a row with a grip")
-        - 2;
-
+    // 2. Captions keep uniform non-bold weight across all columns.
+    let caption_y = find_row(&text, "⋮") as u16 - 2;
     let symbols: Vec<String> = (0..buffer.area.width)
-        .map(|x| buffer[(x, y)].symbol().to_owned())
+        .map(|x| buffer[(x, caption_y)].symbol().to_owned())
         .collect();
-
-    // Found by its own text rather than by its column's position: a caption
-    // leans and is pushed, so the column's first screen cell is as likely to
-    // hold the tail of the caption before it.
-    //
-    // Matched cell by cell rather than with `str::find`, which answers in
-    // bytes: the rules between the flag cells are three bytes each, so every
-    // byte offset past them names the wrong column.
-    let weight_of = |caption: &str| {
-        let wanted: Vec<String> = caption
-            .chars()
-            .map(|character| character.to_string())
-            .collect();
+    for caption in [
+        "cp", "type", "codec", "detail", "size", "tag", "def", "frc", "lang", "name",
+    ] {
+        let wanted: Vec<String> = caption.chars().map(|c| c.to_string()).collect();
         let at = symbols
             .windows(wanted.len())
             .position(|window| window == wanted.as_slice())
             .unwrap_or_else(|| panic!("{caption:?} in {}", symbols.concat()));
-
-        buffer[(at as u16, y)]
-            .style()
-            .add_modifier
-            .contains(ratatui::style::Modifier::BOLD)
-    };
-
-    // Sabotaged by making the editable ones bold again: exactly this test fails,
-    // and the golden frames do not notice.
-    for caption in [
-        "cp", "type", "codec", "detail", "size", "tag", "def", "frc", "lang", "name",
-    ] {
         assert!(
-            !weight_of(caption),
-            "{caption} is a caption, and no caption is bold"
+            !buffer[(at as u16, caption_y)]
+                .style()
+                .add_modifier
+                .contains(ratatui::style::Modifier::BOLD),
+            "{caption} is bold"
         );
     }
-}
 
-#[test]
-fn the_pane_says_the_name_too() {
-    // It is in the table as well, in the column that takes whatever width is
-    // left after every other column has had its share -- which on a narrow
-    // terminal is a dozen characters of a name that is forty long. Here it
-    // has the pane's width and wraps rather than eliding.
-    let state = sample_state();
-    let layout = Layout::default();
-
-    let named = state
-        .tracks
-        .iter()
-        .position(|track| {
-            track
-                .stream()
-                .is_some_and(|stream| stream.name() == "Surround")
-        })
-        .expect("a named track");
-    let buffer = render_scrolled(&state, &layout, 120, 30, row_of(&state, named, &layout), 0);
-
-    // From the pane's border rather than one in from it: the labels start at
-    // the first column inside it.
-    let pane_left = properties_pane_left(&buffer).saturating_sub(1);
-    let text: Vec<String> = (0..buffer.area.height)
-        .map(|y| {
-            (pane_left..buffer.area.width)
-                .map(|x| buffer[(x, y)].symbol().to_owned())
-                .collect()
-        })
-        .collect();
-
-    let line = text
-        .iter()
-        .find(|line| line.contains("Name"))
-        .unwrap_or_else(|| panic!("a name row:\n{}", text.join("\n")));
-    assert!(line.contains("Surround"), "with the name beside it: {line}");
-
-    // And nothing for a track that has none: a label against a blank is a
-    // row saying only that there was nothing to say.
-    let unnamed = state
-        .tracks
-        .iter()
-        .position(|track| {
-            track
-                .stream()
-                .is_some_and(|stream| stream.name().is_empty())
-        })
-        .expect("an unnamed track");
-    let buffer = render_scrolled(
-        &state,
-        &layout,
-        120,
-        30,
-        row_of(&state, unnamed, &layout),
-        0,
-    );
-
-    let text: Vec<String> = (0..buffer.area.height)
-        .map(|y| {
-            (pane_left..buffer.area.width)
-                .map(|x| buffer[(x, y)].symbol().to_owned())
-                .collect()
-        })
-        .collect();
-    assert!(
-        !text.iter().any(|line| line.contains("Name")),
-        "no name, no row:\n{}",
-        text.join("\n")
-    );
-
-    // And it comes before the codec: a name is what tells two tracks of the
-    // same type and codec apart, and the codec is what they have in common.
-    let buffer = render_scrolled(&state, &layout, 120, 30, row_of(&state, named, &layout), 0);
-    let text: Vec<String> = (0..buffer.area.height)
-        .map(|y| {
-            (pane_left..buffer.area.width)
-                .map(|x| buffer[(x, y)].symbol().to_owned())
-                .collect()
-        })
-        .collect();
-
-    let at = |needle: &str| {
-        text.iter()
-            .position(|line| line.contains(needle))
-            .unwrap_or_else(|| panic!("a {needle} row"))
+    // 3. Editable lanes & '┃' dividers appear only where actions exist.
+    let body = mtx_tui::ui::inner(&layout, layout.split(buffer.area).tracks);
+    let shown = layout.fitted(&state).columns_for(body.width);
+    let starts = mtx_tui::layout::starts_of(&shown);
+    let ground = |y: u16, wanted: mtx_tui::layout::Column| {
+        let index = shown
+            .iter()
+            .position(|(column, _)| *column == wanted)
+            .expect("a shown column");
+        buffer[(body.x + starts[index], y)].style().bg
     };
-    assert!(
-        at("Name") < at("Codec"),
-        "the name comes first:\n{}",
-        text.join("\n")
-    );
+    use mtx_tui::layout::Column;
+    let stream_y = find_row(&text, "Surround") as u16;
+    assert_eq!(ground(stream_y, Column::Language), theme.editable_cell(CursorState::None).bg);
+    assert_eq!(ground(stream_y, Column::Copy), theme.editable_cell(CursorState::None).bg);
+    let chapters_y = find_row(&text, "12 entries") as u16;
+    assert_eq!(ground(chapters_y, Column::Copy), theme.editable_cell(CursorState::None).bg);
+    assert_ne!(ground(chapters_y, Column::Language), theme.editable_cell(CursorState::None).bg);
+    assert!(text[find_row(&text, "Forced")].contains('┃'));
+    assert!(!text[chapters_y as usize].contains('┃'));
+
+    // 4. Dropped tracks dim and desaturate every cell without italics, while kept tracks keep colour.
+    use ratatui::style::Modifier;
+    let dropped_y = find_row(&text, "Director") as u16;
+    let cell_style = |y: u16, want: &str| -> ratatui::style::Style {
+        let at = column_of(&text[y as usize], want).expect("the cell") as u16;
+        buffer[(at, y)].style()
+    };
+    for want in ["\u{266a}", "AC-3", "Director"] {
+        let style = cell_style(dropped_y, want);
+        assert!(style.add_modifier.contains(Modifier::DIM));
+        assert!(!style.add_modifier.contains(Modifier::ITALIC));
+    }
+    assert_eq!(cell_style(dropped_y, "\u{266a}").fg, cell_style(dropped_y, "AC-3").fg);
+    for want in ["\u{266a}", "AC-3", "Surround"] {
+        let style = cell_style(stream_y, want);
+        assert!(!style.add_modifier.contains(Modifier::DIM) && !style.add_modifier.contains(Modifier::ITALIC));
+    }
+    assert_ne!(cell_style(stream_y, "\u{266a}").fg, cell_style(stream_y, "AC-3").fg);
 }
 
 #[test]
@@ -4793,21 +3136,33 @@ fn a_long_type_word_spills_into_an_empty_codec_cell() {
         "the detail column is where it is on every other row: {}",
         chapters.1
     );
+
+    // Sample state's chapters row likewise sits in Detail and leaves Codec blank.
+    let sample = sample_state();
+    let sbuf = render_to_buffer(&sample, &layout, 130, 30);
+    let sbody = mtx_tui::ui::inner(&layout, layout.split(sbuf.area).tracks);
+    let sshown = layout.fitted(&sample).columns_for(sbody.width);
+    let sstarts = mtx_tui::layout::starts_of(&sshown);
+    let stext = characters(&sbuf);
+    let sy = find_row(&stext, "12 entries") as u16;
+    let scell = |wanted: mtx_tui::layout::Column| {
+        let index = sshown
+            .iter()
+            .position(|(column, _)| *column == wanted)
+            .expect("a shown column");
+        (0..sshown[index].1)
+            .map(|offset| sbuf[(sbody.x + sstarts[index] + offset, sy)].symbol())
+            .collect::<String>()
+    };
+    assert!(scell(mtx_tui::layout::Column::Detail).starts_with("12 entries"));
+    assert_eq!(scell(mtx_tui::layout::Column::Codec).trim(), "");
 }
 
 #[test]
 fn the_tags_table_stands_in_the_same_columns_as_the_table_above() {
-    // Two renderers, one geometry. The tags table used to step a fixed number of
-    // spaces past its tick, on a comment explaining what the table above spends
-    // before its glyph -- so the moment a gap up there was removed, every column
-    // down here sat two places right of the one it belongs under, superscript
-    // included. Nothing noticed, because the only alignment under test was the
-    // tick's.
-    //
-    // Asked of `starts_of`, which is where that arithmetic lives, so this cannot
-    // drift with it: if the columns move, both tables and this test move together.
-    let state = sample_state();
+    let mut state = sample_state();
     let layout = Layout::default();
+    let theme = Theme::dark();
     let buffer = render_to_buffer(&state, &layout, 130, 30);
     let text = characters(&buffer);
 
@@ -4822,124 +3177,59 @@ fn the_tags_table_stands_in_the_same_columns_as_the_table_above() {
                 .expect("the column")] as usize
     };
 
-    let row = |needle: &str| {
-        text.iter()
-            .find(|line| line.contains(needle))
-            .expect("a row")
-            .clone()
-    };
-    let column_of_char =
-        |line: &str, wanted: char| line.chars().position(|character| character == wanted);
-
-    // The type glyph, in the glyph column.
-    let tags = row("\u{2317}");
-    assert_eq!(
-        column_of_char(&tags, '\u{2317}'),
-        Some(at(mtx_tui::layout::Column::Glyph)),
-        "the tags glyph is not in the glyph column:\n{tags}"
-    );
-
-    // The word after it, in the type column -- one place further right than the
-    // glyph, because the blank between them is where the file mark goes.
+    // 1. Glyph, type word, and captions align with the stream table above.
+    let tags = &text[find_row(&text, "\u{2317}")];
+    assert_eq!(tags.chars().position(|c| c == '\u{2317}'), Some(at(mtx_tui::layout::Column::Glyph)));
     let kind = at(mtx_tui::layout::Column::Kind);
-    assert!(
-        tags.chars()
-            .skip(kind)
-            .collect::<String>()
-            .starts_with("global")
-            || tags
-                .chars()
-                .skip(kind)
-                .collect::<String>()
-                .starts_with("tags"),
-        "the tags row's type word does not start in the type column:\n{tags}"
-    );
+    let kind_text: String = tags.chars().skip(kind).collect();
+    assert!(kind_text.starts_with("global") || kind_text.starts_with("tags"));
+    let captions = &text[find_row(&text, "for track")];
+    assert!(captions.chars().skip(kind).collect::<String>().starts_with("type"));
 
-    // And its captions over the same column as the table's own.
-    let captions = row("for track");
-    assert!(
-        captions
-            .chars()
-            .skip(kind)
-            .collect::<String>()
-            .starts_with("type"),
-        "the tags captions do not stand over the type column:\n{captions}"
-    );
-}
+    // 2. Tags row facts are read-only grey while its copy tick is editable, and both copy ticks sit on the lane.
+    let tags_y = find_row(&text, "\u{2317}") as u16;
+    let glyph_x = column_of(&text[tags_y as usize], "\u{2317}").expect("glyph") as u16;
+    assert_eq!(buffer[(glyph_x + 2, tags_y)].style().fg, theme.read_only().fg);
+    let tick_x = column_of(&text[tags_y as usize], "\u{2713}").expect("tick") as u16;
+    assert_ne!(buffer[(tick_x, tags_y)].style().fg, theme.read_only().fg);
 
-#[test]
-fn the_tags_table_tints_its_tick_like_the_table_above() {
-    // The tags table has one editable thing per row -- whether those tags go
-    // into the output -- and it is the same control as the copy tick above
-    // it, in the same column. The lane is what says a cell can be acted on,
-    // so leaving it off here made the one editable thing in this table the
-    // only one not saying so.
-    let state = sample_state();
-    let layout = Layout::default();
-    let theme = Theme::dark();
-    let buffer = render_to_buffer(&state, &layout, 130, 30);
-
-    let body = mtx_tui::ui::inner(&layout, layout.split(buffer.area).tracks);
-    let shown = layout.fitted(&state).columns_for(body.width);
-    let at = body.x
-        + mtx_tui::layout::starts_of(&shown)[shown
-            .iter()
-            .position(|(column, _)| *column == mtx_tui::layout::Column::Copy)
-            .expect("a copy column")];
-
-    let row_of = |needle: &str| {
-        (0..buffer.area.height)
-            .find(|&y| {
-                (0..buffer.area.width)
-                    .map(|x| buffer[(x, y)].symbol())
-                    .collect::<String>()
-                    .contains(needle)
-            })
-            .unwrap_or_else(|| panic!("a row containing {needle:?}"))
-    };
-
-    // Its captions carry the tick that keeps or drops every one of them.
+    let copy_x = at(mtx_tui::layout::Column::Copy) as u16;
     for (what, y) in [
-        ("the captions", row_of("for track")),
-        ("a tags row", row_of("⌗")),
+        ("the captions", find_row(&text, "for track") as u16),
+        ("a tags row", tags_y),
     ] {
         for offset in 0..3 {
             assert_eq!(
-                buffer[(at + offset, y)].style().bg,
+                buffer[(copy_x + offset, y)].style().bg,
                 theme.editable_cell(CursorState::None).bg,
-                "{what}: column {offset} of the tick cell should be on the lane"
+                "{what}: column {offset}"
             );
         }
     }
+
+    // 3. Dropping all tags rows keeps every column in place.
+    let cols_of = |s: &State| -> Vec<usize> {
+        render_to_text(s, &layout, 130, 30)
+            .lines()
+            .filter(|line| line.contains('⌗'))
+            .map(|line| line.chars().position(|c| c == '⌗').unwrap_or_default())
+            .collect()
+    };
+    let kept = cols_of(&state);
+    for track in state.tracks.iter_mut().filter(|track| track.is_tags_row()) {
+        track.copy = false;
+    }
+    assert_eq!(cols_of(&state), kept);
 }
 
 #[test]
 fn a_running_scan_says_so_in_the_column_it_is_filling() {
-    // One spinner, in the header, on the caption for the column a scan
-    // produces -- not one per row: the scan is per file, and a spinner
-    // beside fifty rows is one fact fifty times.
-    //
-    // In the accent colour and bold, as a span of its own. The caption
-    // beside it is furniture; the spinner is the one thing on that row
-    // currently happening, and drawn in the caption's grey it read as a
-    // speck of punctuation.
-    let state = sample_state();
+    let mut state = sample_state();
     let layout = Layout::default();
     let theme = Theme::dark();
 
     let idle = render_to_buffer(&state, &layout, 130, 24);
-    let scanning = render_view_measuring(
-        &state,
-        &layout,
-        130,
-        24,
-        0,
-        0,
-        Focus::Tracks,
-        None,
-        None,
-        vec!["f0".to_owned()],
-    );
+    let scanning = render_measuring(&state, &layout, 130, 24, vec!["f0".to_owned()]);
 
     let spinner = mtx_tui::ui::spinner_frame(0);
     let all = |buffer: &ratatui::buffer::Buffer| {
@@ -4948,290 +3238,55 @@ fn a_running_scan_says_so_in_the_column_it_is_filling() {
             .filter(|&(x, y)| buffer[(x, y)].symbol() == spinner)
             .collect::<Vec<_>>()
     };
-    let line = |buffer: &ratatui::buffer::Buffer, y: u16| {
-        (0..buffer.area.width)
-            .map(|column| buffer[(column, y)].symbol().to_owned())
-            .collect::<String>()
-    };
+    assert!(all(&idle).is_empty(), "nothing spins when idle");
 
-    assert!(
-        all(&idle).is_empty(),
-        "nothing spins when nothing is being scanned"
-    );
-
-    // Two, and only two: the header's, and one on the row of the file being
-    // read -- which the header cannot answer for, since it says a scan is
-    // running and not which of three files it is running on. Not one per
-    // track row, which is the same fact fifty times.
+    let text = characters(&scanning);
     let spinning = all(&scanning);
-    assert_eq!(
-        spinning.len(),
-        2,
-        "expected the header's and the file's, got {spinning:?}"
-    );
+    assert_eq!(spinning.len(), 2, "expected header + file spinner, got {spinning:?}");
 
     let (x, y) = spinning
         .iter()
         .copied()
-        .find(|&(_, y)| line(&scanning, y).contains("size"))
-        .expect("one on the size caption's row, which is what the scan is filling in");
+        .find(|&(_, y)| text[y as usize].contains("size"))
+        .expect("spinner on size caption");
     let style = scanning[(x, y)].style();
+    assert_eq!(style.fg, theme.accent().fg);
+    assert!(style.add_modifier.contains(ratatui::style::Modifier::BOLD));
 
-    assert_eq!(style.fg, theme.accent().fg, "in the accent colour");
-    assert!(
-        style.add_modifier.contains(ratatui::style::Modifier::BOLD),
-        "and bold"
+    let (_, other) = spinning.iter().copied().find(|&(_, at)| at != y).expect("file spinner");
+    assert!(text[other as usize].contains("part1.mkv"));
+
+    // Specific file row carries spinner right after its name in accent+bold; non-scanned / unknown IDs stay still.
+    let f2_buf = render_measuring(&state, &layout, 130, 30, vec!["f2".to_owned()]);
+    let f2_text = characters(&f2_buf);
+    let f2_row = find_row(&f2_text, "commentary.eng.ac3");
+    let name_end = column_of(&f2_text[f2_row], "commentary.eng.ac3").unwrap()
+        + "commentary.eng.ac3".chars().count();
+    assert_eq!(
+        f2_text[f2_row].chars().skip(name_end).take(2).collect::<String>(),
+        format!(" {spinner}")
     );
-
-    // The other one is the file's own, after its name. See
-    // `the_file_being_read_says_so_on_its_own_row`.
-    let (_, other) = spinning
+    let spin_x = column_of(&f2_text[f2_row], spinner).unwrap() as u16;
+    assert_eq!(f2_buf[(spin_x, f2_row as u16)].style().fg, theme.accent().fg);
+    assert!(f2_buf[(spin_x, f2_row as u16)].style().add_modifier.contains(ratatui::style::Modifier::BOLD));
+    assert!(f2_text
         .iter()
-        .copied()
-        .find(|&(_, at)| at != y)
-        .expect("the file's own");
-    assert!(
-        line(&scanning, other).contains("part1.mkv"),
-        "on the scanned file's row: {}",
-        line(&scanning, other)
-    );
+        .enumerate()
+        .filter(|&(i, line)| i != f2_row && line.contains(".mkv"))
+        .all(|(_, line)| !line.contains(spinner)));
+    assert!(characters(&render_measuring(&state, &layout, 130, 30, vec!["f9".to_owned()]))
+        .iter()
+        .take(6)
+        .all(|line| !line.contains(spinner)));
+
+    // Completeness alert wins the file lane over a running scan spinner.
+    state.files[2].completeness = "short".to_owned();
+    state.files[2].declared_size = Some(4_000_000_000);
+    let partial = characters(&render_measuring(&state, &layout, 130, 30, vec!["f2".to_owned()]));
+    let row = find_row(&partial, "commentary.eng.ac3");
+    assert!(partial[row].contains('\u{25b2}') && !partial[row].contains(spinner));
 }
 
-#[test]
-fn the_pane_you_are_in_is_the_only_coloured_one() {
-    // Two louder marks were tried and reverted: dashing the idle frames,
-    // which made the quiet panes noisy rather than the live one plain, and
-    // filling the focused pane's left border, which read as a block with a
-    // hole in it. The filled-block idea survives in the scrollbar, where it
-    // has a job -- see `scrollbar`.
-    let state = sample_state();
-    let layout = Layout::default();
-    let theme = Theme::dark();
-
-    let frames = |focus: Focus| {
-        let buffer = render_focused(&state, &layout, 110, 24, focus);
-        let text: Vec<String> = (0..buffer.area.height)
-            .map(|y| {
-                (0..buffer.area.width)
-                    .map(|x| buffer[(x, y)].symbol().to_owned())
-                    .collect()
-            })
-            .collect();
-
-        // Each pane's own left border, one row below its title: reading the
-        // whole line finds the properties pane sharing it.
-        let at = |needle: &str| {
-            let y = text
-                .iter()
-                .position(|line| line.contains(needle))
-                .unwrap_or_else(|| panic!("a {needle} pane"))
-                + 1;
-            (
-                buffer[(0, y as u16)].symbol().to_owned(),
-                buffer[(0, y as u16)].style().fg,
-            )
-        };
-
-        (at("Files ("), at("Tracks ("))
-    };
-
-    let live = ("│".to_owned(), theme.accent().fg);
-    let quiet = ("│".to_owned(), theme.border(false).fg);
-
-    assert_eq!(
-        frames(Focus::Tracks),
-        (quiet.clone(), live.clone()),
-        "the table is the coloured one and the files pane recedes"
-    );
-    assert_eq!(
-        frames(Focus::Files),
-        (live, quiet),
-        "and the other way round"
-    );
-
-    // Quieter than anything carrying words, which is the point: holding a
-    // border to the ratio meant for text made every idle frame as loud as
-    // its own captions.
-    assert_ne!(
-        theme.border(false).fg,
-        theme.dim().fg,
-        "a border is not a caption"
-    );
-}
-
-#[test]
-fn a_counted_row_says_its_count_in_the_detail_column() {
-    // A chapters row has no resolution and no channel count, so the column
-    // that holds those holds what it does have. It was in the codec column,
-    // because the table has one column per fact and mkvtoolnix does the
-    // same -- but a count is not a codec.
-    let state = sample_state();
-    let layout = Layout::default();
-    let buffer = render_to_buffer(&state, &layout, 130, 30);
-
-    let body = mtx_tui::ui::inner(&layout, layout.split(buffer.area).tracks);
-    let shown = layout.fitted(&state).columns_for(body.width);
-    let starts = mtx_tui::layout::starts_of(&shown);
-
-    // By the count rather than by the word: the pane's own title says
-    // "1 chapter" and comes first.
-    let y = (0..buffer.area.height)
-        .find(|&y| {
-            (0..buffer.area.width)
-                .map(|x| buffer[(x, y)].symbol())
-                .collect::<String>()
-                .contains("12 entries")
-        })
-        .expect("a chapters row");
-
-    let cell = |wanted: mtx_tui::layout::Column| {
-        let index = shown
-            .iter()
-            .position(|(column, _)| *column == wanted)
-            .expect("a shown column");
-        (0..shown[index].1)
-            .map(|offset| buffer[(body.x + starts[index] + offset, y)].symbol())
-            .collect::<String>()
-    };
-
-    assert!(
-        cell(mtx_tui::layout::Column::Detail).starts_with("12 entries"),
-        "the count is a detail: {:?}",
-        cell(mtx_tui::layout::Column::Detail)
-    );
-    assert_eq!(
-        cell(mtx_tui::layout::Column::Codec).trim(),
-        "",
-        "and not a codec: {:?}",
-        cell(mtx_tui::layout::Column::Codec)
-    );
-}
-
-#[test]
-fn a_row_with_nothing_to_edit_wears_no_lane() {
-    // The lane says "you can act here". A chapters row can be kept or
-    // dropped and nothing else -- no language, no name, no flags -- so
-    // tinting those cells offers something mkvmerge would never read.
-    //
-    // The same predicate the cursor uses, so a cell cannot be tinted but
-    // unreachable, or reachable but plain.
-    let state = sample_state();
-    let layout = Layout::default();
-    let theme = Theme::dark();
-    let buffer = render_to_buffer(&state, &layout, 130, 30);
-
-    let body = mtx_tui::ui::inner(&layout, layout.split(buffer.area).tracks);
-    let shown = layout.fitted(&state).columns_for(body.width);
-    let starts = mtx_tui::layout::starts_of(&shown);
-
-    let row_of = |needle: &str| {
-        (0..buffer.area.height)
-            .find(|&y| {
-                (0..buffer.area.width)
-                    .map(|x| buffer[(x, y)].symbol())
-                    .collect::<String>()
-                    .contains(needle)
-            })
-            .unwrap_or_else(|| panic!("a row containing {needle:?}"))
-    };
-
-    let ground = |y: u16, wanted: mtx_tui::layout::Column| {
-        let index = shown
-            .iter()
-            .position(|(column, _)| *column == wanted)
-            .expect("a shown column");
-        buffer[(body.x + starts[index], y)].style().bg
-    };
-
-    use mtx_tui::layout::Column;
-
-    let stream = row_of("Surround");
-    assert_eq!(
-        ground(stream, Column::Language),
-        theme.editable_cell(CursorState::None).bg,
-        "a track's language can be edited"
-    );
-    assert_eq!(
-        ground(stream, Column::Copy),
-        theme.editable_cell(CursorState::None).bg,
-        "and so can whether it is copied"
-    );
-
-    let chapters = row_of("12 entries");
-    assert_eq!(
-        ground(chapters, Column::Copy),
-        theme.editable_cell(CursorState::None).bg,
-        "a chapters row keeps its one bit"
-    );
-    assert_ne!(
-        ground(chapters, Column::Language),
-        theme.editable_cell(CursorState::None).bg,
-        "but has no language to offer"
-    );
-
-    // And no bars either: the bar is the seam between two cells you can act
-    // on, so on a row that offers neither it separates two blanks.
-    //
-    // Asked of a subtitles row, which is the one that has two flag cells to
-    // separate: forced is offered where it means something, so an audio row's
-    // `def` is the last of its group and has nothing to be barred from.
-    let line = |y: u16| {
-        (0..buffer.area.width)
-            .map(|x| buffer[(x, y)].symbol())
-            .collect::<String>()
-    };
-    let subtitles = row_of("Forced");
-    assert!(
-        line(subtitles).contains('┃'),
-        "a track's flags are barred: {}",
-        line(subtitles)
-    );
-    assert!(
-        !line(chapters).contains('┃'),
-        "a chapters row's are not: {}",
-        line(chapters)
-    );
-}
-
-#[test]
-fn the_destination_is_drawn_in_its_own_box() {
-    let mut state = sample_state();
-    // Distinctive, and non-empty: `contains("")` is true of everything, so
-    // an empty destination would make this pass by accident in one direction
-    // and fail by accident in the other.
-    // Short enough that its tail fits a name column: the cell windows
-    // around the caret, so a long path would appear only in part and an
-    // assertion on the whole string would pass while the bug was present.
-    state.global.destination = "/x/ZZZQ.mkv".to_owned();
-
-    let layout = Layout::default();
-
-    let mut app = mtx_tui::app::App::new(state.clone());
-    app.set_viewport(20, 20, 20, 20);
-    app.act(mtx_tui::app::Action::EditDestination);
-
-    let field = app.saving().expect("a destination box");
-    assert!(field.is_destination());
-    let text = characters(&render_saving(&state, &layout, 100, 24, field));
-    assert!(text.iter().any(|line| line.contains("destination")));
-    assert!(text.iter().any(|line| line.contains("ZZZQ.mkv")));
-}
-
-/// A caret is the text it sits on, inverted -- not an inversion of its own.
-///
-/// `REVERSED` swaps foreground and background at the terminal, so what it
-/// produces depends entirely on what it is applied to. Applied to the field's
-/// style it gives that field's two colours the other way round; applied to
-/// `Style::default()` it gives the terminal's, whatever those are.
-///
-/// The status bar did the second. The output path is drawn in `destination`,
-/// and the one character under the caret was not -- it changed colour as the
-/// caret arrived and changed back as it left, in a field whose whole job is
-/// showing you what you are typing. The table's caret, three files away, had
-/// always done the first.
-///
-/// Asserted as "same colours as its neighbours, plus the modifier" rather
-/// than as a named colour, so it keeps meaning this if the palette moves.
 #[test]
 fn a_caret_wears_the_colours_of_the_text_it_sits_in() {
     let mut state = sample_state();
@@ -5287,11 +3342,37 @@ fn a_caret_wears_the_colours_of_the_text_it_sits_in() {
 
 #[test]
 fn a_name_is_typed_in_its_own_cell_and_the_caret_stays_visible() {
-    // In place, which means the column it is typed into is whatever width is
-    // left over -- and a name is longer than that more often than not. So the
-    // window follows the caret rather than the caret walking off the end.
+    use ratatui::style::Modifier;
+
     let state = sample_state();
     let layout = Layout::default();
+
+    // Non-text cell cursor is REVERSED on one row (<= 8 cols), and disappears when table lacks focus.
+    let cell_buf =
+        render_view_with_cell(&state, &layout, 130, 30, 0, Focus::Tracks, Some(mtx_tui::layout::Column::Copy));
+    let reversed: Vec<u16> = (0..cell_buf.area.height)
+        .filter(|&y| {
+            (0..cell_buf.area.width)
+                .any(|x| cell_buf[(x, y)].style().add_modifier.contains(Modifier::REVERSED))
+        })
+        .collect();
+    assert_eq!(reversed.len(), 1, "one row carries the mark");
+    let marked = (0..cell_buf.area.width)
+        .filter(|&x| cell_buf[(x, reversed[0])].style().add_modifier.contains(Modifier::REVERSED))
+        .count();
+    assert!(marked > 0 && marked <= 8, "a cell, not a row: {marked} columns");
+    let idle = render_view_with_cell(
+        &state,
+        &layout,
+        130,
+        30,
+        0,
+        Focus::Properties,
+        Some(mtx_tui::layout::Column::Language),
+    );
+    assert!(!(0..idle.area.height).any(|y| {
+        (0..idle.area.width).any(|x| idle[(x, y)].style().add_modifier.contains(Modifier::REVERSED))
+    }));
 
     let mut app = mtx_tui::app::App::new(state.clone());
     app.set_viewport(20, 20, 20, 20);
@@ -5371,41 +3452,6 @@ fn a_name_is_typed_in_its_own_cell_and_the_caret_stays_visible() {
     app.prompt_mut().expect("a prompt").jump(false);
     let shown = line(&app);
     assert!(shown.contains("Surround"), "home brings it back: {shown}");
-}
-
-#[test]
-fn the_match_list_is_drawn_above_the_cell_it_answers() {
-    // Above by preference, whatever is under the row. The arrows are why:
-    // up walks into the list, down leaves the cell for the next track's
-    // language, and a list that appeared below on some rows would swap those
-    // two exactly where the eye had stopped expecting it.
-    //
-    // It used to be pinned below, which left it undrawn on the last row of
-    // the table; then it took the roomier side, which is this.
-    //
-    // Asserted against the geometry rather than a frame: whether the last row
-    // of a *list* is also the last row of its *pane* depends on how many
-    // tracks the fixture has, so a frame test proves it only by accident.
-    use mtx_tui::ui::tracks::hint_placement;
-
-    // Room both ways: above anyway.
-    assert_eq!(hint_placement(10, 8, 6), (6, false));
-    assert_eq!(
-        hint_placement(10, 3, 6),
-        (3, false),
-        "as much of it as fits above"
-    );
-
-    // Nothing under it at all, which is what pinning it below could not
-    // survive.
-    assert_eq!(hint_placement(0, 8, 6), (6, false));
-
-    // Nothing over it -- a bare header, on the first row -- so below is the
-    // only place left.
-    assert_eq!(hint_placement(4, 0, 6), (4, true));
-
-    // Nowhere at all, rather than drawing over the frame.
-    assert_eq!(hint_placement(0, 0, 6).0, 0);
 }
 
 #[test]

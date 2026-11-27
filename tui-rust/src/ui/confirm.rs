@@ -226,5 +226,29 @@ mod tests {
             ),
             Some(Some(false))
         );
+
+        let mut app = crate::app::App::new(crate::preview::sample_state());
+        app.confirm_incomplete_mux(false);
+        let confirm = app.mode().confirming().expect("a confirmation dialog");
+        let tiny_question = confirm.question();
+        let layout = crate::layout::Layout::default();
+        for width in [0u16, 1, 19, 20] {
+            for height in [0u16, 24] {
+                let tiny = Rect::new(0, 0, width, height);
+                let buffer =
+                    crate::preview::render_confirm(&app.state, &layout, width, height, confirm);
+                assert_eq!(buffer.area, tiny);
+                assert_eq!(
+                    hit(tiny, tiny_question, 0, height / 2).is_some(),
+                    width > 0 && height > 0
+                );
+                for y in 0..height {
+                    assert_eq!(hit(tiny, tiny_question, width, y), None);
+                }
+                for x in 0..=width {
+                    assert_eq!(hit(tiny, tiny_question, x, height), None);
+                }
+            }
+        }
     }
 }

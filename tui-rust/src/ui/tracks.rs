@@ -437,7 +437,7 @@ fn place(
 }
 
 /// Returns `(rows_to_draw, place_downwards)` for the language match popup, preferring placement above the cell.
-pub fn hint_placement(below: usize, above: usize, wanted: usize) -> (usize, bool) {
+fn hint_placement(below: usize, above: usize, wanted: usize) -> (usize, bool) {
     let downwards = above == 0;
 
     (wanted.min(if downwards { below } else { above }), downwards)
@@ -1237,5 +1237,18 @@ mod tests {
             visible_prefix.contains('▏'),
             "Language caret '▏' must stay within narrow body_width={narrow_body}: {visible_prefix:?}"
         );
+    }
+
+    #[test]
+    fn the_match_list_is_drawn_above_the_cell_it_answers() {
+        assert_eq!(super::hint_placement(10, 8, 6), (6, false));
+        assert_eq!(
+            super::hint_placement(10, 3, 6),
+            (3, false),
+            "as much of it as fits above"
+        );
+        assert_eq!(super::hint_placement(0, 8, 6), (6, false));
+        assert_eq!(super::hint_placement(4, 0, 6), (4, true));
+        assert_eq!(super::hint_placement(0, 0, 6).0, 0);
     }
 }

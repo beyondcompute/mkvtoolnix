@@ -353,20 +353,16 @@ mod tests {
         .expect("parse state");
 
         let mut app = crate::app::App::starting_from(state, Some("/tmp".to_owned()));
-        app.learn_encoders(crate::app::Encoders::Ready(vec![
-            crate::app::Encoder {
-                name: Some("libopus".to_owned()),
-                description: "libopus Opus (codec opus)".to_owned(),
-                common: true,
-                lossless: false,
-            },
-            crate::app::Encoder {
-                name: Some("flac".to_owned()),
-                description: "FLAC (Free Lossless Audio Codec)".to_owned(),
-                common: true,
-                lossless: true,
-            },
-        ]));
+        app.learn_encoders(crate::app::Encoders::Ready(
+            (0..6)
+                .map(|n| crate::app::Encoder {
+                    name: Some(format!("enc{n}")),
+                    description: format!("encoder {n}"),
+                    common: true,
+                    lossless: false,
+                })
+                .collect(),
+        ));
         app.act(crate::app::Action::Encode);
         app.open_encode(crate::app::Source {
             channels: Some(2),
@@ -375,7 +371,7 @@ mod tests {
 
         let layout = crate::layout::Layout::default();
 
-        for height in 3u16..=8 {
+        for height in 3u16..=12 {
             let text =
                 crate::preview::render_mode_to_text(&app.state, &layout, 60, height, app.mode());
             assert!(
