@@ -176,10 +176,14 @@ choose the time origin.
 
 The local `ffmpeg` build determines which encoders and channel layouts are
 available, so query it before presenting options. Bitrate defaults should
-account for channel count, and lossless encoders omit bitrate selection. One
-common compatibility issue was `libopus` rejecting the named layout
-`5.1(side)`, which was resolved by normalizing the layout rather than changing
-the channel-mapping family.
+account for channel count, and lossless encoders omit bitrate selection. Lossy
+`libopus` normalizes `5.1(side)` / `7.1(wide)` to canonical layouts (`5.1` /
+`7.1`) rather than changing channel-mapping family, and lossy `aac_at` maps
+`5.1` to `5.1(side)`. Lossless encoders (`alac`, `alac_at`, `flac`, etc.) keep
+a direct layout-preserving path without remixing and refuse incompatible layouts
+(such as standard `7.1` on `alac` or `alac_at`, where FFmpeg otherwise folds
+surround pairs into `7.1(wide)`/`6.1(back)` or zeroes channels); `aac_at` also
+refuses standard `7.1` for the same reason.
 
 Use real `ffmpeg` to verify stream selection, timing, and metadata, and a
 scripted encoder to reproduce aborts during silence and late failures after an

@@ -811,3 +811,56 @@ fn near_name_max_utf8_stem_encode_and_mux() {
         "expected 1 muxed audio track at {auto_dest}"
     );
 }
+
+#[test]
+fn incompatible_lossless_alac_on_71_refuses_and_keeps_project_intact() {
+    let scratch = scratch();
+    let source = scratch.path().join("seven_one.mka");
+    if !run_ffmpeg(
+        &["-f", "lavfi", "-i", "anullsrc=r=48000:cl=7.1", "-t", "0.2", "-c:a", "flac"],
+        &source,
+        "ffmpeg could not create 7.1 flac fixture",
+    ) {
+        return;
+    }
+
+    let Some(mut harness) = Harness::start_with_source(scratch.path(), &source) else {
+        return;
+    };
+
+    harness.act(Action::Encode);
+    let Some(setup) = harness.app.encoding() else {
+        return;
+    };
+    let alac_index = setup
+        .choices()
+        .iter()
+        .position(|c| c.name.as_deref() == Some("alac"));
+    let Some(alac_index) = alac_index else {
+        eprintln!("skipped: no alac encoder in ffmpeg build");
+        return;
+    };
+    while harness.app.encoding().is_some_and(|s| s.at() < alac_index) {
+        harness.key(KeyCode::Down);
+    }
+    while harness.app.encoding().is_some_and(|s| s.at() > alac_index) {
+        harness.key(KeyCode::Up);
+    }
+    let orig_id = harness.app.state.tracks[0].id.clone();
+    let track_count_before = harness.app.state.tracks.len();
+    harness.key(KeyCode::Enter);
+    assert!(
+        harness.app.pending_encode().is_none(),
+        "refused encode stayed pending"
+    );
+    assert!(
+        harness
+            .app
+            .message()
+            .is_some_and(|m| m.contains("refused") && m.contains("7.1")),
+        "expected layout refusal banner, got {:?}",
+        harness.app.message()
+    );
+    assert_eq!(harness.app.state.tracks.len(), track_count_before);
+    assert!(harness.track(&orig_id).copy, "original track should remain ticked");
+}

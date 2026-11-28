@@ -188,6 +188,12 @@ impl Ffmpeg {
         resolve_source_in(&String::from_utf8_lossy(&output.stderr), track, audio_index)
     }
 
+    /// Names the audio encoders whose `ffmpeg -encoders` entry cannot declare
+    /// lossless capability on its own or that share `Ffmpeg::lossless_encoders`.
+    pub fn is_lossless(&self, codec: &str) -> bool {
+        is_lossless_codec(codec) || self.lossless_encoders().contains(codec)
+    }
+
     /// The encoders worth putting in front of someone, best first.
     ///
     /// ffmpeg lists eighty-one audio encoders on an ordinary macOS build, in
@@ -287,9 +293,10 @@ impl Ffmpeg {
 #[derive(Clone, Debug)]
 pub struct Job {
     pub source: PathBuf,
-    /// What the chosen encoder will accept, so a layout it will not can be
-    /// converted rather than refused. Empty means it did not say.
+    /// What the chosen encoder will accept. Empty means it did not declare any.
     pub layouts: Vec<String>,
+    /// Whether the chosen encoder is lossless (lossless jobs refuse incompatible remixes).
+    pub lossless: bool,
     /// Source channel count and layout name from `ffmpeg -i` (when known).
     pub source_channels: Option<u16>,
     pub source_layout: Option<String>,
@@ -307,8 +314,7 @@ pub struct Job {
     pub duration_ms: Option<u64>,
 }
 
-/// Whether a codec is inherently lossless (pinned in tests alongside `lossless_encoders`).
-#[cfg(test)]
+/// Whether a codec is inherently lossless (paired with `ffmpeg -encoders` lossless flags).
 pub fn is_lossless_codec(codec: &str) -> bool {
     matches!(
         codec,
@@ -330,20 +336,88 @@ fn libopus_canonical_layout(channels: u16) -> Option<&'static str> {
     }
 }
 
-/// Chooses the `channel_layouts` parameter for `-af aformat`, if any remap is needed.
-fn select_aformat_layouts(
+fn surround_equivalent(layout: &str) -> Option<&'static str> {
+    match layout {
+        "5.1" => Some("5.1(side)"),
+        "5.1(side)" => Some("5.1"),
+        "5.0" => Some("5.0(side)"),
+        "5.0(side)" => Some("5.0"),
+        _ => None,
+    }
+}
+
+fn plan_lossless_layout(
     codec: &str,
     declared_layouts: &[String],
     source_channels: Option<u16>,
     source_layout: Option<&str>,
-) -> Option<String> {
+) -> Result<Option<String>, String> {
+    // `alac_at` leaves `-h encoder=alac_at` layout list empty yet CoreAudio
+    // silently zeroes surround channels beyond standard 5.1.
+    const ALAC_AT_LOSSLESS: &[&str] = &["mono", "stereo", "3.0", "5.0", "5.1"];
+
+    let owned_alac_at: Vec<String>;
+    let supported: &[String] = if !declared_layouts.is_empty() {
+        declared_layouts
+    } else if codec == "alac_at" {
+        owned_alac_at = ALAC_AT_LOSSLESS.iter().map(|s| (*s).to_owned()).collect();
+        &owned_alac_at
+    } else {
+        return Ok(None);
+    };
+
+    if let Some(layout) = source_layout {
+        if supported.iter().any(|candidate| candidate == layout) {
+            return Ok(None);
+        }
+        return Err(format!(
+            "{codec} does not losslessly support channel layout {layout} (supported: {}); choose flac or another encoder",
+            supported.join(", ")
+        ));
+    }
+
+    if let Some(channels) = source_channels
+        && !supported
+            .iter()
+            .any(|candidate| channels_in(candidate) == Some(channels))
+    {
+        return Err(format!(
+            "{codec} does not losslessly support {channels}-channel audio (supported: {}); choose flac or another encoder",
+            supported.join(", ")
+        ));
+    }
+
+    Ok(None)
+}
+
+fn plan_lossy_layout(
+    codec: &str,
+    declared_layouts: &[String],
+    source_channels: Option<u16>,
+    source_layout: Option<&str>,
+) -> Result<Option<String>, String> {
     const CANONICAL: &str = "7.1|6.1|5.1|5.0|quad|3.0|stereo|mono";
 
+    if codec == "aac_at"
+        && source_layout == Some("7.1")
+        && !declared_layouts.iter().any(|candidate| candidate == "7.1")
+    {
+        return Err(
+            "aac_at does not support standard 7.1 surround without dropping or remixing channels; choose aac or libopus"
+                .to_owned(),
+        );
+    }
+
     if !declared_layouts.is_empty() {
-        if let Some(layout) = source_layout
-            && declared_layouts.iter().any(|candidate| candidate == layout)
-        {
-            return None;
+        if let Some(layout) = source_layout {
+            if declared_layouts.iter().any(|candidate| candidate == layout) {
+                return Ok(None);
+            }
+            if let Some(equiv) = surround_equivalent(layout)
+                && declared_layouts.iter().any(|candidate| candidate == equiv)
+            {
+                return Ok(Some(equiv.to_owned()));
+            }
         }
         if let Some(channels) = source_channels {
             let matching: Vec<&str> = declared_layouts
@@ -359,13 +433,13 @@ fn select_aformat_layouts(
                         .filter(|candidate| candidate.contains(".1"))
                         .collect();
                     if !with_lfe.is_empty() {
-                        return Some(with_lfe.join("|"));
+                        return Some(with_lfe.join("|")).map_or(Ok(None), |v| Ok(Some(v)));
                     }
                 }
-                return Some(matching.join("|"));
+                return Ok(Some(matching.join("|")));
             }
         }
-        return Some(declared_layouts.join("|"));
+        return Ok(Some(declared_layouts.join("|")));
     }
 
     // Only `libopus` needs canonical layout normalization when an encoder declares nothing;
@@ -374,25 +448,38 @@ fn select_aformat_layouts(
         if let Some(channels) = source_channels
             && let Some(target) = libopus_canonical_layout(channels)
         {
-            return if source_layout == Some(target) {
+            return Ok(if source_layout == Some(target) {
                 None
             } else {
                 Some(target.to_owned())
-            };
+            });
         }
-        return Some(CANONICAL.to_owned());
+        return Ok(Some(CANONICAL.to_owned()));
     }
 
-    None
+    Ok(None)
+}
+
+/// Plans the `channel_layouts` parameter for `-af aformat`, or refuses an
+/// incompatible lossless conversion instead of silently remixing channels.
+pub fn plan_audio_layout(
+    codec: &str,
+    lossless: bool,
+    declared_layouts: &[String],
+    source_channels: Option<u16>,
+    source_layout: Option<&str>,
+) -> Result<Option<String>, String> {
+    if lossless || is_lossless_codec(codec) {
+        plan_lossless_layout(codec, declared_layouts, source_channels, source_layout)
+    } else {
+        plan_lossy_layout(codec, declared_layouts, source_channels, source_layout)
+    }
 }
 
 impl Job {
-    /// The command line, after the program name.
-    ///
-    /// `OsString` so the two paths in it go to ffmpeg exactly as the
-    /// filesystem spells them, through [`local_path`]; the wire reply shows a
-    /// lossy copy, which is for reading, not for running.
-    pub fn arguments(&self) -> Vec<OsString> {
+    /// Builds the command line arguments after the `ffmpeg` binary name, refusing
+    /// incompatible lossless layout conversions cleanly instead of remixing.
+    pub fn validated_arguments(&self) -> Result<Vec<OsString>, String> {
         let mut arguments: Vec<OsString> = vec![
             // Overwrite: the caller chose the path and has already decided.
             "-y".into(),
@@ -481,12 +568,13 @@ impl Job {
                 // layouts (2.1, 3.1, 4.1, 6.0, 6.1, 7.0) are not remixed.
                 const AAC_AT_RATES: &str =
                     "48000|44100|32000|24000|22050|16000|12000|11025|8000";
-                let layout_filter = select_aformat_layouts(
+                let layout_filter = plan_audio_layout(
                     codec,
+                    self.lossless,
                     &self.layouts,
                     self.source_channels,
                     self.source_layout.as_deref(),
-                );
+                )?;
                 let mut parts: Vec<String> = Vec::new();
                 if let Some(layouts) = layout_filter {
                     parts.push(format!("channel_layouts={layouts}"));
@@ -529,7 +617,13 @@ impl Job {
         }
 
         arguments.push(local_path(&self.output));
-        arguments
+        Ok(arguments)
+    }
+
+    #[cfg(test)]
+    pub fn arguments(&self) -> Vec<OsString> {
+        self.validated_arguments()
+            .expect("test job should have valid layout")
     }
 }
 
@@ -539,8 +633,11 @@ pub struct Running {
 
 impl Running {
     pub fn start(ffmpeg: &Ffmpeg, job: &Job) -> std::io::Result<Self> {
+        let args = job
+            .validated_arguments()
+            .map_err(|why| std::io::Error::new(std::io::ErrorKind::InvalidInput, why))?;
         let child = Command::new(&ffmpeg.path)
-            .args(job.arguments())
+            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -1247,6 +1344,7 @@ Input #0, matroska,webm, from 'a.mkv':
         Job {
             source: "/media/incoming/Film.mkv".into(),
             layouts: Vec::new(),
+            lossless: codec.is_some_and(super::is_lossless_codec),
             source_channels: None,
             source_layout: None,
             track: 1,
@@ -1547,7 +1645,7 @@ Input #0, mpegts, from 'transport.ts':
             Some(OsStr::new("aformat=channel_layouts=6.1")),
         );
 
-        // aac_at and alac on standard 7.1 select 7.1(wide) rather than dropping LFE/channels.
+        // `aac_at` preserves 5.1 -> 5.1(side), refuses 7.1 cleanly.
         let mut aac_at_71 = job(Some("aac_at"));
         aac_at_71.layouts = vec![
             "mono", "stereo", "3.0", "4.0", "5.0(side)", "5.1(side)", "6.0", "6.1", "7.0",
@@ -1558,14 +1656,23 @@ Input #0, mpegts, from 'transport.ts':
         .collect();
         aac_at_71.source_channels = Some(8);
         aac_at_71.source_layout = Some("7.1".to_owned());
-        let aac_at_args = aac_at_71.arguments();
+        let aac_at_71_err = aac_at_71
+            .validated_arguments()
+            .expect_err("aac_at must refuse standard 7.1 instead of remixing or dropping channels");
+        assert!(aac_at_71_err.contains("7.1"), "{aac_at_71_err}");
+
+        let mut aac_at_51 = aac_at_71.clone();
+        aac_at_51.source_channels = Some(6);
+        aac_at_51.source_layout = Some("5.1".to_owned());
+        let aac_at_51_args = aac_at_51.arguments();
         assert!(
-            value_of(&aac_at_args, "-af")
+            value_of(&aac_at_51_args, "-af")
                 .and_then(OsStr::to_str)
-                .is_some_and(|af| af.starts_with("aformat=channel_layouts=7.1(wide):sample_rates=")),
-            "aac_at 7.1 must target 7.1(wide), got: {aac_at_args:?}"
+                .is_some_and(|af| af.starts_with("aformat=channel_layouts=5.1(side):sample_rates=")),
+            "aac_at 5.1 should select 5.1(side), got: {aac_at_51_args:?}"
         );
 
+        // Lossless `alac` refuses 7.1 (unsupported) and allows 5.1 / 7.1(wide) directly without -af.
         let mut alac_71 = job(Some("alac"));
         alac_71.layouts = vec![
             "mono", "stereo", "3.0", "4.0", "5.0", "5.1", "6.1(back)", "7.1(wide)",
@@ -1575,10 +1682,23 @@ Input #0, mpegts, from 'transport.ts':
         .collect();
         alac_71.source_channels = Some(8);
         alac_71.source_layout = Some("7.1".to_owned());
-        assert_eq!(
-            value_of(&alac_71.arguments(), "-af"),
-            Some(OsStr::new("aformat=channel_layouts=7.1(wide)")),
+        let alac_71_err = alac_71
+            .validated_arguments()
+            .expect_err("lossless alac must refuse standard 7.1 instead of remixing to 7.1(wide)");
+        assert!(
+            alac_71_err.contains("alac") && alac_71_err.contains("7.1"),
+            "{alac_71_err}"
         );
+
+        let mut alac_71w = alac_71.clone();
+        alac_71w.source_layout = Some("7.1(wide)".to_owned());
+        assert_eq!(value_of(&alac_71w.arguments(), "-af"), None);
+
+        // `alac_at` declares no layouts yet silently corrupts >5.1 surround layouts.
+        let mut alac_at_71 = job(Some("alac_at"));
+        alac_at_71.source_channels = Some(8);
+        alac_at_71.source_layout = Some("7.1".to_owned());
+        assert!(alac_at_71.validated_arguments().is_err());
 
         // If the source layout is already accepted natively by alac, skip channel_layouts filter.
         let mut alac_51 = alac_71;
@@ -1586,14 +1706,19 @@ Input #0, mpegts, from 'transport.ts':
         alac_51.source_layout = Some("5.1".to_owned());
         assert_eq!(value_of(&alac_51.arguments(), "-af"), None);
 
-        // If layouts are explicitly provided with unknown source layout, keep them.
+        // Unconstrained lossless codecs (`flac`) keep all layouts direct without -af.
+        let mut flac_71 = job(Some("flac"));
+        flac_71.source_channels = Some(8);
+        flac_71.source_layout = Some("7.1".to_owned());
+        assert_eq!(value_of(&flac_71.arguments(), "-af"), None);
+
+        // If lossless layouts are explicitly declared and source layout is unknown, refuse impossible channel counts and allow matching ones.
         let mut custom_flac = job(Some("flac"));
         custom_flac.layouts = vec!["stereo".to_owned(), "5.1".to_owned()];
-        let custom_args = custom_flac.arguments();
-        assert_eq!(
-            value_of(&custom_args, "-af"),
-            Some(OsStr::new("aformat=channel_layouts=stereo|5.1")),
-        );
+        custom_flac.source_channels = Some(6);
+        assert_eq!(value_of(&custom_flac.arguments(), "-af"), None);
+        custom_flac.source_channels = Some(8);
+        assert!(custom_flac.validated_arguments().is_err());
     }
 
     #[test]
@@ -1925,6 +2050,7 @@ mod proptests {
             let job = Job {
                 source: PathBuf::from("/tmp/in.mkv"),
                 layouts: layout.clone(),
+                lossless: codec.is_some_and(super::is_lossless_codec),
                 source_channels: None,
                 source_layout: None,
                 track: 1,

@@ -209,9 +209,21 @@ fn candidates_for(
     let root = root.map(Path::to_path_buf).unwrap_or_default();
     let target = target_dir.unwrap_or_else(|| root.join("target"));
 
+    let profile_fallbacks = if cfg!(debug_assertions) {
+        [
+            target.join("debug").join(ENCODER_BIN),
+            target.join("release").join(ENCODER_BIN),
+        ]
+    } else {
+        [
+            target.join("release").join(ENCODER_BIN),
+            target.join("debug").join(ENCODER_BIN),
+        ]
+    };
+
     for fallback in [
-        target.join("release").join(ENCODER_BIN),
-        target.join("debug").join(ENCODER_BIN),
+        profile_fallbacks[0].clone(),
+        profile_fallbacks[1].clone(),
         root.join("src/mkvtoolnix-core").join(ENCODER_BIN),
     ] {
         if !paths.contains(&fallback) {

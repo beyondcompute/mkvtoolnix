@@ -567,3 +567,162 @@ fn six_point_one_lossless_flac_skips_remix() {
     assert_eq!(channels, 7);
     assert_eq!(codec, "flac");
 }
+
+fn write_pulse_flac(path: &Path, layout: &str, channels: usize) {
+    let raw = path.with_extension("s32");
+    let frames = 48_000usize;
+    let mut pcm = vec![0u8; frames * channels * 4];
+    let pulse = (0.25_f64 * f64::from(i32::MAX)) as i32;
+    for ch in 0..channels {
+        let frame = 1000 + 500 * ch;
+        let offset = (frame * channels + ch) * 4;
+        pcm[offset..offset + 4].copy_from_slice(&pulse.to_le_bytes());
+    }
+    std::fs::write(&raw, &pcm).expect("write raw s32 pulse fixture");
+    let raw_str = raw.to_string_lossy().into_owned();
+    assert!(
+        run_ffmpeg(
+            &[
+                "-f", "s32le",
+                "-ar", "48000",
+                "-ch_layout", layout,
+                "-i", &raw_str,
+                "-c:a", "flac",
+            ],
+            path,
+        ),
+        "ffmpeg failed to create {layout} pulse FLAC"
+    );
+    let _ = std::fs::remove_file(&raw);
+}
+
+fn decode_f32_pcm(path: &Path) -> Vec<f32> {
+    let output = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-f", "f32le", "-"])
+        .output()
+        .expect("decode output PCM with ffmpeg");
+    assert!(
+        output.status.success(),
+        "ffmpeg decode failed on {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+        .stdout
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| f32::from_le_bytes(*c))
+        .collect()
+}
+
+fn assert_pulse_preservation(encoded: &Path, expected_channels: usize) {
+    let (channels_u64, _) = ffprobe_audio_stream(encoded);
+    assert_eq!(channels_u64, expected_channels as u64, "channel count changed");
+    let channels = channels_u64 as usize;
+    let samples = decode_f32_pcm(encoded);
+    let frames = samples.len() / channels;
+    for ch in 0..channels {
+        let center = 1000 + 500 * ch;
+        let lo = center.saturating_sub(50);
+        let hi = (center + 200).min(frames);
+        let mut peaks = vec![0.0_f32; channels];
+        for frame in lo..hi {
+            for (c, peak) in peaks.iter_mut().enumerate() {
+                let v = samples[frame * channels + c].abs();
+                if v > *peak {
+                    *peak = v;
+                }
+            }
+        }
+        assert!(
+            peaks[ch] > 0.20,
+            "pulse {ch} missing/attenuated in {}: {peaks:?}",
+            encoded.display()
+        );
+        for (c, peak) in peaks.iter().enumerate() {
+            if c != ch {
+                assert!(
+                    *peak < 0.01,
+                    "pulse {ch} leaked into channel {c} of {}: {peaks:?}",
+                    encoded.display()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn lossless_preserves_speaker_pulses_and_refuses_incompatible_remixes() {
+    let mut sidecar = Sidecar::start();
+    if !require_ffmpeg(&mut sidecar) {
+        return;
+    }
+
+    let listing = sidecar.call("encode.encoders", json!({}));
+    let list = listing["result"]["encoders"].as_array().expect("encoders");
+    let has = |name: &str| list.iter().any(|enc| enc["name"].as_str() == Some(name));
+
+    let dir = ScratchDir::new("pulse-channels");
+    let src71 = dir.path().join("pulse71.flac");
+    write_pulse_flac(&src71, "7.1", 8);
+
+    // 1. Supported lossless pairing (7.1 -> flac) preserves all 8 independent speaker pulses.
+    if has("flac") {
+        let out = dir.path().join("out71.flac.mka");
+        let started = sidecar.call(
+            "encode.run",
+            json!({ "source": src71, "track": 0, "output": out.to_string_lossy(), "codec": "flac" }),
+        );
+        assert!(started["result"]["started"].as_bool().unwrap_or(false), "{started}");
+        let finished = sidecar.wait_for("encode.finished");
+        assert_eq!(finished["params"]["status"], "ok", "{finished}");
+        assert_pulse_preservation(&out, 8);
+    }
+
+    // 2. Incompatible lossless pairings (7.1 -> alac / alac_at) refuse cleanly with no output published.
+    for lossless in ["alac", "alac_at"] {
+        if has(lossless) {
+            let out = dir.path().join(format!("out71.{lossless}.mka"));
+            let refused = sidecar.call(
+                "encode.run",
+                json!({ "source": src71, "track": 0, "output": out.to_string_lossy(), "codec": lossless }),
+            );
+            assert_eq!(refused["error"]["code"], -32602, "{lossless} on 7.1 must be refused: {refused}");
+            assert!(
+                refused["error"]["message"].as_str().is_some_and(|m| m.contains("7.1")),
+                "{lossless} refusal should explain layout mismatch: {refused}"
+            );
+            assert!(!out.exists(), "{lossless} created output on refusal");
+            assert_eq!(sidecar.call("encode.state", json!({}))["result"]["encoding"], false);
+        }
+    }
+
+    // 3. Incompatible lossy 7.1 on aac_at refuses cleanly rather than remixing/dropping surrounds.
+    if has("aac_at") {
+        let out = dir.path().join("out71.aac_at.mka");
+        let refused = sidecar.call(
+            "encode.run",
+            json!({ "source": src71, "track": 0, "output": out.to_string_lossy(), "codec": "aac_at", "bitrate": "512k" }),
+        );
+        assert_eq!(refused["error"]["code"], -32602, "aac_at on 7.1 must be refused: {refused}");
+        assert!(!out.exists(), "aac_at created output on refusal");
+    }
+
+    // 4. Supported lossless pairing on alac (5.1) preserves all 6 independent speaker pulses.
+    if has("alac") {
+        let src51 = dir.path().join("pulse51.flac");
+        write_pulse_flac(&src51, "5.1", 6);
+        let out = dir.path().join("out51.alac.mka");
+        let started = sidecar.call(
+            "encode.run",
+            json!({ "source": src51, "track": 0, "output": out.to_string_lossy(), "codec": "alac" }),
+        );
+        assert!(started["result"]["started"].as_bool().unwrap_or(false), "{started}");
+        let finished = sidecar.wait_for("encode.finished");
+        assert_eq!(finished["params"]["status"], "ok", "{finished}");
+        assert_pulse_preservation(&out, 6);
+    }
+}

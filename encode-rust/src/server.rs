@@ -479,6 +479,27 @@ fn start(
         asked.audio_index,
     )?;
 
+    let codec = asked.codec.clone();
+    let job = Job {
+        source: source.into(),
+        layouts: codec
+            .as_deref()
+            .map(|codec| found.channel_layouts(codec))
+            .unwrap_or_default(),
+        lossless: codec.as_deref().is_some_and(|c| found.is_lossless(c)),
+        source_channels: about.channels,
+        source_layout: about.channel_layout,
+        track: resolved_track,
+        output: target.into(),
+        codec,
+        bitrate: asked.bitrate.clone(),
+        duration_ms: asked.duration_ms.or(about.duration_ms),
+    };
+
+    let raw_arguments = job
+        .validated_arguments()
+        .map_err(|why| (-32602, why))?;
+
     {
         let mut inner = state.inner.lock().unwrap_or_else(|e| e.into_inner());
         if inner.phase != RunPhase::Idle || state.encoding.swap(true, Ordering::SeqCst) {
@@ -541,25 +562,7 @@ fn start(
 
     let staged_file = staging_dir.join(file_name);
 
-    let codec = asked.codec.clone();
-
-    let job = Job {
-        source: source.into(),
-        layouts: codec
-            .as_deref()
-            .map(|codec| found.channel_layouts(codec))
-            .unwrap_or_default(),
-        source_channels: about.channels,
-        source_layout: about.channel_layout,
-        track: resolved_track,
-        output: target.into(),
-        codec,
-        bitrate: asked.bitrate.clone(),
-        duration_ms: asked.duration_ms.or(about.duration_ms),
-    };
-
-    let arguments: Vec<String> = job
-        .arguments()
+    let arguments: Vec<String> = raw_arguments
         .iter()
         .map(|argument| argument.to_string_lossy().into_owned())
         .collect();
