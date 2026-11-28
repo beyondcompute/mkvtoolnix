@@ -11,22 +11,35 @@ pub enum Encoders {
     Missing(Vec<String>),
     Unstartable(String),
     NoFfmpeg,
-    Ready(Vec<Encoder>),
+    Ready {
+        encoders: Vec<Encoder>,
+        stream_identity: bool,
+    },
 }
 
 impl Encoders {
     pub fn ready(&self) -> Option<&[Encoder]> {
         match self {
-            Self::Ready(encoders) if !encoders.is_empty() => Some(encoders),
+            Self::Ready { encoders, .. } if !encoders.is_empty() => Some(encoders),
             _ => None,
         }
+    }
+
+    pub fn supports_stream_identity(&self) -> bool {
+        matches!(
+            self,
+            Self::Ready {
+                stream_identity: true,
+                ..
+            }
+        )
     }
 
     /// Diagnostic message explaining why encoding is unavailable, or `None` when ready.
     pub fn why(&self) -> Option<String> {
         match self {
-            Self::Ready(encoders) if !encoders.is_empty() => None,
-            Self::Ready(_) => Some("ffmpeg reports no audio encoders".to_owned()),
+            Self::Ready { encoders, .. } if !encoders.is_empty() => None,
+            Self::Ready { .. } => Some("ffmpeg reports no audio encoders".to_owned()),
             Self::Unasked => Some("the encoder has not been asked yet".to_owned()),
             Self::NoFfmpeg => {
                 Some("no ffmpeg on this machine — install it to re-encode".to_owned())
@@ -37,6 +50,19 @@ impl Encoders {
                 looked.join(", ")
             )),
         }
+    }
+
+    pub fn why_for(&self, needs_stream_identity: bool) -> Option<String> {
+        if let Some(why) = self.why() {
+            return Some(why);
+        }
+        if needs_stream_identity && !self.supports_stream_identity() {
+            return Some(
+                "re-encoding MPEG-PS audio requires a newer mtx-encode sidecar (missing stream-identity capability)"
+                    .to_owned(),
+            );
+        }
+        None
     }
 }
 
@@ -644,6 +670,10 @@ impl App {
         self.encoders.why()
     }
 
+    pub fn supports_stream_identity(&self) -> bool {
+        self.encoders.supports_stream_identity()
+    }
+
     pub fn open_encode(&mut self, source: Source) {
         let Some(track) = self.encodable() else {
             return;
@@ -771,33 +801,36 @@ mod tests {
     use super::*;
 
     fn ffmpeg() -> Encoders {
-        Encoders::Ready(vec![
-            Encoder {
-                name: Some("libopus".to_owned()),
-                description: "Opus".to_owned(),
-                common: true,
-                lossless: false,
-            },
-            Encoder {
-                name: Some("flac".to_owned()),
-                description: "FLAC".to_owned(),
-                common: true,
-                lossless: true,
-            },
-            Encoder {
-                name: Some("aac".to_owned()),
-                description: "AAC".to_owned(),
-                common: true,
-                lossless: false,
-            },
-            // Off the shortlist, as most of ffmpeg's are.
-            Encoder {
-                name: Some("adpcm_adx".to_owned()),
-                description: "ADX".to_owned(),
-                common: false,
-                lossless: false,
-            },
-        ])
+        Encoders::Ready {
+            encoders: vec![
+                Encoder {
+                    name: Some("libopus".to_owned()),
+                    description: "Opus".to_owned(),
+                    common: true,
+                    lossless: false,
+                },
+                Encoder {
+                    name: Some("flac".to_owned()),
+                    description: "FLAC".to_owned(),
+                    common: true,
+                    lossless: true,
+                },
+                Encoder {
+                    name: Some("aac".to_owned()),
+                    description: "AAC".to_owned(),
+                    common: true,
+                    lossless: false,
+                },
+                // Off the shortlist, as most of ffmpeg's are.
+                Encoder {
+                    name: Some("adpcm_adx".to_owned()),
+                    description: "ADX".to_owned(),
+                    common: false,
+                    lossless: false,
+                },
+            ],
+            stream_identity: true,
+        }
     }
 
     /// A six-channel source at 448k, which is where the reported fault was:
@@ -885,7 +918,10 @@ mod tests {
             Encoders::Missing(vec!["/nowhere/mtx-encode".to_owned()]),
             Encoders::Unstartable("broken pipe".to_owned()),
             Encoders::NoFfmpeg,
-            Encoders::Ready(Vec::new()),
+            Encoders::Ready {
+                encoders: Vec::new(),
+                stream_identity: true,
+            },
         ]
         .iter()
         .map(|encoders| encoders.why().expect("none of these can encode"))
@@ -1320,7 +1356,10 @@ mod tests {
                 lossless: false,
             })
             .collect();
-        let mut app = at_audio(Encoders::Ready(encoders));
+        let mut app = at_audio(Encoders::Ready {
+            encoders,
+            stream_identity: true,
+        });
         app.open_encode(five_one());
 
         assert_eq!(app.encoding().unwrap().at(), 0);
@@ -1359,12 +1398,15 @@ mod tests {
         };
         assert_eq!(huge.ladder(), vec![64, 96, 128, 160, 192, 256]);
 
-        let uncommon_only = Encoders::Ready(vec![Encoder {
-            name: Some("pcm_s16le".to_owned()),
-            description: "PCM 16-bit".to_owned(),
-            common: false,
-            lossless: true,
-        }]);
+        let uncommon_only = Encoders::Ready {
+            encoders: vec![Encoder {
+                name: Some("pcm_s16le".to_owned()),
+                description: "PCM 16-bit".to_owned(),
+                common: false,
+                lossless: true,
+            }],
+            stream_identity: true,
+        };
         let mut app = at_audio(uncommon_only);
         app.open_encode(zero);
         let setup = app.encoding().expect("encode dialog");
@@ -1415,20 +1457,23 @@ mod tests {
         assert_eq!(enc.bitrate(), 64);
         assert_eq!(enc.bitrate_note(), "2 ch, 32k each (source 48k)");
 
-        let mut app = at_audio(Encoders::Ready(vec![
-            Encoder {
-                name: Some("libopus".into()),
-                description: "Opus".into(),
-                common: true,
-                lossless: false,
-            },
-            Encoder {
-                name: Some("libmp3lame".into()),
-                description: "MP3".into(),
-                common: true,
-                lossless: false,
-            },
-        ]));
+        let mut app = at_audio(Encoders::Ready {
+            encoders: vec![
+                Encoder {
+                    name: Some("libopus".into()),
+                    description: "Opus".into(),
+                    common: true,
+                    lossless: false,
+                },
+                Encoder {
+                    name: Some("libmp3lame".into()),
+                    description: "MP3".into(),
+                    common: true,
+                    lossless: false,
+                },
+            ],
+            stream_identity: true,
+        });
         app.open_encode(five_one());
         app.step_encode(true);
         let mp3 = app.encoding().expect("mp3 encode dialog");
@@ -1437,6 +1482,51 @@ mod tests {
             mp3.bitrate_note().contains("downmixed from 6 ch"),
             "expected downmix notice, got {}",
             mp3.bitrate_note()
+        );
+    }
+
+    #[test]
+    fn mpeg_ps_requires_stream_identity_capability_while_other_containers_do_not() {
+        let older_sidecar = Encoders::Ready {
+            encoders: vec![Encoder {
+                name: Some("libopus".to_owned()),
+                description: "Opus".to_owned(),
+                common: true,
+                lossless: false,
+            }],
+            stream_identity: false,
+        };
+
+        let vob_state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "files": [{ "id": "f0", "fileName": "/tmp/two.vob", "container": "MPEG program stream" }],
+            "tracks": [{ "id": "t0", "type": "audio", "file": "f0", "trackId": 0, "copy": true }]
+        }))
+        .expect("vob state");
+        let mut vob_app = App::new(vob_state);
+        vob_app.learn_encoders(older_sidecar.clone());
+        assert_eq!(vob_app.effect_of(Action::Encode), Effect::Local);
+        assert_eq!(vob_app.act(Action::Encode), None);
+        assert!(
+            vob_app
+                .message()
+                .is_some_and(|msg| msg.contains("stream-identity")),
+            "expected refusal on MPEG-PS without stream-identity capability: {:?}",
+            vob_app.message()
+        );
+
+        let mkv_state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "files": [{ "id": "f0", "fileName": "/tmp/film.mkv", "container": "Matroska" }],
+            "tracks": [{ "id": "t0", "type": "audio", "file": "f0", "trackId": 0, "copy": true }]
+        }))
+        .expect("mkv state");
+        let mut mkv_app = App::new(mkv_state);
+        mkv_app.learn_encoders(older_sidecar);
+        assert!(
+            matches!(
+                mkv_app.effect_of(Action::Encode),
+                Effect::Ask(Request::ProbeSource { .. })
+            ),
+            "non-MPEG-PS containers must remain encodable without stream-identity"
         );
     }
 }

@@ -336,7 +336,7 @@ fn dispatch_with_gate(
             // "passthrough" is announced separately from "encode": a build that
             // can copy a stream but has no encoders is still useful, and a
             // front-end should be able to tell.
-            capabilities: ["encode", "passthrough", "notifications"]
+            capabilities: ["encode", "passthrough", "notifications", "stream-identity"]
                 .map(str::to_owned)
                 .to_vec(),
         }),
@@ -422,6 +422,7 @@ fn dispatch_with_gate(
                 std::path::Path::new(&asked.source),
                 asked.track,
                 asked.audio_index,
+                asked.stream_identity.as_ref(),
             )?;
 
             answered(wire::About {
@@ -477,6 +478,7 @@ fn start(
         std::path::Path::new(source),
         asked.track,
         asked.audio_index,
+        asked.stream_identity.as_ref(),
     )?;
 
     let codec = asked.codec.clone();
@@ -772,9 +774,10 @@ fn audio_source(
     path: &std::path::Path,
     track: u64,
     audio_index: Option<u64>,
+    stream_identity: Option<&wire::StreamIdentity>,
 ) -> Result<(ffmpeg::Source, u64), (i64, String)> {
     let (about, resolved_track) = found
-        .resolve_source(path, track, audio_index)
+        .resolve_source(path, track, audio_index, stream_identity)
         .map_err(|message| (-32602, message))?;
     let checked = checked_audio(about, resolved_track)?;
     Ok((checked, resolved_track))

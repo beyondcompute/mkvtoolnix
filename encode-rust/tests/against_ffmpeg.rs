@@ -192,6 +192,10 @@ fn it_announces_what_it_can_do() {
         capabilities.contains(&json!("passthrough")),
         "{capabilities:?}"
     );
+    assert!(
+        capabilities.contains(&json!("stream-identity")),
+        "{capabilities:?}"
+    );
 
     // An unknown method is an error the session survives.
     assert_eq!(
@@ -725,4 +729,141 @@ fn lossless_preserves_speaker_pulses_and_refuses_incompatible_remixes() {
         assert_eq!(finished["params"]["status"], "ok", "{finished}");
         assert_pulse_preservation(&out, 6);
     }
+}
+
+fn tone_energy(samples: &[f32], channels: usize, sample_rate: f64, freq_hz: f64) -> f64 {
+    let frames = samples.len() / channels;
+    let omega = 2.0 * std::f64::consts::PI * freq_hz / sample_rate;
+    let (mut cos_sum, mut sin_sum) = (0.0_f64, 0.0_f64);
+    for frame in 0..frames {
+        let mut mono = 0.0_f64;
+        for ch in 0..channels {
+            mono += f64::from(samples[frame * channels + ch]);
+        }
+        mono /= channels as f64;
+        let phase = omega * (frame as f64);
+        cos_sum += mono * phase.cos();
+        sin_sum += mono * phase.sin();
+    }
+    (cos_sum * cos_sum + sin_sum * sin_sum).sqrt()
+}
+
+#[test]
+fn mpeg_ps_vob_resolves_and_encodes_requested_audio_stream_by_identity() {
+    let mut sidecar = Sidecar::start();
+    if !require_ffmpeg(&mut sidecar) {
+        return;
+    }
+
+    let listing = sidecar.call("encode.encoders", json!({}));
+    let list = listing["result"]["encoders"].as_array().expect("encoders");
+    let has = |name: &str| list.iter().any(|enc| enc["name"].as_str() == Some(name));
+    if !has("libopus") {
+        skip_or_fail("no libopus encoder in ffmpeg build");
+        return;
+    }
+
+    let dir = ScratchDir::new("vob-stream-id");
+    let vob = dir.path().join("two.vob");
+    assert!(
+        run_ffmpeg(
+            &[
+                "-f", "lavfi", "-i", "sine=f=330:r=48000:d=1",
+                "-f", "lavfi", "-i", "sine=f=880:r=48000:d=1",
+                "-map", "0:a:0", "-map", "1:a:0",
+                "-c:a:0", "mp2", "-ac:a:0", "1", "-b:a:0", "192k",
+                "-c:a:1", "ac3", "-ac:a:1", "2", "-b:a:1", "384k",
+                "-f", "vob",
+            ],
+            &vob,
+        ),
+        "ffmpeg failed to create two.vob"
+    );
+
+    // Deliberately pass misleading `track` and `audioIndex` (matching mkvmerge's sorted order):
+    // `streamIdentity` must take precedence and resolve the exact PES stream.
+    let src_ac3 = sidecar.call(
+        "encode.source",
+        json!({
+            "source": vob,
+            "track": 0,
+            "audioIndex": 0,
+            "streamIdentity": { "kind": "mpeg-ps", "streamId": 0xbd, "subStreamId": 0x80 }
+        }),
+    );
+    assert_eq!(src_ac3["result"]["channels"], 2, "{src_ac3}");
+
+    let src_mp2 = sidecar.call(
+        "encode.source",
+        json!({
+            "source": vob,
+            "track": 1,
+            "audioIndex": 1,
+            "streamIdentity": { "kind": "mpeg-ps", "streamId": 0xc0 }
+        }),
+    );
+    assert_eq!(src_mp2["result"]["channels"], 1, "{src_mp2}");
+
+    // Encode AC-3 (0xbd/0x80, 880 Hz stereo).
+    let out_ac3 = dir.path().join("out_ac3.mka");
+    let run_ac3 = sidecar.call(
+        "encode.run",
+        json!({
+            "source": vob,
+            "track": 0,
+            "audioIndex": 0,
+            "streamIdentity": { "kind": "mpeg-ps", "streamId": 0xbd, "subStreamId": 0x80 },
+            "output": out_ac3.to_string_lossy(),
+            "codec": "libopus",
+            "bitrate": "128k"
+        }),
+    );
+    assert!(run_ac3["result"]["started"].as_bool().unwrap_or(false), "{run_ac3}");
+    assert_eq!(sidecar.wait_for("encode.finished")["params"]["status"], "ok");
+    let (ch_ac3, _) = ffprobe_audio_stream(&out_ac3);
+    assert_eq!(ch_ac3, 2);
+    let pcm_ac3 = decode_f32_pcm(&out_ac3);
+    let e880 = tone_energy(&pcm_ac3, 2, 48_000.0, 880.0);
+    let e330 = tone_energy(&pcm_ac3, 2, 48_000.0, 330.0);
+    assert!(e880 > e330 * 10.0, "expected 880 Hz AC-3 tone, got e880={e880} e330={e330}");
+
+    // Encode MP2 (0xc0, 330 Hz mono).
+    let out_mp2 = dir.path().join("out_mp2.mka");
+    let run_mp2 = sidecar.call(
+        "encode.run",
+        json!({
+            "source": vob,
+            "track": 1,
+            "audioIndex": 1,
+            "streamIdentity": { "kind": "mpeg-ps", "streamId": 0xc0 },
+            "output": out_mp2.to_string_lossy(),
+            "codec": "libopus",
+            "bitrate": "64k"
+        }),
+    );
+    assert!(run_mp2["result"]["started"].as_bool().unwrap_or(false), "{run_mp2}");
+    assert_eq!(sidecar.wait_for("encode.finished")["params"]["status"], "ok");
+    let (ch_mp2, _) = ffprobe_audio_stream(&out_mp2);
+    assert_eq!(ch_mp2, 1);
+    let pcm_mp2 = decode_f32_pcm(&out_mp2);
+    let e330_mp2 = tone_energy(&pcm_mp2, 1, 48_000.0, 330.0);
+    let e880_mp2 = tone_energy(&pcm_mp2, 1, 48_000.0, 880.0);
+    assert!(e330_mp2 > e880_mp2 * 10.0, "expected 330 Hz MP2 tone, got e330={e330_mp2} e880={e880_mp2}");
+
+    // Nonexistent substream refuses cleanly with -32602 rather than falling back.
+    let missing_out = dir.path().join("missing.mka");
+    let refused = sidecar.call(
+        "encode.run",
+        json!({
+            "source": vob,
+            "track": 0,
+            "audioIndex": 0,
+            "streamIdentity": { "kind": "mpeg-ps", "streamId": 0xbd, "subStreamId": 0x85 },
+            "output": missing_out.to_string_lossy(),
+            "codec": "libopus",
+            "bitrate": "128k"
+        }),
+    );
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    assert!(!missing_out.exists(), "missing identity must not produce output");
 }

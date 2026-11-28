@@ -95,6 +95,12 @@ pub struct File {
     pub properties: serde_json::Map<String, serde_json::Value>,
 }
 
+impl File {
+    pub fn requires_stream_identity(&self) -> bool {
+        self.container.eq_ignore_ascii_case("MPEG program stream")
+    }
+}
+
 impl State {
     /// Finds the stream track that a `"tags"` row describes (matched by `(file, track_id)`).
     pub fn tagged_track(&self, tags_row: &Track) -> Option<&Track> {

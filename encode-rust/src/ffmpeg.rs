@@ -164,14 +164,16 @@ impl Ffmpeg {
     /// idea how many channels there are cannot offer a default that is not
     /// occasionally terrible.
     ///
-    /// When `audio_index` is `Some(n)`, resolves the `n`-th audio stream in
-    /// ffmpeg's stream list; when `None`, falls back to `track` as a global
-    /// ffmpeg stream index.
+    /// When `stream_identity` is `Some(...)`, resolves by container-native ID
+    /// without fallback; otherwise when `audio_index` is `Some(n)`, resolves the
+    /// `n`-th audio stream in ffmpeg's stream list; when both are `None`, falls
+    /// back to `track` as a global ffmpeg stream index.
     pub fn resolve_source(
         &self,
         path: &Path,
         track: u64,
         audio_index: Option<u64>,
+        stream_identity: Option<&encode_protocol::StreamIdentity>,
     ) -> Result<(Source, u64), String> {
         let output = Command::new(&self.path)
             .args(["-hide_banner", "-i"])
@@ -185,7 +187,12 @@ impl Ffmpeg {
         // in hand -- this used to call `duration_ms`, which ran `-i` again for
         // the same description, on a path the front-end waits on before it can
         // open a box.
-        resolve_source_in(&String::from_utf8_lossy(&output.stderr), track, audio_index)
+        resolve_source_in(
+            &String::from_utf8_lossy(&output.stderr),
+            track,
+            audio_index,
+            stream_identity,
+        )
     }
 
     /// Names the audio encoders whose `ffmpeg -encoders` entry cannot declare
@@ -791,6 +798,7 @@ fn dotted_channels(layout: &str) -> Option<u16> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ParsedStream<'a> {
     global_index: u64,
+    stream_id: Option<u64>,
     kind: String,
     line: &'a str,
 }
@@ -807,9 +815,19 @@ fn parse_stream_line(line: &str) -> Option<ParsedStream<'_>> {
     if after_digits.is_empty() {
         return None;
     }
+    let stream_id = after_digits
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once(']'))
+        .and_then(|(inside, _)| {
+            inside
+                .strip_prefix("0x")
+                .or_else(|| inside.strip_prefix("0X"))
+                .and_then(|hex| u64::from_str_radix(hex, 16).ok())
+        });
     let kind = kind_in(line)?;
     Some(ParsedStream {
         global_index,
+        stream_id,
         kind,
         line,
     })
@@ -881,75 +899,129 @@ fn stream_bps_metadata(text: &str, stream_line: &str) -> Option<u64> {
 /// What `ffmpeg -i` says about one stream of its input, and the input's length.
 #[cfg_attr(not(test), allow(dead_code))]
 fn source_in(text: &str, track: u64) -> Source {
-    resolve_source_in(text, track, None)
+    resolve_source_in(text, track, None, None)
         .map(|(source, _)| source)
         .unwrap_or_default()
 }
 
+fn stderr_error_reason(text: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .rev()
+        .find(|line| !line.is_empty() && !line.starts_with("At least one output file"))
+        .map(str::to_owned)
+}
+
+fn mpeg_ps_expected_stream_id(stream_id: u64, sub_stream_id: Option<u64>) -> Result<u64, String> {
+    match (stream_id, sub_stream_id) {
+        (0xbd, Some(sub)) => Ok(sub),
+        (0xbd, None) => Err(
+            "MPEG-PS private stream 0xbd requires subStreamId to identify the audio track"
+                .to_owned(),
+        ),
+        (id, None) if (0xc0..=0xdf).contains(&id) => Ok(0x100 | id),
+        (id, sub) => Err(format!(
+            "unsupported MPEG-PS stream identity (streamId=0x{id:x}, subStreamId={sub:?})"
+        )),
+    }
+}
+
 /// Resolves the target stream from `ffmpeg -i` output.
 ///
-/// When `audio_index` is `Some(n)`, selects the `n`-th audio stream in ffmpeg's
-/// stream list (returning a clear error if out of bounds, and verifying it is
-/// audio) and returns its global stream index. When `audio_index` is `None`,
-/// falls back to `track` as a global ffmpeg stream index.
+/// Precedence:
+/// 1. When `stream_identity` is `Some(...)`, matches the unique audio stream
+///    carrying that container-native ID, refusing missing or ambiguous matches
+///    without falling back to ordinal indexing.
+/// 2. When `stream_identity` is `None` and `audio_index` is `Some(n)`, selects
+///    the `n`-th audio stream in ffmpeg's stream list.
+/// 3. When both are `None`, falls back to `track` as a global ffmpeg stream
+///    index for legacy callers.
 pub fn resolve_source_in(
     text: &str,
     track: u64,
     audio_index: Option<u64>,
+    stream_identity: Option<&encode_protocol::StreamIdentity>,
 ) -> Result<(Source, u64), String> {
     let duration_ms = duration_in(text);
 
-    let (resolved_track, line) = match audio_index {
-        Some(target_audio) => {
+    let (resolved_track, line) = match stream_identity {
+        Some(encode_protocol::StreamIdentity::MpegPs {
+            stream_id,
+            sub_stream_id,
+        }) => {
+            let expected = mpeg_ps_expected_stream_id(*stream_id, *sub_stream_id)?;
             let streams = streams_in(text);
-            let mut audio_count = 0u64;
-            let mut matched = None;
-            for stream in &streams {
-                if stream.kind.eq_ignore_ascii_case("audio") {
-                    if audio_count == target_audio {
-                        matched = Some(stream);
-                        break;
+            if streams.is_empty()
+                && let Some(reason) = stderr_error_reason(text)
+            {
+                return Err(reason);
+            }
+            let matches: Vec<&ParsedStream<'_>> = streams
+                .iter()
+                .filter(|stream| {
+                    stream.kind.eq_ignore_ascii_case("audio") && stream.stream_id == Some(expected)
+                })
+                .collect();
+            match matches.as_slice() {
+                [only] => (only.global_index, only.line),
+                [] => {
+                    return Err(format!(
+                        "no audio stream matches MPEG-PS stream identity 0x{expected:x}"
+                    ));
+                }
+                many => {
+                    return Err(format!(
+                        "ambiguous MPEG-PS stream identity 0x{expected:x}: matched {} audio streams",
+                        many.len()
+                    ));
+                }
+            }
+        }
+        None => match audio_index {
+            Some(target_audio) => {
+                let streams = streams_in(text);
+                let mut audio_count = 0u64;
+                let mut matched = None;
+                for stream in &streams {
+                    if stream.kind.eq_ignore_ascii_case("audio") {
+                        if audio_count == target_audio {
+                            matched = Some(stream);
+                            break;
+                        }
+                        audio_count += 1;
                     }
-                    audio_count += 1;
                 }
-            }
-            let Some(stream) = matched else {
-                if streams.is_empty()
-                    && let Some(reason) = text
-                        .lines()
-                        .map(str::trim)
-                        .rev()
-                        .find(|line| {
-                            !line.is_empty()
-                                && !line.starts_with("At least one output file")
-                        })
-                {
-                    return Err(reason.to_owned());
+                let Some(stream) = matched else {
+                    if streams.is_empty()
+                        && let Some(reason) = stderr_error_reason(text)
+                    {
+                        return Err(reason);
+                    }
+                    return Err(format!(
+                        "audio stream index {target_audio} is out of bounds (file has {audio_count} audio stream(s))"
+                    ));
+                };
+                if !stream.kind.eq_ignore_ascii_case("audio") {
+                    return Err(format!(
+                        "resolved stream {} (audioIndex {target_audio}) is {}, not audio",
+                        stream.global_index, stream.kind
+                    ));
                 }
-                return Err(format!(
-                    "audio stream index {target_audio} is out of bounds (file has {audio_count} audio stream(s))"
-                ));
-            };
-            if !stream.kind.eq_ignore_ascii_case("audio") {
-                return Err(format!(
-                    "resolved stream {} (audioIndex {target_audio}) is {}, not audio",
-                    stream.global_index, stream.kind
-                ));
+                (stream.global_index, stream.line)
             }
-            (stream.global_index, stream.line)
-        }
-        None => {
-            let Some(line) = stream_line(text, track) else {
-                return Ok((
-                    Source {
-                        duration_ms,
-                        ..Source::default()
-                    },
-                    track,
-                ));
-            };
-            (track, line)
-        }
+            None => {
+                let Some(line) = stream_line(text, track) else {
+                    return Ok((
+                        Source {
+                            duration_ms,
+                            ..Source::default()
+                        },
+                        track,
+                    ));
+                };
+                (track, line)
+            }
+        },
     };
 
     let mut found = Source {
@@ -1836,14 +1908,14 @@ Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'clip.mp4':
         // Legacy caller (audio_index = None) uses `track` as global index:
         // track=2 lands on #0:2 (stereo 128k), even if mkvmerge meant trackId 2 (#0:3).
         let (legacy_source, legacy_resolved) =
-            super::resolve_source_in(mp4, 2, None).expect("legacy lookup");
+            super::resolve_source_in(mp4, 2, None, None).expect("legacy lookup");
         assert_eq!(legacy_resolved, 2);
         assert_eq!(legacy_source.channels, Some(2));
         assert_eq!(legacy_source.bitrate_bps, Some(128_000));
 
         // With audio_index = Some(1) (the second audio stream), it resolves to #0:3!
         let (resolved_source, resolved_index) =
-            super::resolve_source_in(mp4, 2, Some(1)).expect("audio_index=1 resolves to #0:3");
+            super::resolve_source_in(mp4, 2, Some(1), None).expect("audio_index=1 resolves to #0:3");
         assert_eq!(resolved_index, 3);
         assert_eq!(resolved_source.channels, Some(6));
         assert_eq!(resolved_source.bitrate_bps, Some(384_000));
@@ -1851,13 +1923,13 @@ Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'clip.mp4':
 
         // audio_index = Some(0) resolves to #0:2 even when mkvmerge trackId is 1 (Data).
         let (first_source, first_index) =
-            super::resolve_source_in(mp4, 1, Some(0)).expect("audio_index=0 resolves to #0:2");
+            super::resolve_source_in(mp4, 1, Some(0), None).expect("audio_index=0 resolves to #0:2");
         assert_eq!(first_index, 2);
         assert_eq!(first_source.channels, Some(2));
         assert_eq!(first_source.bitrate_bps, Some(128_000));
 
         // Out-of-bounds audio_index returns a clear error.
-        let err = super::resolve_source_in(mp4, 2, Some(2)).unwrap_err();
+        let err = super::resolve_source_in(mp4, 2, Some(2), None).unwrap_err();
         assert!(
             err.contains("out of bounds") && err.contains("2 audio stream(s)"),
             "unexpected error: {err}"
@@ -1876,12 +1948,12 @@ Input #0, mpegts, from 'transport.ts':
     Stream #0:1[0x101](jpn): Audio: aac, 48000 Hz, 5.1, fltp, 384 kb/s (default)
     Stream #0:11(ger): Subtitle: dvb_subtitle
 ";
-        let (first, first_idx) = super::resolve_source_in(ts, 99, Some(0)).unwrap();
+        let (first, first_idx) = super::resolve_source_in(ts, 99, Some(0), None).unwrap();
         assert_eq!(first_idx, 1);
         assert_eq!(first.channels, Some(6));
         assert_eq!(first.bitrate_bps, Some(384_000));
 
-        let (second, second_idx) = super::resolve_source_in(ts, 99, Some(1)).unwrap();
+        let (second, second_idx) = super::resolve_source_in(ts, 99, Some(1), None).unwrap();
         assert_eq!(second_idx, 10);
         assert_eq!(second.channels, Some(2));
         assert_eq!(second.bitrate_bps, Some(192_000));
@@ -1898,11 +1970,11 @@ Input #0, matroska,webm, from 'opus.mkv':
       DURATION        : 00:01:00.000000000
   Stream #0:1(jpn): Audio: aac (LC), 48000 Hz, stereo, fltp
 ";
-        let (opus, _) = super::resolve_source_in(mkv, 0, Some(0)).unwrap();
+        let (opus, _) = super::resolve_source_in(mkv, 0, Some(0), None).unwrap();
         assert_eq!(opus.bitrate_bps, Some(64_000));
         assert_eq!(opus.channel_layout.as_deref(), Some("stereo"));
 
-        let (aac, _) = super::resolve_source_in(mkv, 0, Some(1)).unwrap();
+        let (aac, _) = super::resolve_source_in(mkv, 0, Some(1), None).unwrap();
         assert_eq!(aac.bitrate_bps, None);
     }
 
@@ -1916,7 +1988,7 @@ Input #0, mpegts, from 'multi.ts':
     Stream #0:1[0x101](eng): Audio: ac3, 48000 Hz, stereo, fltp, 192 kb/s
     Stream #0:2[0x102](jpn): Audio: aac, 48000 Hz, 5.1, fltp, 384 kb/s
 ";
-        let (second, second_idx) = super::resolve_source_in(ts, 99, Some(1)).unwrap();
+        let (second, second_idx) = super::resolve_source_in(ts, 99, Some(1), None).unwrap();
         assert_eq!(second_idx, 2, "duplicate #0:1 across programs must not shift audio index 1");
         assert_eq!(second.channels, Some(6));
 
@@ -1924,6 +1996,7 @@ Input #0, mpegts, from 'multi.ts':
             "Input error: No such file or directory\nAt least one output file must be specified\n",
             0,
             Some(0),
+            None,
         )
         .unwrap_err();
         assert!(
@@ -1973,6 +2046,95 @@ Input #0, mpegts, from 'multi.ts':
         assert_eq!(super::channels_in("9.1.6"), Some(16));
         assert_eq!(super::channels_in("0.0"), None);
     }
+
+    #[test]
+    fn mpeg_ps_stream_identity_resolves_regardless_of_ordinal_and_rejects_errors() {
+        use encode_protocol::StreamIdentity;
+
+        let parsed_with_lang =
+            super::parse_stream_line("  Stream #0:1[0x101](eng): Audio: ac3, 48000 Hz, stereo");
+        assert_eq!(
+            parsed_with_lang.as_ref().and_then(|p| p.stream_id),
+            Some(0x101)
+        );
+        let parsed_without_hex =
+            super::parse_stream_line("  Stream #0:0(eng): Audio: opus, 48000 Hz, stereo");
+        assert_eq!(parsed_without_hex.as_ref().and_then(|p| p.stream_id), None);
+
+        // `two.vob`: mkvmerge reports AC-3 (0xbd/0x80) as trackId 0 and MP2 (0xc0) as trackId 1,
+        // while ffmpeg lists packet-discovery order #0:0[0x1c0] MP2 then #0:1[0x80] AC-3.
+        let vob = "\
+Input #0, mpeg, from 'two.vob':
+  Duration: 00:00:01.00, start: 0.500000, bitrate: 600 kb/s
+  Stream #0:0[0x1c0]: Audio: mp2, 48000 Hz, mono, s16p, 192 kb/s
+  Stream #0:1[0x80]: Audio: ac3, 48000 Hz, stereo, fltp, 384 kb/s
+";
+        let ac3_id = StreamIdentity::MpegPs {
+            stream_id: 0xbd,
+            sub_stream_id: Some(0x80),
+        };
+        let (ac3_src, ac3_idx) =
+            super::resolve_source_in(vob, 0, Some(0), Some(&ac3_id)).expect("AC-3 by identity");
+        assert_eq!(ac3_idx, 1);
+        assert_eq!(ac3_src.channels, Some(2));
+        assert_eq!(ac3_src.bitrate_bps, Some(384_000));
+
+        let mp2_id = StreamIdentity::MpegPs {
+            stream_id: 0xc0,
+            sub_stream_id: None,
+        };
+        let (mp2_src, mp2_idx) =
+            super::resolve_source_in(vob, 1, Some(1), Some(&mp2_id)).expect("MP2 by identity");
+        assert_eq!(mp2_idx, 0);
+        assert_eq!(mp2_src.channels, Some(1));
+        assert_eq!(mp2_src.bitrate_bps, Some(192_000));
+
+        // 0xbd without subStreamId refuses clearly.
+        let err = super::resolve_source_in(
+            vob,
+            0,
+            Some(0),
+            Some(&StreamIdentity::MpegPs {
+                stream_id: 0xbd,
+                sub_stream_id: None,
+            }),
+        )
+        .unwrap_err();
+        assert!(err.contains("subStreamId"), "{err}");
+
+        // Nonexistent ID refuses rather than falling back to audio_index.
+        let missing = super::resolve_source_in(
+            vob,
+            0,
+            Some(0),
+            Some(&StreamIdentity::MpegPs {
+                stream_id: 0xbd,
+                sub_stream_id: Some(0x85),
+            }),
+        )
+        .unwrap_err();
+        assert!(missing.contains("0x85"), "{missing}");
+
+        // Private Stream 1 [0xc0] must NOT collide with MPEG-1/2 audio PES 0xc0 (which is [0x1c0]).
+        let private_c0 = "\
+Input #0, mpeg, from 'priv.vob':
+  Duration: 00:00:01.00, bitrate: 600 kb/s
+  Stream #0:0[0xc0]: Audio: eac3, 48000 Hz, stereo, fltp, 384 kb/s
+";
+        let no_collision =
+            super::resolve_source_in(private_c0, 0, Some(0), Some(&mp2_id)).unwrap_err();
+        assert!(no_collision.contains("0x1c0"), "{no_collision}");
+
+        // Duplicate matching IDs refuse as ambiguous.
+        let dup = "\
+Input #0, mpeg, from 'dup.vob':
+  Duration: 00:00:01.00, bitrate: 600 kb/s
+  Stream #0:0[0x80]: Audio: ac3, 48000 Hz, stereo, fltp, 384 kb/s
+  Stream #0:1[0x80]: Audio: ac3, 48000 Hz, stereo, fltp, 384 kb/s
+";
+        let ambiguous = super::resolve_source_in(dup, 0, Some(0), Some(&ac3_id)).unwrap_err();
+        assert!(ambiguous.contains("ambiguous"), "{ambiguous}");
+    }
 }
 
 #[cfg(test)]
@@ -2017,12 +2179,12 @@ mod proptests {
             arbitrary in ".*",
         ) {
             let txt = ts_stream_fixture(dup, layout, kb, 1);
-            let (src, idx) = resolve_source_in(&txt, 999, Some(1)).expect("resolve audio index 1");
+            let (src, idx) = resolve_source_in(&txt, 999, Some(1), None).expect("resolve audio index 1");
             prop_assert_eq!(idx, 2);
             prop_assert_eq!(src.bitrate_bps, Some(u64::from(kb) * 1000));
             prop_assert!(src.channels.is_some());
 
-            let _ = resolve_source_in(&arbitrary, 0, Some(0));
+            let _ = resolve_source_in(&arbitrary, 0, Some(0), None);
         }
 
         #[test]

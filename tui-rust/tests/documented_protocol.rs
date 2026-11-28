@@ -214,7 +214,15 @@ fn sent() -> Vec<(&'static str, &'static str, Value)> {
         entry!(
             "Source",
             wire::Source,
-            wire::Source { source: "a.mkv".to_owned(), track: 1, audio_index: Some(0) }
+            wire::Source {
+                source: "a.mkv".to_owned(),
+                track: 1,
+                audio_index: Some(0),
+                stream_identity: Some(wire::StreamIdentity::MpegPs {
+                    stream_id: 0xbd,
+                    sub_stream_id: Some(0x80),
+                }),
+            }
         ),
         entry!(
             "Encode",
@@ -223,6 +231,10 @@ fn sent() -> Vec<(&'static str, &'static str, Value)> {
                 source: "a.mkv".to_owned(),
                 track: 1,
                 audio_index: Some(0),
+                stream_identity: Some(wire::StreamIdentity::MpegPs {
+                    stream_id: 0xbd,
+                    sub_stream_id: Some(0x80),
+                }),
                 output: "b.mka".to_owned(),
                 codec: Some("libopus".to_owned()),
                 bitrate: Some("192k".to_owned()),

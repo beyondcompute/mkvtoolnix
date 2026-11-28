@@ -13,7 +13,7 @@ for the design and its limits.
 | `core.hello` | `{protocol, version, capabilities}` |
 | `core.shutdown` | `{stopping}`. Stops any encode and shuts down. |
 
-Capabilities are `encode`, `passthrough`, and `notifications`.
+Capabilities are `encode`, `passthrough`, `notifications`, and `stream-identity`.
 
 ## Discovery
 
@@ -21,7 +21,7 @@ Capabilities are `encode`, `passthrough`, and `notifications`.
 |---|---|
 | `encode.probe` | `{available}`, plus `version` and `path` when ffmpeg is available |
 | `encode.encoders` | `{encoders}` containing entries with `name`, `description`, `common`, and `lossless` |
-| `encode.source {source, track, audioIndex?}` | `{channels, bitrate, durationMs}`. Unknown values can be null. Bitrate is in bits per second. |
+| `encode.source {source, track, audioIndex?, streamIdentity?}` | `{channels, bitrate, durationMs}`. Unknown values can be null. Bitrate is in bits per second. |
 
 The encoder list is queried from the local `ffmpeg`, excludes experimental
 encoders, and places common encoders first. An unavailable `ffmpeg` is a valid
@@ -31,19 +31,19 @@ encoders, and places common encoders first. An unavailable `ffmpeg` is a valid
 
 | method | answers |
 |---|---|
-| `encode.run {source, track, output, audioIndex?, codec?, bitrate?, durationMs?}` | `{started, arguments}` |
+| `encode.run {source, track, output, audioIndex?, streamIdentity?, codec?, bitrate?, durationMs?}` | `{started, arguments}` |
 | `encode.abort` | `{stopping}` |
 | `encode.state` | `{encoding}` |
 
-For both source inspection and encoding, `track` is the zero-based **`ffmpeg`
-stream index** used as `-map 0:{track}` when `audioIndex` is omitted (legacy
-callers). When `audioIndex` is provided, it specifies the zero-based ordinal
-among audio streams in `source`, and the sidecar resolves the matching
-stream’s `ffmpeg` global index from `ffmpeg -i` before probing or passing
-`-map`. This prevents track-number mismatches on non-Matroska containers (such
-as MP4 or MPEG-TS) where `mkvmerge`’s `trackId` diverges from `ffmpeg`’s
-global stream index. See
-[stream identity](decisions.md#identify-the-stream-before-converting).
+For both source inspection and encoding, resolution follows three rules in order:
+when `streamIdentity` is present (and advertised via `stream-identity`), the
+sidecar resolves the unique matching audio stream by container-native identity
+without falling back (`{kind: "mpeg-ps", streamId, subStreamId?}`); otherwise
+when `audioIndex` is provided, it selects the zero-based ordinal among audio
+streams in `ffmpeg -i` (preventing mismatches on MP4 or MPEG-TS where
+`mkvmerge`’s `trackId` diverges from `ffmpeg`’s global stream index); otherwise
+`track` is treated as a legacy zero-based `ffmpeg` stream index for `-map 0:{track}`.
+See [stream identity](decisions.md#identify-the-stream-before-converting).
 
 Omit `codec` to copy the stream, and omit `bitrate` for lossless encoders. A
 caller-supplied `durationMs` sets the basis for percentage progress; otherwise

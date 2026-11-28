@@ -106,6 +106,11 @@ pub(crate) fn start_with_binary(
         }
     };
 
+    let stream_identity = greeting
+        .capabilities
+        .iter()
+        .any(|cap| cap == "stream-identity");
+
     let listed = listing
         .encoders
         .into_iter()
@@ -117,7 +122,13 @@ pub(crate) fn start_with_binary(
         })
         .collect();
 
-    (Some(encoder), crate::app::Encoders::Ready(listed))
+    (
+        Some(encoder),
+        crate::app::Encoders::Ready {
+            encoders: listed,
+            stream_identity,
+        },
+    )
 }
 
 /// Candidate paths for the encoder sidecar, ordered by preference (`MTX_ENCODE`,
@@ -452,5 +463,60 @@ while True:
             Some(dir.path().as_os_str().to_os_string()),
         );
         assert_eq!(candidates, vec![custom]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sidecar_handshake_tracks_stream_identity_capability() {
+        use std::os::unix::fs::PermissionsExt;
+
+        for (caps, expected) in [
+            (r#"["encode","passthrough","notifications"]"#, false),
+            (
+                r#"["encode","passthrough","notifications","stream-identity"]"#,
+                true,
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let binary = dir.path().join("mock-sidecar");
+            let script = format!(
+                r#"#!/usr/bin/env python3
+import sys, json
+
+def send(obj):
+    body = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {{len(body)}}\r\n\r\n".encode("ascii") + body)
+    sys.stdout.buffer.flush()
+
+while True:
+    line = sys.stdin.readline()
+    if not line:
+        break
+    if line.startswith("Content-Length:"):
+        length = int(line.split(":")[1].strip())
+        sys.stdin.readline()
+        body = json.loads(sys.stdin.read(length))
+        id = body.get("id")
+        method = body.get("method")
+        if method == "core.hello":
+            send({{"jsonrpc": "2.0", "id": id, "result": {{"protocol": 1, "version": "0.1.0", "capabilities": {caps}}}}})
+        elif method == "encode.probe":
+            send({{"jsonrpc": "2.0", "id": id, "result": {{"available": True}}}})
+        elif method == "encode.encoders":
+            send({{"jsonrpc": "2.0", "id": id, "result": {{"encoders": []}}}})
+        elif method == "core.shutdown":
+            send({{"jsonrpc": "2.0", "id": id, "result": {{"stopping": True}}}})
+            break
+"#
+            );
+            std::fs::write(&binary, script).unwrap();
+            std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+            let (mut client, encoders) = start_with_binary(&binary, dir.path());
+            assert_eq!(encoders.supports_stream_identity(), expected);
+            if let Some(mut c) = client.take() {
+                c.shutdown();
+            }
+        }
     }
 }

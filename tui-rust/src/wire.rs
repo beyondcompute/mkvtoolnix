@@ -524,7 +524,9 @@ pub use encode_protocol::{
     Progress as EncodeProgress,
 };
 
-pub use encode_protocol::{Outcome as EncodeOutcome, Run as Encode, SourceOf as Source};
+pub use encode_protocol::{
+    Outcome as EncodeOutcome, Run as Encode, SourceOf as Source, StreamIdentity,
+};
 
 #[derive(Serialize)]
 pub struct Probe {}

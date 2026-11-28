@@ -143,18 +143,23 @@ and the TUI reports the output file path so it can be reused. See the
 
 The TUI passes both `track` (the `mkvmerge` `trackId`, for backward
 compatibility) and `audioIndex` (the zero-based ordinal of the target audio
-track among all audio tracks in that file). For Matroska, `mkvmerge`’s track
-ID and `ffmpeg`’s global stream index usually agree; on non-Matroska containers
-such as MP4 or MPEG-TS (for example when timecode/data streams are present or
-programs reorder streams), `trackId` can diverge from `ffmpeg`’s global stream
-index and even match a different audio track.
+track among all audio tracks in that file), plus container-native
+`streamIdentity` when the container's track ordering can disagree between tools.
+For Matroska, `mkvmerge`’s track ID and `ffmpeg`’s global stream index usually
+agree; on MP4 or MPEG-TS (where timecode/data streams or multi-program layouts
+shift global indices), `audioIndex` resolves the right audio stream by ordinal.
 
-When `audioIndex` is provided, the sidecar parses all `Stream #0:<index>`
-lines from `ffmpeg -i` in order, selects the `audioIndex`-th audio stream
-(returning an error if out of bounds or non-audio), and passes its resolved
-global stream index to `-map 0:{resolved}`. When `audioIndex` is omitted by a
-legacy caller, the sidecar falls back to looking up `track` as a global
-`ffmpeg` stream index and verifying that it is audio.
+On MPEG program streams (`.vob`/`.mpg`), however, `mkvmerge` sorts discovered
+tracks by PES stream and substream ID (putting Private Stream 1 AC-3 `0xbd/0x80`
+before MPEG audio `0xc0`) while `ffmpeg` keeps packet-discovery order, so
+ordinal `audioIndex` can invert soundtracks. When the source container is
+`"MPEG program stream"` and `mtx-encode` advertises the `"stream-identity"`
+capability, the TUI sends `streamIdentity: { kind: "mpeg-ps", streamId, subStreamId? }`
+taken from `mkvmerge`'s track properties. The sidecar matches the container hex
+stream ID in `ffmpeg -i` (`subStreamId` for `0xbd`, `0x100 | streamId` for
+`0xc0..=0xdf`) strictly — refusing missing, ambiguous, or unsupported
+identities and refusing older sidecars lacking `"stream-identity"` rather than
+guessing another track.
 
 ### Keep metadata about the new track
 

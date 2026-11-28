@@ -705,9 +705,14 @@ impl App {
                     if self.focus() != Focus::Tracks {
                         return None;
                     }
-                    let track = self.encodable()?.id.clone();
-                    Some(match self.encoders.why() {
-                        None => Transition::Ask(Request::ProbeSource { track }),
+                    let track = self.encodable()?;
+                    let id = track.id.clone();
+                    let needs_stream_identity = self
+                        .state
+                        .source_of(track)
+                        .is_some_and(crate::model::File::requires_stream_identity);
+                    Some(match self.encoders.why_for(needs_stream_identity) {
+                        None => Transition::Ask(Request::ProbeSource { track: id }),
                         Some(why) => Transition::Message(why),
                     })
                 }

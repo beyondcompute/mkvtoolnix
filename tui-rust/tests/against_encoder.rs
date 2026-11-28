@@ -94,6 +94,7 @@ fn sidecar_discovery_shortlist_and_progress_without_duration_hint() {
             source: source.to_string_lossy().into_owned(),
             track: 0,
             audio_index: Some(0),
+            stream_identity: None,
             output: target.to_string_lossy().into_owned(),
             codec: Some("libopus".to_owned()),
             bitrate: Some("64k".to_owned()),

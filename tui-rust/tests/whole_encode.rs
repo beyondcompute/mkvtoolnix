@@ -864,3 +864,162 @@ fn incompatible_lossless_alac_on_71_refuses_and_keeps_project_intact() {
     assert_eq!(harness.app.state.tracks.len(), track_count_before);
     assert!(harness.track(&orig_id).copy, "original track should remain ticked");
 }
+
+fn decode_audio_stream_pcm(path: &Path, map_spec: &str) -> (usize, Vec<f32>) {
+    let probe = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", map_spec.strip_prefix("0:").unwrap_or(map_spec), "-show_entries", "stream=channels", "-of", "json"])
+        .arg(path)
+        .output()
+        .expect("ffprobe audio stream");
+    assert!(probe.status.success(), "ffprobe failed on {}", path.display());
+    let probed: serde_json::Value = serde_json::from_slice(&probe.stdout).expect("ffprobe json");
+    let channels = probed["streams"][0]["channels"]
+        .as_u64()
+        .expect("channels in ffprobe") as usize;
+
+    let decoded = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-map", map_spec, "-f", "f32le", "-"])
+        .output()
+        .expect("decode PCM via ffmpeg");
+    assert!(decoded.status.success(), "ffmpeg decode failed on {}", path.display());
+    let samples = decoded
+        .stdout
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| f32::from_le_bytes(*chunk))
+        .collect();
+    (channels, samples)
+}
+
+fn tone_energy(samples: &[f32], channels: usize, sample_rate: f64, freq_hz: f64) -> f64 {
+    let frames = samples.len() / channels;
+    let omega = 2.0 * std::f64::consts::PI * freq_hz / sample_rate;
+    let (mut cos_sum, mut sin_sum) = (0.0_f64, 0.0_f64);
+    for frame in 0..frames {
+        let mut mono = 0.0_f64;
+        for ch in 0..channels {
+            mono += f64::from(samples[frame * channels + ch]);
+        }
+        mono /= channels as f64;
+        let phase = omega * (frame as f64);
+        cos_sum += mono * phase.cos();
+        sin_sum += mono * phase.sin();
+    }
+    (cos_sum * cos_sum + sin_sum * sin_sum).sqrt()
+}
+
+#[test]
+fn vob_mpeg_ps_encodes_requested_track_by_stream_identity_and_after_reorder() {
+    let scratch = scratch();
+    let vob = scratch.path().join("two.vob");
+    if !run_ffmpeg(
+        &[
+            "-f", "lavfi", "-i", "sine=f=330:r=48000:d=1",
+            "-f", "lavfi", "-i", "sine=f=880:r=48000:d=1",
+            "-map", "0:a:0", "-map", "1:a:0",
+            "-c:a:0", "mp2", "-ac:a:0", "1", "-b:a:0", "192k",
+            "-c:a:1", "ac3", "-ac:a:1", "2", "-b:a:1", "384k",
+            "-f", "vob",
+        ],
+        &vob,
+        "ffmpeg could not create two.vob",
+    ) {
+        return;
+    }
+
+    let Some(mut harness) = Harness::start_with_source(scratch.path(), &vob) else {
+        return;
+    };
+
+    assert!(
+        harness.app.state.files[0].requires_stream_identity(),
+        "expected MPEG program stream container, got {:?}",
+        harness.app.state.files[0].container
+    );
+
+    // mkvmerge sorts AC-3 (0xbd/0x80, 880 Hz stereo) before MP2 (0xc0, 330 Hz mono),
+    // opposite of ffmpeg's packet-discovery order.
+    let ac3_id = harness.onto_audio(0);
+    let mp2_id = harness.onto_audio(1);
+    assert_eq!(
+        harness.track(&ac3_id).properties.get("stream_id").and_then(|v| v.as_u64()),
+        Some(0xbd)
+    );
+    assert_eq!(
+        harness.track(&ac3_id).properties.get("sub_stream_id").and_then(|v| v.as_u64()),
+        Some(0x80)
+    );
+    assert_eq!(
+        harness.track(&mp2_id).properties.get("stream_id").and_then(|v| v.as_u64()),
+        Some(0xc0)
+    );
+
+    // Encode core audio(0) (AC-3 880 Hz stereo) and verify replacement carries 880 Hz stereo.
+    harness.onto_audio(0);
+    let rep_ac3 = harness.encode_focused_audio(&ac3_id);
+    assert_eq!(harness.position(&rep_ac3), harness.position(&ac3_id) + 1);
+    assert!(!harness.track(&ac3_id).copy);
+    assert!(harness.track(&mp2_id).copy);
+
+    let rep_ac3_file = harness
+        .track(&rep_ac3)
+        .file
+        .as_deref()
+        .and_then(|fid| harness.app.state.files.iter().find(|f| f.id == fid))
+        .map(|f| std::path::PathBuf::from(&f.file_name))
+        .expect("replacement ac3 file path");
+    let (ch_ac3, pcm_ac3) = decode_audio_stream_pcm(&rep_ac3_file, "0:a:0");
+    assert_eq!(ch_ac3, 2, "expected 2 channels for encoded AC-3 track");
+    let e880 = tone_energy(&pcm_ac3, ch_ac3, 48_000.0, 880.0);
+    let e330 = tone_energy(&pcm_ac3, ch_ac3, 48_000.0, 330.0);
+    assert!(
+        e880 > e330 * 10.0,
+        "core track 0 (AC-3) encoded wrong stream! e880={e880} e330={e330}"
+    );
+
+    // Single Undo restores original AC-3 tick and removes replacement file.
+    harness.act(Action::Undo);
+    assert!(harness.track(&ac3_id).copy);
+    assert!(harness.app.state.tracks.iter().all(|t| t.id != rep_ac3));
+
+    // Reorder MP2 above AC-3, encode MP2 (330 Hz mono), mux, and verify 330 Hz mono in output MKV.
+    let moved = harness
+        .core
+        .ask(mtx_tui::wire::MoveTracks {
+            tracks: vec![mp2_id.clone()],
+            direction: mtx_tui::wire::Direction::Up,
+            after_move: None,
+        })
+        .expect("moveTracks up");
+    harness.app.adopt(moved.state);
+    assert_eq!(harness.onto_audio(0), mp2_id);
+
+    let rep_mp2 = harness.encode_focused_audio(&mp2_id);
+    assert_eq!(harness.position(&rep_mp2), harness.position(&mp2_id) + 1);
+    assert!(!harness.track(&mp2_id).copy);
+    assert!(harness.track(&ac3_id).copy);
+
+    let out_mkv = scratch.path().join("vob_muxed.mkv");
+    let probed = harness.mux_and_reidentify(Some(&out_mkv));
+    let audio_tracks: Vec<&serde_json::Value> = probed["tracks"]
+        .as_array()
+        .expect("tracks array")
+        .iter()
+        .filter(|t| t["type"].as_str() == Some("audio"))
+        .collect();
+    assert_eq!(audio_tracks.len(), 2, "expected 2 muxed audio tracks: {audio_tracks:?}");
+    assert_eq!(audio_tracks[0]["properties"]["audio_channels"].as_u64(), Some(1));
+    assert_eq!(audio_tracks[1]["properties"]["audio_channels"].as_u64(), Some(2));
+
+    let (ch_mux0, pcm_mux0) = decode_audio_stream_pcm(&out_mkv, "0:a:0");
+    assert_eq!(ch_mux0, 1);
+    let e330_mux0 = tone_energy(&pcm_mux0, ch_mux0, 48_000.0, 330.0);
+    let e880_mux0 = tone_energy(&pcm_mux0, ch_mux0, 48_000.0, 880.0);
+    assert!(
+        e330_mux0 > e880_mux0 * 10.0,
+        "muxed encoded MP2 track carried wrong tone! e330={e330_mux0} e880={e880_mux0}"
+    );
+}
