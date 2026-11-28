@@ -580,17 +580,15 @@ mod tests {
 
         let mut muxing = state.clone();
         muxing.muxing = true;
-        let bar = crate::preview::render_running(
-            &muxing,
-            &layout,
-            120,
-            20,
-            crate::app::Muxing::Running(crate::app::RunProgress {
-                percent: Some(20),
-                pace: paced(),
-            }),
-            crate::app::Encoding::Idle,
-        );
+        let mut mux_app = crate::app::App::new(muxing);
+        mux_app.set_mux_progress_for_test(crate::app::RunProgress {
+            percent: Some(20),
+            pace: paced(),
+        });
+        let bar = crate::preview::Preview::from_app(mux_app)
+            .layout(layout.clone())
+            .render(120, 20)
+            .buffer;
 
         assert_eq!(
             estimate_colour(&bar),
@@ -598,18 +596,19 @@ mod tests {
             "the mux estimate is not its bar's accent"
         );
 
-        let encoding = crate::app::Encoding::Running(crate::app::RunProgress {
-            percent: Some(20),
-            pace: paced(),
-        });
-        let bar = crate::preview::render_running(
-            &state,
-            &layout,
-            120,
-            20,
-            crate::app::Muxing::Idle,
-            encoding,
+        let mut enc_app = crate::app::App::new(state);
+        enc_app.set_encode_progress_for_test(
+            "t0".to_owned(),
+            "/media/out.eng.0.mka".to_owned(),
+            crate::app::RunProgress {
+                percent: Some(20),
+                pace: paced(),
+            },
         );
+        let bar = crate::preview::Preview::from_app(enc_app)
+            .layout(layout)
+            .render(120, 20)
+            .buffer;
 
         assert_eq!(
             estimate_colour(&bar),
@@ -707,9 +706,37 @@ mod tests {
 
     #[test]
     fn the_keys_that_hand_the_row_elsewhere_are_the_emphasised_ones() {
+        let theme = crate::theme::Theme::dark();
+        let layout = crate::layout::Layout::default();
         let state = bound_for("/media/out.mkv", false, &[(true, Some(1_000))]);
-        let buffer =
-            crate::preview::render_to_buffer(&state, &crate::layout::Layout::default(), 200, 14);
+        let facts = crate::app::Facts::of(&state);
+        let browsing = crate::app::Mode::Browsing;
+        let hints = crate::keys::hints(&crate::keys::default_keymap())
+            .into_iter()
+            .filter(|(_, actions)| actions != &[crate::app::Action::CycleLog])
+            .map(|(key, actions)| Hint {
+                age_ms: u128::MAX,
+                key,
+                label: actions[0].label(),
+                available: true,
+                scope: actions[0].scope(),
+                rank: actions[0].rank(),
+                handover: actions.len() == 1 && actions[0].opens_a_surface(),
+                action: (actions.len() == 1).then(|| actions[0]),
+            })
+            .collect();
+        let view = super::super::View {
+            hints,
+            ..super::super::View::test_default(&state, &facts, &layout, &theme, &browsing)
+        };
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 2)).unwrap();
+        terminal
+            .draw(|frame| {
+                render(frame, Rect::new(0, 0, 200, 2), &view);
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer().clone();
 
         let emphasised = |label: &str| -> bool {
             (0..buffer.area.height).any(|y| {

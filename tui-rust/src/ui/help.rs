@@ -398,26 +398,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<Page> {
 #[cfg(test)]
 mod tests {
     use crate::app::{Action, App, Rank};
-    use crate::layout::Layout;
 
     fn render_help(width: u16, height: u16) -> (Vec<String>, super::Page) {
         let mut app = App::new(crate::preview::sample_state());
         app.act(Action::Help);
-        let (buffer, drawn) = crate::preview::render_in_mode(
-            &app.state,
-            &Layout::default(),
-            width,
-            height,
-            app.mode(),
-        );
-        let text = (0..height)
-            .map(|y| {
-                (0..width)
-                    .map(|x| buffer[(x, y)].symbol().to_owned())
-                    .collect::<String>()
-            })
-            .collect();
-        (text, drawn.help.expect("help page"))
+        let rendered = crate::preview::Preview::from_app(app).render(width, height);
+        (rendered.lines(), rendered.drawn.help.expect("help page"))
     }
 
     #[test]

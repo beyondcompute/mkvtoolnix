@@ -1045,6 +1045,42 @@ impl App {
         self.pointer_dragging = dragging;
     }
 
+    /// Marks `files` as actively measuring past the spinner grace period.
+    pub fn mark_measuring(&mut self, files: Vec<String>) {
+        let past = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_secs(1))
+            .unwrap_or_else(std::time::Instant::now);
+        self.state.measuring = files;
+        self.seen_measuring = self
+            .state
+            .measuring
+            .iter()
+            .map(|id| (id.clone(), past))
+            .collect();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_mux_progress_for_test(&mut self, progress: RunProgress) {
+        self.muxing = Muxing::Running(progress);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_encode_progress_for_test(
+        &mut self,
+        track: String,
+        output: String,
+        progress: RunProgress,
+    ) {
+        self.active_encode = encoding::ActiveEncode::Running {
+            pending: Pending {
+                track,
+                output,
+                in_fallback_dir: false,
+            },
+            progress,
+        };
+    }
+
     pub fn request_quit(&mut self, via_ctrl_c: bool) {
         if self.activity().is_busy() && !self.quit_armed {
             self.quit_armed = true;

@@ -348,10 +348,10 @@ mod tests {
         });
 
         let layout = crate::layout::Layout::default();
+        let mut preview = crate::preview::Preview::from_app(app).layout(layout);
 
         for height in 3u16..=12 {
-            let text =
-                crate::preview::render_mode_to_text(&app.state, &layout, 60, height, app.mode());
+            let text = preview.render(60, height).text();
             assert!(
                 text.contains("esc cancel"),
                 "key-hints footer was clipped at height {height}:\n{text}"

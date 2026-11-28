@@ -28,6 +28,13 @@ impl App {
         self.cell
     }
 
+    /// Requests `column` as the preferred track cell without altering pane focus;
+    /// the next `set_editable_columns` pass validates it against the active row.
+    pub fn select_cell(&mut self, column: crate::layout::Column) {
+        self.preferred = Some(column);
+        self.cell = Some(Cell(column));
+    }
+
     /// Updates editable columns for the current row and falls back to the nearest leftwards editable stop.
     pub fn set_editable_columns(&mut self, columns: Vec<crate::layout::Column>) {
         let here = self.current_track();

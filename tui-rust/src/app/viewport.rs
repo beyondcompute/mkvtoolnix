@@ -32,6 +32,16 @@ impl Viewport {
         self.offset = self.offset.min(self.cursor);
     }
 
+    /// Sets cursor and scroll offset before layout; `follow` clamps both on render.
+    pub fn place_scrolled(&mut self, cursor: usize, offset: usize, len: usize) {
+        if len == 0 {
+            *self = Self::default();
+            return;
+        }
+        self.cursor = cursor.min(len - 1);
+        self.offset = offset.min(len - 1);
+    }
+
     pub fn clamp_into(&mut self, len: usize) {
         self.place(self.cursor, len);
     }

@@ -1,30 +1,153 @@
-//! Off-screen frame rendering helpers for CLI diagnostics and snapshot tests.
+//! Off-screen frame rendering backed by the live [`Stage`] driver for CLI diagnostics and snapshot tests.
 
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
-use crate::layout::Layout;
+use crate::app::{self, Action, App, Pane};
+use crate::layout::{Column, Layout};
 use crate::model::State;
+use crate::runtime::Stage;
 use crate::theme::Theme;
-use crate::ui::{self, Focus, View};
+use crate::ui::{self, Focus};
 
-/// Renders one frame of `state` with the track cursor at `cursor`.
-pub fn render_state(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-    cursor: usize,
-) -> String {
-    render_buffer_to_text(&render_scrolled(state, layout, width, height, cursor, 0))
+/// Output of one off-screen [`Preview::render`] pass.
+#[derive(Debug, Clone)]
+pub struct Rendered {
+    pub buffer: ratatui::buffer::Buffer,
+    pub drawn: ui::Drawn,
 }
 
-/// Renders one frame of `state` and returns it as newline-joined rows with trailing blanks trimmed.
-pub fn render_to_text(state: &State, layout: &Layout, width: u16, height: u16) -> String {
-    render_buffer_to_text(&render_to_buffer(state, layout, width, height))
+impl Rendered {
+    /// Newline-joined text of the frame with trailing blanks trimmed per row.
+    pub fn text(&self) -> String {
+        buffer_to_text(&self.buffer)
+    }
+
+    /// Full-width rows indexed 1:1 with `self.buffer` terminal coordinates.
+    pub fn lines(&self) -> Vec<String> {
+        (0..self.buffer.area.height)
+            .map(|y| {
+                (0..self.buffer.area.width)
+                    .map(|x| self.buffer[(x, y)].symbol())
+                    .collect()
+            })
+            .collect()
+    }
 }
 
-fn render_buffer_to_text(buffer: &ratatui::buffer::Buffer) -> String {
+/// Configurable off-screen [`Stage`] fixture driving the real layout, hints, and `ui::render` path.
+pub struct Preview {
+    stage: Stage,
+}
+
+impl Preview {
+    /// Starts a preview over `state` using the default layout and dark theme.
+    pub fn new(state: State) -> Self {
+        Self::from_app(App::new(state))
+    }
+
+    /// Starts a preview over an existing configured [`App`].
+    pub fn from_app(app: App) -> Self {
+        Self {
+            stage: Stage::new(app, Theme::dark()),
+        }
+    }
+
+    pub fn app(&self) -> &App {
+        &self.stage.app
+    }
+
+    pub fn app_mut(&mut self) -> &mut App {
+        &mut self.stage.app
+    }
+
+    pub fn stage_mut(&mut self) -> &mut Stage {
+        &mut self.stage
+    }
+
+    pub fn layout(mut self, layout: Layout) -> Self {
+        self.stage.base_layout = layout;
+        self
+    }
+
+    pub fn theme(mut self, theme: Theme) -> Self {
+        self.stage.theme = theme;
+        self
+    }
+
+    pub fn focus(mut self, focus: Focus) -> Self {
+        let _ = match focus {
+            Focus::Files => self.stage.app.act(Action::Focus(Pane::Files)),
+            Focus::Tracks => self.stage.app.act(Action::Focus(Pane::Tracks)),
+            Focus::Properties => self.stage.app.act(Action::Focus(Pane::Properties)),
+            Focus::Destination => self.stage.app.act(Action::FocusDestination),
+        };
+        self
+    }
+
+    pub fn row(mut self, cursor: usize) -> Self {
+        let len = self.stage.app.rows().len();
+        self.stage.app.tracks.place(cursor, len);
+        self
+    }
+
+    pub fn scroll(mut self, cursor: usize, offset: usize) -> Self {
+        let len = self.stage.app.rows().len();
+        self.stage.app.tracks.place_scrolled(cursor, offset, len);
+        self
+    }
+
+    pub fn file_row(mut self, cursor: usize) -> Self {
+        let len = self.stage.app.state.files.len();
+        self.stage.app.files.place(cursor, len);
+        self
+    }
+
+    pub fn cell(mut self, column: Column) -> Self {
+        self.stage.app.select_cell(column);
+        self
+    }
+
+    pub fn dragging(mut self, pane: Pane, edge: Option<app::Direction>) -> Self {
+        self.stage.pointer.hold(pane, edge);
+        self
+    }
+
+    pub fn measuring(mut self, files: Vec<String>) -> Self {
+        self.stage.app.mark_measuring(files);
+        self
+    }
+
+    pub fn notice(mut self, text: impl Into<String>) -> Self {
+        self.stage.app.set_notice(text.into());
+        self
+    }
+
+    pub fn elapsed_ms(mut self, ms: u128) -> Self {
+        self.stage.elapsed_ms = ms;
+        self
+    }
+
+    /// Advances the elapsed timer by `delta` milliseconds (for handover arrival checks).
+    pub fn advance_ms(&mut self, delta: u128) {
+        self.stage.elapsed_ms = self.stage.elapsed_ms.saturating_add(delta);
+    }
+
+    /// Synchronizes viewports, runs [`Stage::render`], and returns the buffer paired with [`ui::Drawn`].
+    pub fn render(&mut self, width: u16, height: u16) -> Rendered {
+        let mut terminal =
+            Terminal::new(TestBackend::new(width, height)).expect("the test backend cannot fail");
+        self.stage
+            .render(&mut terminal)
+            .expect("off-screen stage render cannot fail");
+        Rendered {
+            buffer: terminal.backend().buffer().clone(),
+            drawn: self.stage.drawn.clone(),
+        }
+    }
+}
+
+fn buffer_to_text(buffer: &ratatui::buffer::Buffer) -> String {
     let mut rows: Vec<String> = Vec::new();
 
     for y in 0..buffer.area.height {
@@ -42,578 +165,27 @@ fn render_buffer_to_text(buffer: &ratatui::buffer::Buffer) -> String {
     rows.join("\n")
 }
 
-/// Renders one frame to an in-memory ratatui `Buffer` with cell styles intact.
-pub fn render_to_buffer(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-) -> ratatui::buffer::Buffer {
-    render_scrolled(state, layout, width, height, 0, 0)
+/// Renders one frame of `state` and returns it as newline-joined rows with trailing blanks trimmed.
+pub fn render_to_text(state: &State, layout: &Layout, width: u16, height: u16) -> String {
+    Preview::new(state.clone())
+        .layout(layout.clone())
+        .render(width, height)
+        .text()
 }
 
-/// Renders one frame with focus on `focus`.
-pub fn render_focused(
+/// Renders one frame of `state` with the track cursor at `cursor`.
+pub fn render_state(
     state: &State,
     layout: &Layout,
     width: u16,
     height: u16,
-    focus: Focus,
-) -> ratatui::buffer::Buffer {
-    render_view(state, layout, width, height, 0, 0, focus, None)
-}
-
-/// Renders one frame at `row_cursor` and `track_offset`.
-pub fn render_scrolled(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-    row_cursor: usize,
-    track_offset: usize,
-) -> ratatui::buffer::Buffer {
-    render_view(
-        state,
-        layout,
-        width,
-        height,
-        row_cursor,
-        track_offset,
-        Focus::Tracks,
-        None,
-    )
-}
-
-/// Renders one frame with the track at `row_cursor` held by a pointer drag.
-pub fn render_dragged(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-    row_cursor: usize,
-) -> ratatui::buffer::Buffer {
-    render_view(
-        state,
-        layout,
-        width,
-        height,
-        row_cursor,
-        0,
-        Focus::Tracks,
-        Some(ui::DragFeedback::Held(crate::app::Pane::Tracks)),
-    )
-}
-
-/// Renders one frame with the file at `file_cursor` held by a pointer drag.
-pub fn render_file_dragged(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-    file_cursor: usize,
-) -> ratatui::buffer::Buffer {
-    render_file_drag_feedback(
-        state,
-        layout,
-        width,
-        height,
-        file_cursor,
-        ui::DragFeedback::Held(crate::app::Pane::Files),
-    )
-}
-
-pub fn render_file_drag_feedback(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-    file_cursor: usize,
-    dragging: ui::DragFeedback,
-) -> ratatui::buffer::Buffer {
-    render_frame(
-        state,
-        layout,
-        width,
-        height,
-        Frame {
-            focus: Focus::Files,
-            file_cursor,
-            dragging: Some(dragging),
-            ..Frame::bare()
-        },
-    )
-    .0
-}
-
-/// Renders one frame with an active `cell` cursor on `row_cursor`.
-pub fn render_view_with_cell(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-    row_cursor: usize,
-    focus: Focus,
-    cell: Option<crate::layout::Column>,
-) -> ratatui::buffer::Buffer {
-    render_view_cell(
-        state, layout, width, height, row_cursor, 0, focus, None, cell,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn render_view(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-    row_cursor: usize,
-    track_offset: usize,
-    focus: Focus,
-    dragging: Option<ui::DragFeedback>,
-) -> ratatui::buffer::Buffer {
-    render_view_cell(
-        state,
-        layout,
-        width,
-        height,
-        row_cursor,
-        track_offset,
-        focus,
-        dragging,
-        None,
-    )
-}
-
-/// Renders one frame with an active in-place track name prompt.
-pub fn render_prompt(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-    row_cursor: usize,
-    prompt: &crate::app::Prompt,
-) -> ratatui::buffer::Buffer {
-    let mode = crate::app::Mode::Entering(prompt.clone());
-    render_frame(
-        state,
-        layout,
-        width,
-        height,
-        Frame {
-            row_cursor,
-            cell: Some(crate::layout::Column::Name),
-            mode: Some(&mode),
-            ..Frame::view()
-        },
-    )
-    .0
-}
-
-/// Renders one frame with the language match list open.
-pub fn render_typing(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-    row_cursor: usize,
-    typing: &crate::app::Typing,
-) -> ratatui::buffer::Buffer {
-    let mode = crate::app::Mode::Choosing(typing.clone());
-    render_frame(
-        state,
-        layout,
-        width,
-        height,
-        Frame {
-            row_cursor,
-            cell: Some(crate::layout::Column::Language),
-            mode: Some(&mode),
-            ..Frame::view()
-        },
-    )
-    .0
-}
-
-/// Renders one frame with the Open dialog open.
-pub fn render_opening(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-    field: &crate::app::Opening,
-) -> ratatui::buffer::Buffer {
-    let mode = crate::app::Mode::Opening(field.clone());
-    render_frame(
-        state,
-        layout,
-        width,
-        height,
-        Frame {
-            mode: Some(&mode),
-            ..Frame::view()
-        },
-    )
-    .0
-}
-
-/// Renders one frame with the confirmation dialog open.
-pub fn render_confirm(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-    confirm: &crate::app::Confirm,
-) -> ratatui::buffer::Buffer {
-    let mode = crate::app::Mode::Confirming(confirm.clone());
-    render_frame(
-        state,
-        layout,
-        width,
-        height,
-        Frame {
-            mode: Some(&mode),
-            ..Frame::view()
-        },
-    )
-    .0
-}
-
-/// Renders one frame with the Save dialog open.
-pub fn render_saving(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-    field: &crate::app::Saving,
-) -> ratatui::buffer::Buffer {
-    let mode = crate::app::Mode::Saving(field.clone());
-    render_frame(
-        state,
-        layout,
-        width,
-        height,
-        Frame {
-            mode: Some(&mode),
-            ..Frame::view()
-        },
-    )
-    .0
-}
-
-fn render_view_cell(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-    row_cursor: usize,
-    track_offset: usize,
-    focus: Focus,
-    dragging: Option<ui::DragFeedback>,
-    cell: Option<crate::layout::Column>,
-) -> ratatui::buffer::Buffer {
-    render_view_measuring(
-        state,
-        layout,
-        width,
-        height,
-        row_cursor,
-        track_offset,
-        focus,
-        dragging,
-        cell,
-        Vec::new(),
-    )
-}
-
-/// Renders one frame with background size scans active on `measuring` file IDs.
-#[allow(clippy::too_many_arguments)]
-pub fn render_view_measuring(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-    row_cursor: usize,
-    track_offset: usize,
-    focus: Focus,
-    dragging: Option<ui::DragFeedback>,
-    cell: Option<crate::layout::Column>,
-    measuring: Vec<String>,
-) -> ratatui::buffer::Buffer {
-    render_frame(
-        state,
-        layout,
-        width,
-        height,
-        Frame {
-            row_cursor,
-            track_offset,
-            focus,
-            dragging,
-            cell,
-            measuring,
-            ..Frame::view()
-        },
-    )
-    .0
-}
-
-/// Renders one frame with active mux or encode progress in the status bar.
-pub fn render_running(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-    muxing: crate::app::Muxing,
-    encoding: crate::app::Encoding,
-) -> ratatui::buffer::Buffer {
-    render_frame(
-        state,
-        layout,
-        width,
-        height,
-        Frame {
-            muxing,
-            encoding,
-            ..Frame::bare()
-        },
-    )
-    .0
-}
-
-/// Renders one frame and returns both the buffer and interactive pointer spots/scrollbars.
-pub fn render_with_spots(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-) -> (ratatui::buffer::Buffer, ui::Drawn) {
-    said_with_spots(state, layout, width, height, None)
-}
-
-/// Renders one frame at `row_cursor` and `track_offset`, returning the buffer and pointer targets.
-pub fn render_scrolled_with_spots(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-    row_cursor: usize,
-    track_offset: usize,
-) -> (ratatui::buffer::Buffer, ui::Drawn) {
-    render_frame(
-        state,
-        layout,
-        width,
-        height,
-        Frame {
-            row_cursor,
-            track_offset,
-            ..Frame::view()
-        },
-    )
-}
-
-/// Renders one frame in `mode` as text.
-pub fn render_mode_to_text(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-    mode: &crate::app::Mode,
+    cursor: usize,
 ) -> String {
-    let (buffer, _) = render_in_mode(state, layout, width, height, mode);
-
-    render_buffer_to_text(&buffer)
-}
-
-/// Renders one frame in `mode`, returning the buffer and pointer targets.
-pub fn render_in_mode(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-    mode: &crate::app::Mode,
-) -> (ratatui::buffer::Buffer, ui::Drawn) {
-    render_frame(
-        state,
-        layout,
-        width,
-        height,
-        Frame {
-            mode: Some(mode),
-            ..Frame::view()
-        },
-    )
-}
-
-/// Renders one frame in `theme`, with the tracks pane focused and the cursor on `row_cursor`.
-pub fn render_in_theme(
-    state: &State,
-    layout: &Layout,
-    theme: &Theme,
-    width: u16,
-    height: u16,
-    row_cursor: usize,
-) -> ratatui::buffer::Buffer {
-    render_frame(
-        state,
-        layout,
-        width,
-        height,
-        Frame {
-            theme: Some(theme),
-            row_cursor,
-            ..Frame::view()
-        },
-    )
-    .0
-}
-
-/// Renders one frame with an optional status `said` message, returning the buffer and pointer targets.
-pub fn said_with_spots(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-    said: Option<String>,
-) -> (ratatui::buffer::Buffer, ui::Drawn) {
-    render_frame(
-        state,
-        layout,
-        width,
-        height,
-        Frame {
-            said,
-            ..Frame::view()
-        },
-    )
-}
-
-struct Frame<'a> {
-    theme: Option<&'a Theme>,
-    focus: Focus,
-    row_cursor: usize,
-    file_cursor: usize,
-    track_offset: usize,
-    dragging: Option<ui::DragFeedback>,
-    cell: Option<crate::layout::Column>,
-    measuring: Vec<String>,
-    mode: Option<&'a crate::app::Mode>,
-    muxing: crate::app::Muxing,
-    encoding: crate::app::Encoding,
-    said: Option<String>,
-    with_view_defaults: bool,
-}
-
-impl Frame<'_> {
-    fn bare() -> Self {
-        Self {
-            theme: None,
-            focus: Focus::Tracks,
-            row_cursor: 0,
-            file_cursor: 0,
-            track_offset: 0,
-            dragging: None,
-            cell: None,
-            measuring: Vec::new(),
-            mode: None,
-            muxing: crate::app::Muxing::Idle,
-            encoding: crate::app::Encoding::Idle,
-            said: None,
-            with_view_defaults: false,
-        }
-    }
-
-    fn view() -> Self {
-        Self {
-            with_view_defaults: true,
-            ..Self::bare()
-        }
-    }
-}
-
-fn render_frame(
-    state: &State,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-    frame: Frame<'_>,
-) -> (ratatui::buffer::Buffer, ui::Drawn) {
-    let layout = &layout.fitted(state);
-    let mut terminal =
-        Terminal::new(TestBackend::new(width, height)).expect("the test backend cannot fail");
-    let dark = Theme::dark();
-    let theme = frame.theme.unwrap_or(&dark);
-    let browsing = crate::app::Mode::Browsing;
-    let mode = frame.mode.unwrap_or(&browsing);
-    let facts = crate::app::Facts::of(state);
-
-    let (selected, source_file, hints, cell_takes_text) = if frame.with_view_defaults {
-        let cursor_track = crate::app::rows_of(state)
-            .get(frame.row_cursor)
-            .and_then(|row| row.track())
-            .and_then(|at| state.track(at));
-        let selected = cursor_track
-            .map(|track| vec![track.id.clone()])
-            .unwrap_or_default();
-        let source_file = cursor_track.and_then(|track| track.file.as_deref());
-        let hints = crate::keys::hints(&crate::keys::default_keymap())
-            .into_iter()
-            .filter(|(_, actions)| actions != &[crate::app::Action::CycleLog])
-            .map(|(hint, actions)| ui::Hint {
-                age_ms: u128::MAX,
-                key: hint,
-                label: actions[0].label(),
-                available: true,
-                scope: actions[0].scope(),
-                rank: actions[0].rank(),
-                handover: actions.len() == 1 && actions[0].opens_a_surface(),
-                action: (actions.len() == 1).then(|| actions[0]),
-            })
-            .collect();
-        let cell_takes_text =
-            mode.choosing().is_some() || frame.cell == Some(crate::layout::Column::Language);
-        (selected, source_file, hints, cell_takes_text)
-    } else {
-        (Vec::new(), None, Vec::new(), false)
-    };
-
-    let view = View {
-        messages: &[],
-        log: crate::app::Log::Hidden,
-        now_ms: 0,
-        state,
-        facts: &facts,
-        schema: &[],
-        layout,
-        theme,
-        focus: frame.focus,
-        row_cursor: frame.row_cursor,
-        file_cursor: frame.file_cursor,
-        track_offset: frame.track_offset,
-        file_offset: 0,
-        properties_offset: 0,
-        properties_cursor: 0,
-        measuring: frame.measuring,
-        mode,
-        muxing: frame.muxing,
-        encoding: frame.encoding,
-        cell_takes_text,
-        dragging: frame.dragging,
-        elapsed_ms: 0,
-        cell: frame.cell,
-        selected,
-        source_file,
-        notice: frame.said.map(crate::app::Notice::Info),
-        interrupt_armed: false,
-        hints,
-    };
-
-    let mut drawn = ui::Drawn::default();
-    terminal
-        .draw(|frame| drawn = ui::render(frame, &view))
-        .expect("drawing cannot fail");
-
-    (terminal.backend().buffer().clone(), drawn)
+    Preview::new(state.clone())
+        .layout(layout.clone())
+        .row(cursor)
+        .render(width, height)
+        .text()
 }
 
 /// Renders the full frame and every track's unclipped properties for `--inspect`.
@@ -643,9 +215,14 @@ pub fn inspect(state: &State, layout: &Layout, width: u16, mode: crate::theme::M
         .saturating_add(stacked_editor)
         .saturating_add(2)
         .saturating_add(frame_layout.tracks_header.height())
-        .saturating_add(crate::app::rows_of(state).len() as u16)
+        .saturating_add(app::rows_of(state).len() as u16)
         .saturating_add(2);
-    let mut out = vec![render_to_text(state, &frame_layout, width, frame_height)];
+    let top = Preview::new(state.clone())
+        .layout(frame_layout)
+        .theme(theme)
+        .render(width, frame_height)
+        .text();
+    let mut out = vec![top];
 
     for (index, track) in state.tracks.iter().enumerate() {
         let heading = format!("── {index}: {} ", state.describe_track(track));
@@ -671,7 +248,7 @@ pub fn inspect(state: &State, layout: &Layout, width: u16, mode: crate::theme::M
 
 /// Displayed row occupied by `state.tracks[track]`.
 pub fn row_for_track(state: &State, track: usize) -> Option<usize> {
-    crate::app::rows_of(state)
+    app::rows_of(state)
         .iter()
         .position(|row| row.track() == Some(crate::model::TrackIndex(track)))
 }
@@ -709,4 +286,33 @@ pub fn sample_state() -> State {
         }"#,
     )
     .expect("the sample state should be valid")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_diagnostic_helpers_render_sample_and_inspect_all_themes() {
+        let state = sample_state();
+        let layout = Layout::default();
+
+        let text = render_to_text(&state, &layout, 100, 24);
+        assert!(text.contains("Tracks (7 · 1 chapter · 2 tags)"));
+        assert!(text.contains("Show.S01E01.part1.mkv"));
+
+        let row = row_for_track(&state, 2).expect("track 2 row");
+        let focused = render_state(&state, &layout, 100, 24, row);
+        assert!(focused.contains("Surround 5.1"));
+
+        for mode in [
+            crate::theme::Mode::Dark,
+            crate::theme::Mode::Light,
+            crate::theme::Mode::Plain,
+        ] {
+            let inspected = inspect(&state, &layout, 100, mode);
+            assert!(inspected.contains("── 0: video"));
+            assert!(inspected.contains("Surround"));
+        }
+    }
 }

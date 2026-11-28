@@ -205,6 +205,12 @@ impl Pointer {
         self.held.is_some()
     }
 
+    /// Sets an active row drag state directly for off-screen rendering.
+    pub fn hold(&mut self, pane: Pane, edge: Option<Direction>) {
+        self.held = Some(pane);
+        self.edge = edge;
+    }
+
     /// The pane holding a dragged row and any autoscroll edge it is requesting.
     pub fn drag_request(&self) -> Option<(Pane, Option<Direction>)> {
         self.held.map(|pane| (pane, self.edge))
