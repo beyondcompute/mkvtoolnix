@@ -42,41 +42,31 @@ struct IncompleteInput {
   FileExtent extent;
 };
 
+template <typename Fn>
+void
+eachSourceFile(Merge::MuxConfig const &config,
+               Fn const &visit) {
+  std::function<void(Merge::SourceFile const &)> inspect = [&](auto const &file) {
+    visit(file);
+    for (auto const &part : file.m_additionalParts)
+      inspect(*part);
+    for (auto const &appended : file.m_appendedFiles)
+      inspect(*appended);
+  };
+  for (auto const &file : config.m_files)
+    inspect(*file);
+}
+
 QList<IncompleteInput>
 incompleteInputs(Merge::MuxConfig const &config) {
   QList<IncompleteInput> inputs;
-  std::function<void(Merge::SourceFile const &)> inspect = [&](auto const &file) {
+  eachSourceFile(config, [&](Merge::SourceFile const &file) {
     auto extent = measureExtent(file.m_fileName);
     if (extent.isIncomplete())
       inputs.push_back({file.m_fileName, extent});
-
-    for (auto const &part : file.m_additionalParts)
-      inspect(*part);
-    for (auto const &appended : file.m_appendedFiles)
-      inspect(*appended);
-  };
-  for (auto const &file : config.m_files)
-    inspect(*file);
+  });
 
   return inputs;
-}
-
-QStringList
-missingInputs(Merge::MuxConfig const &config) {
-  QStringList missing;
-  std::function<void(Merge::SourceFile const &)> inspect = [&](auto const &file) {
-    if (measureExtent(file.m_fileName).completeness() == FileExtent::Completeness::Missing)
-      missing.push_back(file.m_fileName);
-
-    for (auto const &part : file.m_additionalParts)
-      inspect(*part);
-    for (auto const &appended : file.m_appendedFiles)
-      inspect(*appended);
-  };
-  for (auto const &file : config.m_files)
-    inspect(*file);
-
-  return missing;
 }
 
 QString
@@ -141,29 +131,23 @@ processLine(QString const &rawLine,
 
 }
 
-QString
-missingMuxInputMessage(Merge::MuxConfig const &config) {
-  auto missing = missingInputs(config);
-  if (missing.isEmpty())
-    return {};
+MuxInputCheck
+inspectMuxInputs(Merge::MuxConfig const &config) {
+  QStringList missingMessages;
+  QStringList incompleteMessages;
 
-  QStringList messages;
-  for (auto const &path : missing)
-    messages << QY("Input file '%1' does not exist.").arg(path);
-  return messages.join(u' ');
-}
+  eachSourceFile(config, [&](Merge::SourceFile const &file) {
+    auto extent = measureExtent(file.m_fileName);
+    if (extent.completeness() == FileExtent::Completeness::Missing)
+      missingMessages << QY("Input file '%1' does not exist.").arg(file.m_fileName);
+    else if (extent.isIncomplete())
+      incompleteMessages << describeIncompleteInput({file.m_fileName, extent});
+  });
 
-QString
-incompleteMuxInputMessage(Merge::MuxConfig const &config) {
-  auto inputs = incompleteInputs(config);
-  if (inputs.isEmpty())
-    return {};
+  if (!incompleteMessages.isEmpty())
+    incompleteMessages << QY("Confirm recovery of incomplete inputs before starting the mux.");
 
-  QStringList messages;
-  for (auto const &input : inputs)
-    messages << describeIncompleteInput(input);
-  messages << QY("Confirm recovery of incomplete inputs before starting the mux.");
-  return messages.join(u' ');
+  return {missingMessages.join(u' '), incompleteMessages.join(u' ')};
 }
 
 MuxOutcome

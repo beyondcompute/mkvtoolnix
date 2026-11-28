@@ -65,8 +65,13 @@ settings.
 With `persistMetadata: true`, saving copies edited chapter and tag files used
 by metadata rows into a directory beside the project and writes those paths
 into the `.mtxcfg` file so saved projects do not rely on a temporary directory.
-Keep that metadata directory beside the project file when reopening it. Other
-metadata paths remain external references.
+Reused managed assets already living in a metadata directory beside the target
+are verified readable before overwriting the target, and previously published
+project metadata directories are retained on ordinary saves so overwriting one
+`.mtxcfg` never invalidates another open project session (whereas `jobs.remove`
+still prunes queue-owned metadata directories once no remaining job references
+them). Keep that metadata directory beside the project file when reopening it.
+Other metadata paths remain external references.
 
 Muxes and size scans run off the dispatch thread (reporting `muxing` or
 `measuring` in state) so other requests remain responsive. On Unix, aborting

@@ -79,8 +79,17 @@ saveWithMetadata(Merge::MuxConfigPtr const &config,
   for (auto const &path : editedPaths) {
     // Reuse edited metadata that already lives inside a persistent metadata
     // directory next to this project file instead of cloning and orphaning it.
-    if (referencedMetadataDirs(QStringList{path}, parentDir).isEmpty())
+    if (referencedMetadataDirs(QStringList{path}, parentDir).isEmpty()) {
       pathsToCopy.insert(path);
+      continue;
+    }
+
+    // Reused managed assets can be deleted externally (or across sessions);
+    // verify the file is readable before overwriting the target project.
+    QFileInfo info{path};
+    QFile reused{path};
+    if (!info.isFile() || !reused.open(QIODevice::ReadOnly))
+      throw Util::ProcessX{to_utf8(QY("The metadata file '%1' is missing or unreadable.").arg(path))};
   }
 
   if (pathsToCopy.isEmpty()) {
@@ -181,42 +190,6 @@ referencedMetadataDirs(Merge::MuxConfig const &config,
     walk(walk, *file);
 
   return referencedMetadataDirs(paths, parentDir);
-}
-
-QSet<QString>
-referencedBySiblingConfigs(QSet<QString> const &candidates,
-                           QString const &parentDir,
-                           QString const &excludingConfigPath) {
-  if (candidates.isEmpty())
-    return {};
-
-  auto normalizedFile = [](QString const &path) {
-    auto info = QFileInfo{path};
-    auto canonical = info.canonicalFilePath();
-    return QDir::fromNativeSeparators(canonical.isEmpty() ? QDir::cleanPath(info.absoluteFilePath()) : canonical);
-  };
-
-  auto excluded = normalizedFile(excludingConfigPath);
-  QSet<QString> used;
-  auto const entries = QDir{parentDir}.entryInfoList(QStringList{Q("*.mtxcfg")}, QDir::Files | QDir::Hidden);
-
-  for (auto const &entry : entries) {
-    if (normalizedFile(entry.absoluteFilePath()) == excluded)
-      continue;
-
-    QFile file{entry.absoluteFilePath()};
-    if (!file.open(QIODevice::ReadOnly))
-      return candidates;
-
-    auto bytes = file.readAll();
-    for (auto const &candidate : candidates) {
-      auto leaf = QFileInfo{candidate}.fileName().toUtf8();
-      if (!leaf.isEmpty() && bytes.contains(leaf))
-        used.insert(candidate);
-    }
-  }
-
-  return used;
 }
 
 void

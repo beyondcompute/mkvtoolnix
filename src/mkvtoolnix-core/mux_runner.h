@@ -67,8 +67,12 @@ struct MuxCallbacks {
   std::function<bool()>                        stopping;
 };
 
-QString missingMuxInputMessage(Merge::MuxConfig const &config);
-QString incompleteMuxInputMessage(Merge::MuxConfig const &config);
+struct MuxInputCheck {
+  QString missingMessage;
+  QString incompleteMessage;
+};
+
+MuxInputCheck inspectMuxInputs(Merge::MuxConfig const &config);
 
 // Writes the configuration to a temporary options file and runs
 // "mkvmerge --gui-mode @file", exactly as MuxJob::start() does, reporting

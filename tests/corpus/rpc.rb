@@ -3999,7 +3999,7 @@ scenario "a Matroska file with EBML Void before Segment is recognized with compl
          "expected declaredSize (#{file['declaredSize']}) == size (#{file['size']})")
 end
 
-scenario "repeated persistMetadata saves and jobs.remove clean up obsolete metadata directories" do |c, tmp_dir|
+scenario "persistMetadata saves retain published directories while jobs.remove cleans queue directories" do |c, tmp_dir|
   scratch = File.join(tmp_dir, "scratch")
   FileUtils.mkdir_p(scratch)
   chapters = write_chapters_xml(File.join(scratch, "chapters.xml"))
@@ -4012,20 +4012,20 @@ scenario "repeated persistMetadata saves and jobs.remove clean up obsolete metad
 
   saved = File.join(tmp_dir, "project.mtxcfg")
   c.result("merge.save", "path" => saved, "persistMetadata" => true)
-  first_dirs = Dir.glob(File.join(tmp_dir, "mkvtoolnix-metadata-*"))
+  first_dirs = Dir.glob(File.join(tmp_dir, "mkvtoolnix-metadata-*")).sort
   expect(first_dirs.size == 1, "expected 1 metadata dir after first save, got #{first_dirs.inspect}")
 
   c.result("merge.save", "path" => saved, "persistMetadata" => true)
-  second_dirs = Dir.glob(File.join(tmp_dir, "mkvtoolnix-metadata-*"))
-  expect(second_dirs.size == 1, "expected 1 metadata dir after second save, got #{second_dirs.inspect}")
-  expect(second_dirs != first_dirs, "expected second save to replace obsolete metadata dir")
+  second_dirs = Dir.glob(File.join(tmp_dir, "mkvtoolnix-metadata-*")).sort
+  expect(second_dirs.size == 2, "expected prior metadata dir to be retained on ordinary save, got #{second_dirs.inspect}")
+  expect(first_dirs.all? { |d| second_dirs.include?(d) }, "expected first metadata dir to remain on disk")
 
-  # Reopening and resaving the same project must reuse the existing metadata dir without orphaning another.
+  # Reopening and resaving the same project must reuse the existing readable metadata dir without cloning another.
   c.result("merge.open", "path" => saved)
   c.result("merge.save", "path" => saved, "persistMetadata" => true)
-  resaved_dirs = Dir.glob(File.join(tmp_dir, "mkvtoolnix-metadata-*"))
+  resaved_dirs = Dir.glob(File.join(tmp_dir, "mkvtoolnix-metadata-*")).sort
   expect(resaved_dirs == second_dirs,
-         "reopen+resave orphaned metadata dir: #{resaved_dirs.inspect} vs #{second_dirs.inspect}")
+         "reopen+resave created unexpected metadata dir: #{resaved_dirs.inspect} vs #{second_dirs.inspect}")
 
   job1 = c.result("jobs.add")
   job2 = c.result("jobs.add")
@@ -5195,11 +5195,16 @@ scenario "sibling mtxcfg preserves shared metadata dir and encoded tracks persis
   expect(audio && chap_row, "expected audio and chapters rows")
 
   c.result("merge.replaceMetadata", "track" => chap_row["id"], "path" => chapters)
-  # Install tags directly on audio's track row via a tagged source if present, or verify sibling save preservation first.
   proj_a = File.join(tmp_dir, "a.mtxcfg")
   proj_b = File.join(tmp_dir, "b.mtxcfg")
   c.result("merge.save", "path" => proj_a, "persistMetadata" => true)
+  opened_a = c.result("merge.open", "path" => proj_a)
+  chap_a = opened_a["tracks"].find { |t| t["type"] == "chapters" }
   c.result("merge.save", "path" => proj_b, "persistMetadata" => true)
+  opened_b_before = c.result("merge.open", "path" => proj_b)
+  chap_b_before = opened_b_before["tracks"].find { |t| t["type"] == "chapters" }
+  expect(chap_a && chap_b_before && chap_a["replacement"] == chap_b_before["replacement"],
+         "expected proj_a and proj_b to share exact managed chapter path before overwriting proj_a")
 
   # Overwrite proj_a from a clean session with no metadata overrides; proj_b's metadata dir must survive!
   c.result("merge.new", "paths" => [wav])
@@ -5229,6 +5234,76 @@ scenario "sibling mtxcfg preserves shared metadata dir and encoded tracks persis
   expect(re_audio && File.file?(re_audio["tags"]),
          "encoded audio track kept ephemeral scratch tag path after save: #{re_audio.inspect}")
   expect(!s_after_close["tracks"].empty?, "expected encoded track to remain after closing original")
+end
+
+scenario "overwriting saved project in process 1 preserves open chapter edit in process 2 and missing reused assets refuse cleanly" do |c1, tmp_dir|
+  scratch = File.join(tmp_dir, "scratch")
+  elsewhere = File.join(tmp_dir, "elsewhere")
+  FileUtils.mkdir_p(scratch)
+  FileUtils.mkdir_p(elsewhere)
+  chapters = write_chapters_xml(File.join(scratch, "chapters.xml"))
+  expected_chapters = File.read(chapters)
+  src_mkv = bare_mkv(tmp_dir, "src.mkv", 2, ["--chapters", chapters])
+  wav = write_wav(File.join(tmp_dir, "plain.wav"), 4_800)
+
+  s1 = c1.result("merge.new", "paths" => [src_mkv])
+  chap_row = s1["tracks"].find { |t| t["type"] == "chapters" }
+  expect(chap_row, "expected chapters row")
+  c1.result("merge.replaceMetadata", "track" => chap_row["id"], "path" => chapters)
+
+  proj_a = File.join(tmp_dir, "a.mtxcfg")
+  c1.result("merge.save", "path" => proj_a, "persistMetadata" => true)
+  FileUtils.rm_rf(scratch)
+
+  c2 = start_client(tmp_dir, "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(tmp_dir, "prefs2.ini"))
+  begin
+    opened2 = c2.result("merge.open", "path" => proj_a)
+    chap2 = opened2["tracks"].find { |t| t["type"] == "chapters" }
+    expect(chap2 && chap2["overridden"] && File.file?(chap2["replacement"]),
+           "process 2 did not load managed chapter asset: #{chap2.inspect}")
+
+    # Process 1 overwrites proj_a with a clean project containing no overrides.
+    c1.result("merge.new", "paths" => [wav])
+    c1.result("merge.save", "path" => proj_a, "persistMetadata" => true)
+
+    # Process 2 saves both beside proj_a and in another directory; both must succeed and preserve chapter text.
+    proj_beside = File.join(tmp_dir, "beside.mtxcfg")
+    proj_other = File.join(elsewhere, "other.mtxcfg")
+    c2.result("merge.save", "path" => proj_beside, "persistMetadata" => true)
+    c2.result("merge.save", "path" => proj_other, "persistMetadata" => true)
+
+    for saved_copy in [proj_beside, proj_other]
+      re = c2.result("merge.open", "path" => saved_copy)
+      rc = re["tracks"].find { |t| t["type"] == "chapters" }
+      expect(rc && rc["overridden"] && File.file?(rc["replacement"]),
+             "missing replacement after reopening #{saved_copy}: #{rc.inspect}")
+      expect(File.read(rc["replacement"]) == expected_chapters,
+             "chapter contents drifted in #{saved_copy}")
+    end
+
+    # Removing a managed chapter file before saving over an existing target refuses cleanly without altering target bytes.
+    c2.result("merge.open", "path" => proj_beside)
+    missing_asset = c2.result("merge.state")["tracks"].find { |t| t["type"] == "chapters" }["replacement"]
+    expect(File.file?(missing_asset), "expected managed chapter asset before deletion")
+    File.delete(missing_asset)
+
+    sentinel_bytes = "{\"sentinel\":\"unchanged\"}\n".b
+    File.binwrite(proj_other, sentinel_bytes)
+    same_dir_target = File.join(tmp_dir, "target_same_dir.mtxcfg")
+    File.binwrite(same_dir_target, sentinel_bytes)
+
+    refused_same = c2.call("merge.save", "path" => same_dir_target, "persistMetadata" => true)
+    expect(refused_same["error"], "expected missing reused asset refusal in same directory")
+    expect(File.binread(same_dir_target) == sentinel_bytes,
+           "failed save altered existing same-dir target bytes")
+
+    refused_other = c2.call("merge.save", "path" => proj_other, "persistMetadata" => true)
+    expect(refused_other["error"], "expected missing reused asset refusal in other directory")
+    expect(File.binread(proj_other) == sentinel_bytes,
+           "failed save altered existing other-dir target bytes")
+  ensure
+    c2&.close
+  end
 end
 
 puts

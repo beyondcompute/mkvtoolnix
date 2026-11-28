@@ -1066,30 +1066,10 @@ Server::dispatch(Rpc::Request const &request) {
 
     try {
       if (command->persistMetadata) {
-        auto parentDir = QFileInfo{path}.absolutePath();
-        QSet<QString> oldMetadataDirs;
-        if (QFileInfo{path}.isFile()) {
-          try {
-            if (auto oldConfig = Merge::MuxConfig::loadSettings(path); oldConfig)
-              oldMetadataDirs = referencedMetadataDirs(*oldConfig, parentDir);
-          } catch (...) {
-          }
-        }
-
-        QSet<QString> savedMetadataDirs;
-        saveWithMetadata(m_session.config, path, [&path, &parentDir, &savedMetadataDirs](auto const &snapshot) {
+        saveWithMetadata(m_session.config, path, [&path](auto const &snapshot) {
           snapshot->save(path);
-          savedMetadataDirs = referencedMetadataDirs(*snapshot, parentDir);
         });
         m_session.config->m_configFileName = path;
-
-        if (!oldMetadataDirs.isEmpty()) {
-          auto stillReferenced = savedMetadataDirs;
-          stillReferenced.unite(referencedMetadataDirs(*m_session.config, parentDir));
-          stillReferenced.unite(referencedMetadataDirs(m_session.undo.metadataPaths(), parentDir));
-          stillReferenced.unite(referencedBySiblingConfigs(oldMetadataDirs, parentDir, path));
-          removeUnreferencedMetadataDirs(oldMetadataDirs, stillReferenced);
-        }
       } else
         m_session.config->save(path);
     } catch (std::exception const &ex) {
@@ -2233,11 +2213,11 @@ Server::dispatch(Rpc::Request const &request) {
   if (auto const *command = std::get_if<Rpc::Run>(&request)) {
     auto overwrite = command->overwrite;
     auto allowIncomplete = command->allowIncomplete;
-    if (auto missing = missingMuxInputMessage(*m_session.config); !missing.isEmpty())
-      return DispatchResult::error(RpcError::IdentifyFailed, missing);
-    if (!allowIncomplete)
-      if (auto message = incompleteMuxInputMessage(*m_session.config); !message.isEmpty())
-        return DispatchResult::error(RpcError::IncompleteInput, message);
+    auto inputCheck = inspectMuxInputs(*m_session.config);
+    if (!inputCheck.missingMessage.isEmpty())
+      return DispatchResult::error(RpcError::IdentifyFailed, inputCheck.missingMessage);
+    if (!allowIncomplete && !inputCheck.incompleteMessage.isEmpty())
+      return DispatchResult::error(RpcError::IncompleteInput, inputCheck.incompleteMessage);
 
     // Started rather than performed. A mux is minutes; a reply that took
     // minutes would stall every other request behind it, since the dispatch
