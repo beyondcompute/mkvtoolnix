@@ -196,44 +196,64 @@ impl Notice {
     }
 }
 
+/// Progress percentage and pacing clock for an active background job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunProgress {
+    pub percent: Option<u8>,
+    pub pace: crate::pace::Pace,
+}
+
+impl RunProgress {
+    pub fn started(percent: Option<u8>) -> Self {
+        let mut pace = crate::pace::Pace::started();
+        pace.observe(percent);
+        Self { percent, pace }
+    }
+
+    pub fn at(mut self, percent: Option<u8>) -> Self {
+        self.percent = percent;
+        self.pace.observe(percent);
+        self
+    }
+
+    pub fn remaining(self) -> Option<std::time::Duration> {
+        self.pace.remaining()
+    }
+}
+
 /// Progress and pacing state of an active `mkvmerge` mux.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Muxing {
     #[default]
     Idle,
-    Running {
-        percent: Option<u8>,
-        pace: crate::pace::Pace,
-    },
+    Running(RunProgress),
 }
 
 impl Muxing {
     pub fn running(self) -> bool {
-        matches!(self, Self::Running { .. })
+        matches!(self, Self::Running(_))
     }
 
     pub fn percent(self) -> Option<u8> {
         match self {
-            Self::Running { percent, .. } => percent,
+            Self::Running(progress) => progress.percent,
             Self::Idle => None,
         }
     }
 
     pub fn remaining(self) -> Option<std::time::Duration> {
         match self {
-            Self::Running { pace, .. } => pace.remaining(),
+            Self::Running(progress) => progress.remaining(),
             Self::Idle => None,
         }
     }
 
     /// Updates progress while preserving the mux's start timestamp in `Pace`.
     pub fn at(self, percent: Option<u8>) -> Self {
-        let mut pace = match self {
-            Self::Running { pace, .. } => pace,
-            Self::Idle => crate::pace::Pace::started(),
-        };
-        pace.observe(percent);
-        Self::Running { percent, pace }
+        Self::Running(match self {
+            Self::Running(progress) => progress.at(percent),
+            Self::Idle => RunProgress::started(percent),
+        })
     }
 }
 

@@ -172,14 +172,18 @@ if cfg["pid_file"]:
 
 def send(obj):
     body = json.dumps(obj).encode("utf-8")
-    sys.stdout.buffer.write(f"Content-Length: {{len(body)}}\r\n\r\n".encode("ascii") + body)
-    sys.stdout.buffer.flush()
+    with send_lock:
+        sys.stdout.buffer.write(f"Content-Length: {{len(body)}}\r\n\r\n".encode("ascii") + body)
+        sys.stdout.buffer.flush()
 
+send_lock = threading.Lock()
 abort_evt = threading.Event()
+finished_evt = threading.Event()
+refused_evt = threading.Event()
 
 def worker(output_path):
     mode = open(cfg["mode_file"]).read().strip() if cfg["mode_file"] else "wait_eof"
-    if (mode.startswith("gate_") or mode == "immediate_ok") and mode != "gate_failed" and cfg["template_wav"]:
+    if (mode.startswith("gate_") or mode == "immediate_ok") and mode not in ("gate_failed", "gate_abort_disconnect") and cfg["template_wav"]:
         os.makedirs(os.path.dirname(output_path), exist_ok=True)
         shutil.copyfile(cfg["template_wav"], output_path)
     if cfg["started_flag"]:
@@ -187,6 +191,10 @@ def worker(output_path):
     send({{"jsonrpc": "2.0", "method": "encode.progress", "params": {{"percent": 15 if mode == "wait_eof" else 50}}}})
     if mode == "wait_eof":
         abort_evt.wait(30.0)
+        return
+    if mode == "gate_late_abort_refusal_first":
+        refused_evt.wait(5.0)
+        send({{"jsonrpc": "2.0", "method": "encode.finished", "params": {{"status": "ok"}}}})
         return
     if mode.startswith("gate_") and cfg["release_flag"]:
         while not os.path.exists(cfg["release_flag"]) and not abort_evt.is_set():
@@ -203,6 +211,7 @@ def worker(output_path):
         send({{"jsonrpc": "2.0", "method": "encode.finished", "params": {{"status": "failed", "error": "injected encode failure"}}}})
         return
     send({{"jsonrpc": "2.0", "method": "encode.finished", "params": {{"status": "ok"}}}})
+    finished_evt.set()
 
 while True:
     headers = {{}}
@@ -230,12 +239,25 @@ while True:
         send({{"jsonrpc": "2.0", "id": rid, "result": {{"channels": 2, "bitrate": 1536000, "durationMs": 2000}}}})
     elif method == "encode.run":
         abort_evt.clear()
+        finished_evt.clear()
+        refused_evt.clear()
         if cfg["started_flag"] and os.path.exists(cfg["started_flag"]):
             os.remove(cfg["started_flag"])
         output_path = params["output"]
         send({{"jsonrpc": "2.0", "id": rid, "result": {{"started": True}}}})
         threading.Thread(target=worker, args=(output_path,), daemon=True).start()
     elif method == "encode.abort":
+        mode = open(cfg["mode_file"]).read().strip() if cfg["mode_file"] else ""
+        if mode == "gate_abort_disconnect":
+            os._exit(137)
+        if mode == "gate_late_abort_finished_first":
+            finished_evt.wait(5.0)
+            send({{"jsonrpc": "2.0", "id": rid, "error": {{"code": -32011, "message": "nothing is running"}}}})
+            continue
+        if mode == "gate_late_abort_refusal_first":
+            send({{"jsonrpc": "2.0", "id": rid, "error": {{"code": -32011, "message": "nothing is running"}}}})
+            refused_evt.set()
+            continue
         abort_evt.set()
         send({{"jsonrpc": "2.0", "id": rid, "result": {{"stopping": True}}}})
         if not cfg["mode_file"]:

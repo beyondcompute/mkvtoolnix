@@ -55,7 +55,7 @@ pub(super) enum ActiveEncode {
     Idle,
     Running {
         pending: Pending,
-        progress: Encoding,
+        progress: super::RunProgress,
     },
 }
 
@@ -64,41 +64,34 @@ pub(super) enum ActiveEncode {
 pub enum Encoding {
     #[default]
     Idle,
-    Running {
-        percent: Option<u8>,
-        pace: crate::pace::Pace,
-    },
+    Running(super::RunProgress),
 }
 
 impl Encoding {
     pub fn running(self) -> bool {
-        matches!(self, Self::Running { .. })
+        matches!(self, Self::Running(_))
     }
 
     pub fn percent(self) -> Option<u8> {
         match self {
-            Self::Running { percent, .. } => percent,
+            Self::Running(progress) => progress.percent,
             Self::Idle => None,
         }
     }
 
     pub fn remaining(self) -> Option<std::time::Duration> {
         match self {
-            Self::Running { pace, .. } => pace.remaining(),
+            Self::Running(progress) => progress.remaining(),
             Self::Idle => None,
         }
     }
 
     /// Updates progress while preserving the run's start timestamp in `Pace`.
     pub fn at(self, percent: Option<u8>) -> Self {
-        let mut pace = match self {
-            Self::Running { pace, .. } => pace,
-            Self::Idle => crate::pace::Pace::started(),
-        };
-
-        pace.observe(percent);
-
-        Self::Running { percent, pace }
+        Self::Running(match self {
+            Self::Running(progress) => progress.at(percent),
+            Self::Idle => super::RunProgress::started(percent),
+        })
     }
 }
 
@@ -581,7 +574,7 @@ impl App {
     pub fn encode_progress(&self) -> Encoding {
         match &self.active_encode {
             ActiveEncode::Idle => Encoding::Idle,
-            ActiveEncode::Running { progress, .. } => *progress,
+            ActiveEncode::Running { progress, .. } => Encoding::Running(*progress),
         }
     }
 
@@ -599,7 +592,7 @@ impl App {
                 output,
                 in_fallback_dir,
             },
-            progress: Encoding::Idle.at(None),
+            progress: super::RunProgress::started(None),
         };
     }
 
@@ -1216,10 +1209,10 @@ mod tests {
     #[test]
     fn a_progress_report_is_what_makes_the_decision() {
         // The wiring, which nothing checked: `Pace::observe` was correct and `Encoding::at` did not call it, so the estimate would never have appeared at all.
-        let watched = Encoding::Running {
+        let watched = Encoding::Running(super::super::RunProgress {
             percent: Some(4),
             pace: crate::pace::Pace::began_ms_ago(4_000),
-        };
+        });
 
         assert_eq!(
             watched.remaining(),
@@ -1240,19 +1233,17 @@ mod tests {
         let started = Encoding::Idle.at(Some(5));
         let later = started.at(Some(50));
 
-        let (Encoding::Running { pace: first, .. }, Encoding::Running { pace: second, .. }) =
-            (started, later)
-        else {
+        let (Encoding::Running(first), Encoding::Running(second)) = (started, later) else {
             panic!("both should be running");
         };
 
-        assert_eq!(first, second, "the clock restarted mid-run");
+        assert_eq!(first.pace, second.pace, "the clock restarted mid-run");
 
         // And a finished run that starts again gets a new one, or the second encode would be estimated from the first one's start.
-        let (Encoding::Running { pace: fresh, .. }, _) = (Encoding::Idle.at(Some(5)), ()) else {
+        let (Encoding::Running(fresh), _) = (Encoding::Idle.at(Some(5)), ()) else {
             panic!("should be running");
         };
-        assert_ne!(fresh.elapsed_ms(), u128::MAX, "a new run has its own clock");
+        assert_ne!(fresh.pace.elapsed_ms(), u128::MAX, "a new run has its own clock");
     }
 
     #[test]

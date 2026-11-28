@@ -375,3 +375,102 @@ fn abort_inflight_encode_then_start_second_encode_succeeds() {
         "original should be unticked after replacement installs"
     );
 }
+
+#[test]
+fn late_abort_refusal_installs_completed_encode_in_both_orders_and_disconnect_clears_busy() {
+    for mode in [
+        "gate_late_abort_finished_first",
+        "gate_late_abort_refusal_first",
+    ] {
+        let Some(mut h) = Harness::setup(&["Solo.wav"]) else {
+            return;
+        };
+        let orig_id = h.stage.app.state.tracks[0].id.clone();
+
+        h.start_gated(mode);
+        let expected_output = h
+            .stage
+            .app
+            .pending_encode()
+            .expect("pending job before abort")
+            .output
+            .clone();
+        if mode == "gate_late_abort_finished_first" {
+            h.release();
+        }
+        // User presses Stop just as the sidecar finishes/publishes -> -32011 refusal.
+        h.act(Action::Encode);
+        h.settle(mode);
+
+        assert_eq!(h.stage.app.encode_progress(), Encoding::Idle);
+        assert!(h.stage.app.pending_encode().is_none());
+        assert!(
+            std::path::Path::new(&expected_output).is_file(),
+            "{mode}: published file missing at {expected_output}"
+        );
+
+        let replacements: Vec<_> = h
+            .stage
+            .app
+            .state
+            .tracks
+            .iter()
+            .filter(|t| h.stage.app.made_from(&t.id) == Some(orig_id.as_str()))
+            .collect();
+        assert_eq!(
+            replacements.len(),
+            1,
+            "{mode}: expected exactly one replacement track (message={:?})",
+            h.stage.app.message()
+        );
+        assert!(replacements[0].copy, "{mode}: replacement must be ticked");
+        assert!(
+            !h.stage
+                .app
+                .state
+                .tracks
+                .iter()
+                .find(|t| t.id == orig_id)
+                .unwrap()
+                .copy,
+            "{mode}: original must be unticked"
+        );
+
+        // Single Undo removes the replacement and re-enables the original track cleanly.
+        h.act(Action::Undo);
+        assert!(
+            h.stage
+                .app
+                .state
+                .tracks
+                .iter()
+                .find(|t| t.id == orig_id)
+                .is_some_and(|t| t.copy),
+            "{mode}: undo should re-tick original"
+        );
+        assert_eq!(h.stage.app.state.tracks.len(), 1);
+    }
+
+    // Genuine disconnect during abort clears busy state cleanly and keeps the original track.
+    let Some(mut h) = Harness::setup(&["Solo.wav"]) else {
+        return;
+    };
+    let orig_id = h.stage.app.state.tracks[0].id.clone();
+    h.start_gated("gate_abort_disconnect");
+    h.act(Action::Encode);
+    assert_eq!(h.stage.app.encode_progress(), Encoding::Idle);
+    assert!(h.stage.app.pending_encode().is_none());
+    assert!(
+        h.stage
+            .app
+            .state
+            .tracks
+            .iter()
+            .find(|t| t.id == orig_id)
+            .is_some_and(|t| t.copy),
+        "disconnect on abort must keep original ticked"
+    );
+    let copy_before = h.stage.app.state.tracks[0].copy;
+    h.act(Action::ToggleCopy);
+    assert_ne!(h.stage.app.state.tracks[0].copy, copy_before);
+}

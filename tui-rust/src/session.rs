@@ -171,15 +171,27 @@ pub fn apply(
             }
         }
 
-        Request::AbortEncode => match encoder.as_mut() {
-            Some(encoder) => encoder.ask(wire::AbortEncode {}).map(|_| None).inspect_err(|_| {
-                application.finish_encode();
-            }),
-            None => {
-                application.finish_encode();
-                Ok(None)
+        Request::AbortEncode => {
+            let aborted = encoder.as_mut().map(|enc| enc.ask(wire::AbortEncode {}));
+            match aborted {
+                None => {
+                    application.finish_encode();
+                    Ok(None)
+                }
+                Some(Ok(_)) => Ok(None),
+                // Late Stop after publication/finishing: keep the pending job so the
+                // in-flight `encode.finished` notification settles and installs it.
+                Some(Err(CallError::Rpc(ref err))) if err.code == -32011 => Ok(None),
+                Some(Err(CallError::Rpc(err))) => Err(CallError::Rpc(err)),
+                Some(Err(error)) => {
+                    drain_encoder(client, encoder, application);
+                    if application.pending_encode().is_some() {
+                        application.finish_encode();
+                    }
+                    Err(error)
+                }
             }
-        },
+        }
 
         Request::ProbeSource { track } => match encoder
             .as_mut()
@@ -218,7 +230,6 @@ pub fn apply(
                     Ok(None)
                 }
                 Err(error) => {
-                    application.finish_encode();
                     note = Some(app::Notice::Alert(format!(
                         "the encoder could not inspect that track: {}",
                         error.user_message()

@@ -585,10 +585,10 @@ mod tests {
             &layout,
             120,
             20,
-            crate::app::Muxing::Running {
+            crate::app::Muxing::Running(crate::app::RunProgress {
                 percent: Some(20),
                 pace: paced(),
-            },
+            }),
             crate::app::Encoding::Idle,
         );
 
@@ -598,10 +598,10 @@ mod tests {
             "the mux estimate is not its bar's accent"
         );
 
-        let encoding = crate::app::Encoding::Running {
+        let encoding = crate::app::Encoding::Running(crate::app::RunProgress {
             percent: Some(20),
             pace: paced(),
-        };
+        });
         let bar = crate::preview::render_running(
             &state,
             &layout,
@@ -1011,10 +1011,7 @@ mod tests {
             let view = super::super::View {
                 notice: Some(crate::app::Notice::Info(prompt.to_owned())),
                 interrupt_armed,
-                muxing: crate::app::Muxing::Running {
-                    percent: Some(25),
-                    pace: crate::pace::Pace::started(),
-                },
+                muxing: crate::app::Muxing::Running(crate::app::RunProgress::started(Some(25))),
                 encoding,
                 ..super::super::View::test_default(s, &facts, &layout, &theme, &browsing)
             };
@@ -1029,10 +1026,7 @@ mod tests {
             (0..90).map(|x| buf[(x, 0)].symbol()).collect::<String>()
         };
 
-        let encoding = crate::app::Encoding::Running {
-            percent: Some(15),
-            pace: crate::pace::Pace::started(),
-        };
+        let encoding = crate::app::Encoding::Running(crate::app::RunProgress::started(Some(15)));
         // Armed Ctrl+C prompt surfaces over encoding bar; unarmed stale message stays hidden.
         assert!(render_row0(&state, encoding, true).contains("Ctrl+C again"));
         let hidden = render_row0(&state, encoding, false);
