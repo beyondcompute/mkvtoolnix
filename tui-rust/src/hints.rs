@@ -11,7 +11,12 @@ pub fn bar_hints(
 ) -> Vec<ui::Hint> {
     keys::hints(keymap)
         .into_iter()
-        .map(|(hint, actions)| {
+        .filter_map(|(hint, actions)| {
+            if hint == "f/t/p/d" && application.cell_takes_text() {
+                since.remove(hint);
+                return None;
+            }
+
             let (label, available) = hint_state(application, keymap, hint, &actions);
 
             let scope = actions
@@ -36,7 +41,7 @@ pub fn bar_hints(
                 && !(actions[0] == app::Action::Encode
                     && application.activity() == app::Activity::Encoding);
 
-            ui::Hint {
+            Some(ui::Hint {
                 key: hint,
                 label,
                 available,
@@ -45,7 +50,7 @@ pub fn bar_hints(
                 rank,
                 handover: opens_surface,
                 action: (actions.len() == 1).then(|| actions[0]),
-            }
+            })
         })
         .collect()
 }
@@ -572,5 +577,43 @@ mod tests {
             }],
         );
         assert_eq!(bar_entry(&application, "space"), Some(("copy", false)));
+    }
+
+    #[test]
+    fn language_cell_hides_focus_hint() {
+        let mut application = app::App::new(preview::sample_state());
+        application.set_editable_columns(vec![
+            crate::layout::Column::Copy,
+            crate::layout::Column::Language,
+        ]);
+        let keymap = keys::default_keymap();
+        let bar_entry = |app: &app::App, target_key: &str| {
+            bar_hints(app, &keymap, &mut std::collections::HashMap::new(), 0)
+                .into_iter()
+                .find(|h| h.key == target_key)
+                .map(|h| (h.label, h.available))
+        };
+
+        // Outside the `lang` cell: `f/t/p/d focus` is shown.
+        assert_eq!(bar_entry(&application, "f/t/p/d"), Some(("focus", true)));
+        assert_eq!(bar_entry(&application, "tab"), None);
+
+        // Idle on `lang`: hide `f/t/p/d` rather than showing a false key or swapping to `tab`.
+        application.select_cell(crate::layout::Column::Language);
+        assert!(application.cell_takes_text());
+        assert_eq!(bar_entry(&application, "f/t/p/d"), None);
+        assert_eq!(bar_entry(&application, "tab"), None);
+
+        // Popup open on `lang`: the focus hint stays hidden.
+        application.type_into_cell(
+            String::new(),
+            vec![model::Language {
+                tag: "de".to_owned(),
+                name: "German".to_owned(),
+                common: true,
+            }],
+        );
+        assert_eq!(bar_entry(&application, "f/t/p/d"), None);
+        assert_eq!(bar_entry(&application, "tab"), None);
     }
 }

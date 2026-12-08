@@ -81,8 +81,9 @@ pub fn default_keymap() -> Vec<Binding> {
             Some("pgup/dn"),
         ),
         plain(KeyCode::PageDown, Action::ScrollPage(Direction::Down), None),
-        // The `"f/t/p/d"` hint hangs on `Tab` so `shadowed_by_typing` keeps it lit
-        // while a text cell is active (since `Tab` still cycles focus).
+        // Advertised as `"f/t/p/d"` (on `Tab` for `CyclePane` grouping and availability);
+        // `hints::bar_hints` hides it while `cell_takes_text()` is true so `f`/`t`/`p`/`d`
+        // are not advertised while those letters type into a language query.
         plain(
             KeyCode::Tab,
             Action::CyclePane(Direction::Down),
