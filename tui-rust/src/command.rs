@@ -121,6 +121,13 @@ pub enum Request {
         allow_incomplete: bool,
     },
     Abort,
+    ExtractSubtitle {
+        track: String,
+        path: String,
+        overwrite: bool,
+        add_after: bool,
+    },
+    AbortExtract,
     /// Set one property across one or more tracks.
     SetTrack {
         tracks: Vec<String>,
@@ -164,6 +171,8 @@ impl Request {
             | Self::SetGlobal { .. }
             | Self::Mux { .. }
             | Self::Abort
+            | Self::ExtractSubtitle { .. }
+            | Self::AbortExtract
             | Self::SetTrack { .. } => false,
         }
     }

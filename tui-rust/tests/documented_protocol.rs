@@ -93,7 +93,14 @@ fn sent() -> Vec<(&'static str, &'static str, Value)> {
 
     let mut items = vec![
         entry!("Hello", wire::Hello, wire::Hello { check_mkvmerge: true }),
-        entry!("AddFiles", wire::AddFiles, wire::AddFiles { paths: vec!["a.mkv".to_owned()] }),
+        entry!(
+            "AddFiles",
+            wire::AddFiles,
+            wire::AddFiles {
+                paths: vec!["a.mkv".to_owned()],
+                select: Some(false),
+            }
+        ),
         entry!(
             "AddAttachments",
             wire::AddAttachments,
@@ -194,6 +201,15 @@ fn sent() -> Vec<(&'static str, &'static str, Value)> {
             wire::SetGlobal { key: "destination".to_owned(), value: "o.mkv".to_owned() }
         ),
         entry!("Run", wire::Run, wire::Run { overwrite: false, allow_incomplete: true }),
+        entry!(
+            "ExtractSubtitle",
+            wire::ExtractSubtitle,
+            wire::ExtractSubtitle {
+                track: "t2".to_owned(),
+                path: "out.srt".to_owned(),
+                overwrite: false,
+            }
+        ),
         entry!("Languages<'_>", wire::Languages, wire::Languages { query: "ger", limit: 40 }),
         entry!("ChaptersOf", wire::ChaptersOf, wire::ChaptersOf { file: "f0".to_owned() }),
         entry!(
@@ -251,6 +267,7 @@ fn sent() -> Vec<(&'static str, &'static str, Value)> {
         Undo,
         Redo,
         Abort,
+        AbortExtract,
         Measure,
         FileTypes,
         TrackSchema,

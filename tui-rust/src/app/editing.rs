@@ -547,6 +547,7 @@ impl App {
             | Action::EditColumn
             | Action::CoverArt
             | Action::Encode
+            | Action::Extract
             | Action::Mux => self.commit_typing(),
             _ => None,
         }

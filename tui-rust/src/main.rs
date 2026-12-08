@@ -207,6 +207,10 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         .map_err(|e| describe(&client, e))?;
     greeting.check_core()?;
     let supports_cover_art = greeting.capabilities.iter().any(|name| name == "coverArt");
+    let supports_extract_subtitle = greeting
+        .capabilities
+        .iter()
+        .any(|name| name == "extractSubtitle");
 
     let (state, opening_directory): (State, Option<String>) = if options.files.is_empty() {
         let state = client
@@ -260,6 +264,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         !options.no_measure,
         scratch,
         supports_cover_art,
+        supports_extract_subtitle,
     );
     outcome.map(|()| None)
 }

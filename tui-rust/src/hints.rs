@@ -39,7 +39,10 @@ pub fn bar_hints(
             let opens_surface = actions.len() == 1
                 && actions[0].opens_a_surface()
                 && !(actions[0] == app::Action::Encode
-                    && application.activity() == app::Activity::Encoding);
+                    && matches!(
+                        application.activity(),
+                        app::Activity::Encoding | app::Activity::Extracting
+                    ));
 
             Some(ui::Hint {
                 key: hint,

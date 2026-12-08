@@ -389,6 +389,23 @@ pub fn configuration_name(path: &str) -> String {
     }
 }
 
+/// Whether `path` has a supported text-subtitle extension (`srt`, `ass`, `ssa`, `vtt`, `usf`).
+pub fn is_subtitle_file(path: &str) -> bool {
+    Path::new(path).extension().is_some_and(|extension| {
+        ["srt", "ass", "ssa", "vtt", "usf"]
+            .iter()
+            .any(|known| extension.eq_ignore_ascii_case(known))
+    })
+}
+
+/// Appends `.{default_ext}` unless `path` already ends with a supported text-subtitle extension.
+pub fn subtitle_name(path: &str, default_ext: &str) -> String {
+    match is_subtitle_file(path) {
+        true => path.to_owned(),
+        false => format!("{path}.{default_ext}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

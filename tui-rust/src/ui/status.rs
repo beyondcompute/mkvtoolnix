@@ -56,6 +56,7 @@ enum Banner<'a> {
     Alert(&'a str),
     Notice(&'a str),
     Muxing,
+    Extracting,
     Encoding,
     LastPosted(&'a crate::app::Message),
     None,
@@ -71,6 +72,8 @@ impl<'a> Banner<'a> {
             Self::Alert(text)
         } else if view.state.muxing {
             Self::Muxing
+        } else if view.state.extracting || view.extracting.running() {
+            Self::Extracting
         } else if view.encoding.running() {
             Self::Encoding
         } else if let Some(crate::app::Notice::Info(text)) = &view.notice {
@@ -107,6 +110,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
         Banner::Alert(text) => Some(banner_line(text, area.width, view.theme.alert_notice())),
         Banner::Notice(text) => Some(banner_line(text, area.width, view.theme.notice())),
         Banner::Muxing => Some(progress_row(view, area.width, rows == 1)),
+        Banner::Extracting => Some(extracting_row(view, area.width, rows == 1)),
         Banner::Encoding => Some(encoding_row(
             view,
             area.width,
@@ -297,13 +301,32 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
 }
 
 fn progress_row(view: &View, width: u16, single_row: bool) -> Line<'static> {
-    let percent = view.muxing.percent().unwrap_or(0).min(100);
-    let label = format!(" muxing {percent:>3}%  ");
+    status_progress_row(view, width, single_row, view.muxing, "muxing", "  m stop")
+}
 
-    let left = view.muxing.remaining();
-    let estimate = written_estimate(left);
+fn extracting_row(view: &View, width: u16, single_row: bool) -> Line<'static> {
+    status_progress_row(
+        view,
+        width,
+        single_row,
+        view.extracting,
+        "extracting",
+        "  e stop",
+    )
+}
 
-    let stop = "  m stop";
+fn status_progress_row(
+    view: &View,
+    width: u16,
+    single_row: bool,
+    progress: crate::app::Muxing,
+    verb: &str,
+    stop: &str,
+) -> Line<'static> {
+    let percent = progress.percent().unwrap_or(0).min(100);
+    let label = format!(" {verb} {percent:>3}%  ");
+
+    let estimate = written_estimate(progress.remaining());
     let log = if single_row
         && !view.messages.is_empty()
         && !matches!(view.log, crate::app::Log::Viewer { .. })
@@ -331,7 +354,7 @@ fn progress_row(view: &View, width: u16, single_row: bool) -> Line<'static> {
             unfilled_bg,
         ),
         Span::styled(estimate, view.theme.accent()),
-        Span::styled(stop, view.theme.dim()),
+        Span::styled(stop.to_owned(), view.theme.dim()),
         Span::styled(log, view.theme.dim()),
     ])
 }

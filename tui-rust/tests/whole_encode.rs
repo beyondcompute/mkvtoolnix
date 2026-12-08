@@ -116,6 +116,7 @@ impl Harness {
         let state: State = core
             .ask(mtx_tui::wire::AddFiles {
                 paths: vec![source.to_string_lossy().into_owned()],
+                select: None,
             })
             .ok()?;
 

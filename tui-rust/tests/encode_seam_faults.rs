@@ -186,6 +186,7 @@ fn removing_target_via_undo_or_close_during_inflight_encode_recovers_cleanly() {
         .core
         .ask(wire::AddFiles {
             paths: vec![file_b.to_string_lossy().into_owned()],
+            select: None,
         })
         .expect("add FileB");
     h.stage.app.adopt(added);

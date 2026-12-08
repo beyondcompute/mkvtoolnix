@@ -123,7 +123,21 @@ pub struct WholeState {}
 #[derive(Serialize)]
 pub struct AddFiles {
     pub paths: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub select: Option<bool>,
 }
+
+/// Extracts a text subtitle track to `path` (`merge.extractSubtitle`).
+#[derive(Serialize)]
+pub struct ExtractSubtitle {
+    pub track: String,
+    pub path: String,
+    pub overwrite: bool,
+}
+
+/// Stops an active subtitle extraction (`merge.abortExtract`).
+#[derive(Serialize)]
+pub struct AbortExtract {}
 
 #[derive(Serialize)]
 pub struct InstallEncodedTrack<'a> {
@@ -597,6 +611,33 @@ pub struct Measured {
     pub file: String,
 }
 
+/// Subtitle extraction progress notification (`merge.extractProgress`).
+#[derive(Debug, Deserialize)]
+pub struct ExtractProgress {
+    #[serde(default)]
+    pub percent: Option<i64>,
+}
+
+/// Subtitle extraction diagnostic output (`merge.extractLine`).
+#[derive(Debug, Deserialize)]
+pub struct ExtractLine {
+    pub text: String,
+    pub kind: String,
+}
+
+/// Subtitle extraction completion payload (`merge.extractFinished`).
+#[derive(Debug, Deserialize)]
+pub struct ExtractFinished {
+    #[serde(default)]
+    pub status: Outcome,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub warnings: u64,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
 // ---------------------------------------------------------------------------
 // The table
 // ---------------------------------------------------------------------------
@@ -670,6 +711,8 @@ methods! {
     SetGlobal       => "merge.set",          StateReply;
     Run             => "merge.run",          StateReply;
     Abort           => "merge.abort",        StateReply;
+    ExtractSubtitle => "merge.extractSubtitle", StateReply;
+    AbortExtract    => "merge.abortExtract", StateReply;
     Measure         => "merge.measure",      Acknowledged;
 
     Probe           => "encode.probe",       Ffmpeg;
@@ -684,6 +727,9 @@ notes! {
     Line     => "merge.line";
     Finished => "merge.finished";
     Measured => "merge.measured";
+    ExtractProgress => "merge.extractProgress";
+    ExtractLine     => "merge.extractLine";
+    ExtractFinished => "merge.extractFinished";
     EncodeProgress => "encode.progress";
     EncodeFinished => "encode.finished";
 }

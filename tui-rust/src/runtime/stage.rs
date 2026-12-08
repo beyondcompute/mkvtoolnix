@@ -162,6 +162,7 @@ impl Stage {
             measuring: self.app.spinning(),
             mode: self.app.mode(),
             muxing: self.app.muxing(),
+            extracting: self.app.extracting(),
             encoding: self.app.encode_progress(),
             cell_takes_text: self.app.cell_takes_text(),
             dragging,

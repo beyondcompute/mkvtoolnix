@@ -716,3 +716,93 @@ fn a_file_can_be_appended_onto_the_one_above_it() {
         );
     });
 }
+
+#[test]
+fn subtitle_extraction_and_unselected_add_work_end_to_end() {
+    let Some(mkvmerge) = common::mkvmerge_binary() else {
+        return;
+    };
+    with_core!(client, scratch, {
+        let sub_in = scratch.join("input.srt");
+        std::fs::write(&sub_in, "1\n00:00:01,000 --> 00:00:02,000\nExtracted line\n\n")
+            .expect("write input srt");
+        let audio = generate_inputs(scratch, &["Show.eng.wav"]);
+        let source = scratch.join("Show.mkv");
+        let built = std::process::Command::new(&mkvmerge)
+            .args([
+                "-q",
+                "-o",
+                source.to_str().unwrap(),
+                audio[0].as_str(),
+                "--language",
+                "0:eng",
+                sub_in.to_str().unwrap(),
+            ])
+            .status()
+            .expect("run mkvmerge");
+        assert!(built.success(), "mkvmerge fixture build failed: {built:?}");
+
+        let state: State = serde_json::from_value(
+            client
+                .call("merge.addFiles", json!({ "paths": [source.to_str().unwrap()] }))
+                .expect("adding mkv"),
+        )
+        .expect("state");
+
+        let mut app = App::new(state);
+        app.learn_extract_subtitle(true);
+        app.set_viewport(8, 8, 8, 8);
+        let sub_row = app
+            .state
+            .tracks
+            .iter()
+            .position(|t| t.kind == "subtitles")
+            .expect("subtitle row");
+        app.tracks.move_to(sub_row, app.rows().len(), 8);
+
+        let mut encoder = None;
+        let mut reordering = None;
+        assert_eq!(app.act(Action::Encode), None);
+        assert!(app.saving().is_some_and(|s| s.is_extract_subtitle()));
+
+        // Select `Extract & add` (`Tab` -> `Tab` -> `Right` -> `Enter`).
+        app.key_in_saving(crossterm::event::KeyCode::Tab, crossterm::event::KeyModifiers::NONE);
+        app.key_in_saving(crossterm::event::KeyCode::Tab, crossterm::event::KeyModifiers::NONE);
+        app.key_in_saving(crossterm::event::KeyCode::Right, crossterm::event::KeyModifiers::NONE);
+        let request = app
+            .key_in_saving(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::NONE)
+            .expect("extract request");
+
+        let expected_out = scratch.join("Show.en.srt");
+        assert!(
+            matches!(&request, Request::ExtractSubtitle { path, add_after: true, overwrite: false, .. } if path == expected_out.to_str().unwrap()),
+            "unexpected extract request: {request:?}"
+        );
+
+        mtx_tui::session::apply(&mut client, &mut encoder, &mut app, request, &mut reordering);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while app.activity() == mtx_tui::app::Activity::Extracting {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for subtitle extraction"
+            );
+            let _ = mtx_tui::session::drain_notifications(&mut client, &mut app);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        let extracted = std::fs::read_to_string(&expected_out).expect("extracted srt written");
+        assert!(extracted.contains("Extracted line"), "{extracted:?}");
+        assert_eq!(app.state.files.len(), 2, "extracted subtitle should be added");
+        let added_track = app
+            .state
+            .tracks
+            .iter()
+            .find(|t| t.file.as_deref() == Some(app.state.files[1].id.as_str()))
+            .expect("added subtitle track");
+        assert!(!added_track.copy, "added subtitle should start unselected");
+
+        mtx_tui::session::apply(&mut client, &mut encoder, &mut app, Request::Undo, &mut reordering);
+        assert_eq!(app.state.files.len(), 1, "one undo removes added subtitle");
+    });
+}

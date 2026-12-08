@@ -70,7 +70,7 @@ fn sections_for() -> (Section, Section, Section, Section) {
     for (action, label) in [
         (Action::View, None),
         (Action::CoverArt, None),
-        (Action::Encode, None),
+        (Action::Encode, Some("encode / extract")),
         (Action::ClearCell, Some("clear / remove")),
     ] {
         push(&mut tracks, action, label);

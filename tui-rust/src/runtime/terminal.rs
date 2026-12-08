@@ -211,6 +211,7 @@ pub fn interactive(
     measure: bool,
     scratch: &Path,
     supports_cover_art: bool,
+    supports_extract_subtitle: bool,
 ) -> Result<(), String> {
     use crossterm::event;
     use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
@@ -255,6 +256,7 @@ pub fn interactive(
     let mut application = app::App::starting_from(state, opening_directory);
 
     application.learn_cover_art(supports_cover_art);
+    application.learn_extract_subtitle(supports_extract_subtitle);
     application.learn_encoders(encoders);
     application.learn_desktop(crate::viewer::desktop());
     if !signals::requested() {

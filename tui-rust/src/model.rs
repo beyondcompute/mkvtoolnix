@@ -32,6 +32,9 @@ pub struct State {
     /// Whether a mux job is currently running in the core.
     #[serde(default)]
     pub muxing: bool,
+    /// Whether a subtitle extraction is currently running in the core.
+    #[serde(default)]
+    pub extracting: bool,
     #[serde(default)]
     pub undo: Reversible,
     #[serde(default)]
@@ -971,6 +974,69 @@ impl Track {
             self.kind.as_str(),
             "video" | "audio" | "subtitles" | "buttons"
         )
+    }
+
+    /// File extension (`srt`, `ass`, `ssa`, `vtt`, `usf`) when this row is an
+    /// extractable text subtitle track from a container; `None` for appended rows,
+    /// standalone subtitle files, and bitmap subtitle tracks.
+    pub fn extractable_subtitle_extension(&self, files: &[File]) -> Option<&'static str> {
+        let stream = self.stream()?;
+        if self.kind != "subtitles" || stream.appended() {
+            return None;
+        }
+        let parent = self
+            .file
+            .as_deref()
+            .and_then(|file_id| files.iter().find(|file| file.id == file_id))?;
+        if matches!(
+            parent.container.as_str(),
+            "SRT subtitles"
+                | "SSA/ASS subtitles"
+                | "USF subtitles"
+                | "WebVTT subtitles"
+                | "MicroDVD"
+        ) {
+            return None;
+        }
+
+        if let Some(codec_id) = self.properties.get("codec_id").and_then(|v| v.as_str()) {
+            match codec_id.trim().to_ascii_uppercase().as_str() {
+                "S_TEXT/UTF8" | "S_TEXT/ASCII" => return Some("srt"),
+                "S_TEXT/SSA" => return Some("ssa"),
+                "S_TEXT/ASS" => return Some("ass"),
+                "S_TEXT/WEBVTT" => return Some("vtt"),
+                "S_TEXT/USF" => return Some("usf"),
+                _ => {}
+            }
+        }
+
+        match stream.0.codec.as_str() {
+            "SubRip/SRT" | "Timed Text" => Some("srt"),
+            "SubStationAlpha" => Some("ass"),
+            "WebVTT" => Some("vtt"),
+            "UniversalSubtitleFormat" => Some("usf"),
+            _ => None,
+        }
+    }
+
+    /// Suggested `<stem>.<lang>.<ext>` filename (omitting `.<lang>` when empty or `und`).
+    pub fn default_subtitle_filename(&self, files: &[File], ext: &str) -> String {
+        let stem = self
+            .file
+            .as_deref()
+            .and_then(|file_id| files.iter().find(|file| file.id == file_id))
+            .and_then(|file| std::path::Path::new(&file.file_name).file_stem())
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("subtitle");
+        let lang = self
+            .stream()
+            .map(|stream| stream.language().trim())
+            .filter(|lang| !lang.is_empty() && !lang.eq_ignore_ascii_case("und"));
+        match lang {
+            Some(lang) => format!("{stem}.{lang}.{ext}"),
+            None => format!("{stem}.{ext}"),
+        }
     }
 
     /// Key-value technical facts for the Properties pane.
@@ -2239,5 +2305,40 @@ mod tests {
             state.tags_of(&state.tracks[0]),
             vec![("Title".to_owned(), "Edited Title".to_owned())]
         );
+    }
+
+    #[test]
+    fn extractable_subtitle_extension_and_default_filename() {
+        let state: State = serde_json::from_str(
+            r#"{
+                "files":[
+                    {"id":"f0","fileName":"/movies/Show (2024).mkv","container":"Matroska"},
+                    {"id":"f1","fileName":"/movies/sub.srt","container":"SRT subtitles"},
+                    {"id":"f2","fileName":"/movies/Clip.mp4","container":"MP4/QuickTime"}
+                ],
+                "tracks":[
+                    {"id":"s0","type":"subtitles","file":"f0","codec":"SubRip/SRT","language":"en","properties":{"codec_id":"S_TEXT/UTF8"}},
+                    {"id":"s1","type":"subtitles","file":"f0","codec":"SubStationAlpha","language":"und","properties":{"codec_id":"S_TEXT/SSA"}},
+                    {"id":"s2","type":"subtitles","file":"f0","codec":"HDMV PGS","language":"en","properties":{"codec_id":"S_HDMV/PGS"}},
+                    {"id":"s3","type":"subtitles","file":"f0","codec":"SubRip/SRT","language":"fr","appended":true,"properties":{"codec_id":"S_TEXT/UTF8"}},
+                    {"id":"s4","type":"subtitles","file":"f1","codec":"SubRip/SRT","language":"en"},
+                    {"id":"s5","type":"subtitles","file":"f2","codec":"Timed Text","language":"ja"}
+                ]
+            }"#,
+        )
+        .expect("state");
+
+        assert_eq!(state.tracks[0].extractable_subtitle_extension(&state.files), Some("srt"));
+        assert_eq!(state.tracks[0].default_subtitle_filename(&state.files, "srt"), "Show (2024).en.srt");
+
+        assert_eq!(state.tracks[1].extractable_subtitle_extension(&state.files), Some("ssa"));
+        assert_eq!(state.tracks[1].default_subtitle_filename(&state.files, "ssa"), "Show (2024).ssa");
+
+        assert_eq!(state.tracks[2].extractable_subtitle_extension(&state.files), None);
+        assert_eq!(state.tracks[3].extractable_subtitle_extension(&state.files), None);
+        assert_eq!(state.tracks[4].extractable_subtitle_extension(&state.files), None);
+
+        assert_eq!(state.tracks[5].extractable_subtitle_extension(&state.files), Some("srt"));
+        assert_eq!(state.tracks[5].default_subtitle_filename(&state.files, "srt"), "Clip.ja.srt");
     }
 }

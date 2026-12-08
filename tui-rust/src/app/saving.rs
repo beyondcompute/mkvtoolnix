@@ -52,10 +52,14 @@ impl DirectoryName {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum SavingPurpose {
     Configuration,
     Destination,
+    ExtractSubtitle {
+        track: String,
+        extension: &'static str,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +67,7 @@ pub(super) enum SavingTarget {
     Parent,
     Entry(usize),
     Save,
+    ExtractAndAdd,
     NewDirectory,
     CreateDirectory,
 }
@@ -70,6 +75,17 @@ pub(super) enum SavingTarget {
 impl Saving {
     pub fn is_destination(&self) -> bool {
         self.purpose == SavingPurpose::Destination
+    }
+
+    pub fn is_extract_subtitle(&self) -> bool {
+        matches!(self.purpose, SavingPurpose::ExtractSubtitle { .. })
+    }
+
+    pub fn extract_track(&self) -> Option<&str> {
+        match &self.purpose {
+            SavingPurpose::ExtractSubtitle { track, .. } => Some(track),
+            _ => None,
+        }
     }
 
     pub fn directory(&self) -> &str {
@@ -120,8 +136,19 @@ impl Saving {
         self.list_rows()
     }
 
+    pub fn extract_and_add_at(&self) -> Option<usize> {
+        (self.is_extract_subtitle() && self.creating.is_none()).then(|| self.save_at() + 1)
+    }
+
     pub fn new_directory_at(&self) -> Option<usize> {
-        (self.is_destination() && self.creating.is_none()).then(|| self.save_at() + 1)
+        if self.creating.is_some() {
+            return None;
+        }
+        match self.purpose {
+            SavingPurpose::Destination => Some(self.save_at() + 1),
+            SavingPurpose::ExtractSubtitle { .. } => Some(self.save_at() + 2),
+            SavingPurpose::Configuration => None,
+        }
     }
 
     pub fn can_save(&self) -> bool {
@@ -165,6 +192,7 @@ impl Saving {
                 None => SavingTarget::Parent,
                 Some(listed) => SavingTarget::Entry(listed),
             },
+            Spot::Button(1) if self.is_extract_subtitle() => SavingTarget::ExtractAndAdd,
             Spot::Button(_) => SavingTarget::NewDirectory,
         }
     }
@@ -187,7 +215,7 @@ impl Saving {
             return;
         }
 
-        if self.purpose == SavingPurpose::Configuration && std::path::is_separator(character) {
+        if !self.is_destination() && std::path::is_separator(character) {
             self.spot = Spot::Field;
             return;
         }
@@ -233,8 +261,8 @@ impl Saving {
 
     fn sync_from_field(&mut self) {
         let value = self.field.as_str().to_owned();
-        match self.purpose {
-            SavingPurpose::Configuration => self.name = value,
+        match &self.purpose {
+            SavingPurpose::Configuration | SavingPurpose::ExtractSubtitle { .. } => self.name = value,
             SavingPurpose::Destination => {
                 let (directory, name) = value.rfind(std::path::is_separator).map_or_else(
                     || (String::new(), value.clone()),
@@ -249,8 +277,8 @@ impl Saving {
     }
 
     fn sync_to_field(&mut self) {
-        let value = match self.purpose {
-            SavingPurpose::Configuration => self.name.clone(),
+        let value = match &self.purpose {
+            SavingPurpose::Configuration | SavingPurpose::ExtractSubtitle { .. } => self.name.clone(),
             SavingPurpose::Destination => format!("{}{}", self.directory, self.name),
         };
         self.field.set(value);
@@ -321,7 +349,7 @@ impl Saving {
             true => self.name.clone(),
             false => String::new(),
         };
-        let purpose = self.purpose;
+        let purpose = self.purpose.clone();
         let query = if prefix.starts_with('.') {
             format!("{directory}.")
         } else {
@@ -339,6 +367,7 @@ impl Saving {
                 let worth_replacing = match purpose {
                     SavingPurpose::Configuration => crate::paths::is_configuration(&entry.name),
                     SavingPurpose::Destination => crate::paths::is_output_container(&entry.name),
+                    SavingPurpose::ExtractSubtitle { .. } => crate::paths::is_subtitle_file(&entry.name),
                 };
                 worth_replacing && crate::paths::starts_with_prefix(&entry.name, &prefix)
             },
@@ -430,7 +459,10 @@ impl Saving {
 
     fn begin_creating_directory(&mut self) -> bool {
         self.validation_error = None;
-        if self.creating.is_some() || !self.is_destination() || self.directory_error.is_some() {
+        if self.creating.is_some()
+            || !(self.is_destination() || self.is_extract_subtitle())
+            || self.directory_error.is_some()
+        {
             return false;
         }
         self.creating = Some(DirectoryName {
@@ -450,10 +482,12 @@ impl Saving {
     pub(super) fn actions(&self) -> usize {
         if self.creating.is_some() {
             1
-        } else if self.is_destination() {
-            2
         } else {
-            1
+            match self.purpose {
+                SavingPurpose::Configuration => 1,
+                SavingPurpose::Destination => 2,
+                SavingPurpose::ExtractSubtitle { .. } => 3,
+            }
         }
     }
 
@@ -495,7 +529,7 @@ impl SavingAction {
     pub(super) fn available(self, field: &Saving) -> bool {
         let creating = field.creating.is_some();
         match self {
-            Self::NewDirectory => field.is_destination() && !creating,
+            Self::NewDirectory => (field.is_destination() || field.is_extract_subtitle()) && !creating,
             Self::Page(_) | Self::Upwards => !creating,
             Self::Clear => creating,
             _ => true,
@@ -656,6 +690,42 @@ impl App {
         self.mode = Mode::Saving(field);
     }
 
+    pub(super) fn begin_extract_subtitle(&mut self, track_id: String, extension: &'static str) {
+        let Some(track) = self.state.tracks.iter().find(|track| track.id == track_id) else {
+            return;
+        };
+        let directory = self
+            .state
+            .source_of(track)
+            .and_then(|file| std::path::Path::new(&file.file_name).parent())
+            .and_then(|parent| {
+                (!parent.as_os_str().is_empty())
+                    .then(|| crate::paths::absolutize(&crate::paths::with_separator(parent)))
+            })
+            .or_else(|| self.opened_in.clone())
+            .unwrap_or_else(crate::paths::current_directory);
+        let name = track.default_subtitle_filename(&self.state.files, extension);
+
+        let mut field = Saving {
+            purpose: SavingPurpose::ExtractSubtitle {
+                track: track_id,
+                extension,
+            },
+            directory,
+            field: TextField::with_value(name.clone()),
+            name,
+            matches: Vec::new(),
+            truncated: false,
+            directory_error: None,
+            validation_error: None,
+            creating: None,
+            typed: false,
+            spot: Spot::Field,
+        };
+        field.relist();
+        self.mode = Mode::Saving(field);
+    }
+
     pub fn saving(&self) -> Option<&Saving> {
         self.mode.saving()
     }
@@ -781,7 +851,8 @@ impl App {
 
     fn activate_saving(&mut self) -> Option<Request> {
         match self.mode.saving()?.target() {
-            SavingTarget::Save => self.commit_saving(),
+            SavingTarget::Save => self.commit_saving(false),
+            SavingTarget::ExtractAndAdd => self.commit_saving(true),
             SavingTarget::NewDirectory => {
                 self.open_new_directory();
                 None
@@ -808,13 +879,35 @@ impl App {
                 field.name = entry.name;
                 field.sync_to_field();
                 field.spot = Spot::Field;
-                self.commit_saving()
+                self.commit_saving(false)
             }
         }
     }
 
-    fn commit_saving(&mut self) -> Option<Request> {
-        let (destination, path) = {
+    fn matches_open_source(files: &[crate::model::File], candidate: &str) -> bool {
+        let abs_candidate = crate::paths::absolutize(candidate);
+        let canon_candidate = std::fs::canonicalize(&abs_candidate).ok();
+        files.iter().any(|file| {
+            let abs_source = crate::paths::absolutize(&file.file_name);
+            if abs_candidate == abs_source {
+                return true;
+            }
+            match (&canon_candidate, std::fs::canonicalize(&abs_source).ok()) {
+                (Some(left), Some(right)) => *left == right,
+                _ => false,
+            }
+        })
+    }
+
+    fn commit_saving(&mut self, add_after: bool) -> Option<Request> {
+        enum ResolvedSave {
+            Destination(String),
+            Configuration(String),
+            Extract { track: String, path: String },
+        }
+
+        let resolved = {
+            let files = &self.state.files;
             let Mode::Saving(field) = &mut self.mode else {
                 return None;
             };
@@ -824,29 +917,53 @@ impl App {
                 return None;
             }
             if !field.can_save() {
-                field.validation_error = Some(match field.is_destination() {
-                    true => "give the output a file name".to_owned(),
-                    false => "give the configuration a file name".to_owned(),
+                field.validation_error = Some(match field.purpose {
+                    SavingPurpose::Destination => "give the output a file name".to_owned(),
+                    SavingPurpose::Configuration => "give the configuration a file name".to_owned(),
+                    SavingPurpose::ExtractSubtitle { .. } => "give the subtitle a file name".to_owned(),
                 });
                 return None;
             }
 
-            let destination = field.is_destination();
             let directory = crate::paths::absolutize(field.listing());
             let raw_path = std::path::Path::new(&directory)
                 .join(field.name().trim())
                 .to_string_lossy()
                 .into_owned();
-            let path = match destination {
-                true => raw_path,
-                false => crate::paths::configuration_name(&raw_path),
-            };
 
-            if std::path::Path::new(&path).is_dir() {
-                field.validation_error = Some("that name is a directory".to_owned());
-                return None;
+            match &field.purpose {
+                SavingPurpose::Destination => {
+                    if std::path::Path::new(&raw_path).is_dir() {
+                        field.validation_error = Some("that name is a directory".to_owned());
+                        return None;
+                    }
+                    ResolvedSave::Destination(raw_path)
+                }
+                SavingPurpose::Configuration => {
+                    let path = crate::paths::configuration_name(&raw_path);
+                    if std::path::Path::new(&path).is_dir() {
+                        field.validation_error = Some("that name is a directory".to_owned());
+                        return None;
+                    }
+                    ResolvedSave::Configuration(path)
+                }
+                SavingPurpose::ExtractSubtitle { track, extension } => {
+                    let path = crate::paths::subtitle_name(&raw_path, extension);
+                    if std::path::Path::new(&path).is_dir() {
+                        field.validation_error = Some("that name is a directory".to_owned());
+                        return None;
+                    }
+                    if Self::matches_open_source(files, &path) {
+                        field.validation_error =
+                            Some("that path is an open source file".to_owned());
+                        return None;
+                    }
+                    ResolvedSave::Extract {
+                        track: track.clone(),
+                        path,
+                    }
+                }
             }
-            (destination, path)
         };
 
         self.remember_saving();
@@ -855,35 +972,65 @@ impl App {
             _ => unreachable!(),
         };
 
-        let then = match destination {
-            true => {
+        let (confirm_path, question, initial_then, overwrite_then) = match resolved {
+            ResolvedSave::Destination(path) => {
                 if path == self.state.global.destination {
                     return None;
                 }
-                Request::SetGlobal {
+                let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
+                let req = Request::SetGlobal {
                     key: "destination".to_owned(),
                     value: path.clone(),
-                }
+                };
+                (
+                    path,
+                    format!("{name} already exists — overwrite it when muxing?"),
+                    req.clone(),
+                    req,
+                )
             }
-            false => Request::SaveConfig { path: path.clone() },
+            ResolvedSave::Configuration(path) => {
+                let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
+                let req = Request::SaveConfig { path: path.clone() };
+                (
+                    path,
+                    format!("{name} already exists — replace it?"),
+                    req.clone(),
+                    req,
+                )
+            }
+            ResolvedSave::Extract { track, path } => {
+                let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
+                (
+                    path.clone(),
+                    format!("{name} already exists — overwrite it?"),
+                    Request::ExtractSubtitle {
+                        track: track.clone(),
+                        path: path.clone(),
+                        overwrite: false,
+                        add_after,
+                    },
+                    Request::ExtractSubtitle {
+                        track,
+                        path,
+                        overwrite: true,
+                        add_after,
+                    },
+                )
+            }
         };
 
-        if std::fs::symlink_metadata(&path).is_ok() {
-            let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
-            let question = match destination {
-                true => format!("{name} already exists — overwrite it when muxing?"),
-                false => format!("{name} already exists — replace it?"),
-            };
+        if std::fs::symlink_metadata(&confirm_path).is_ok() {
             self.mode = Mode::Confirming(Confirm {
                 question,
-                then,
+                then: overwrite_then,
                 chosen: None,
                 on_cancel: Some(Box::new(Mode::Saving(previous))),
             });
             return None;
         }
 
-        Some(then)
+        Some(initial_then)
     }
 
     fn create_directory(&mut self) -> bool {
@@ -1174,5 +1321,133 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn subtitle_extraction_modal_supports_extract_extract_and_add_overwrite_and_source_guard() {
+        let at = scratch("extract-subtitle");
+        let movie = at.join("Episode.mkv");
+        let existing = at.join("Episode.en.srt");
+        std::fs::write(&movie, "mkv").expect("source");
+
+        let mut app = App::starting_from(
+            serde_json::from_value(serde_json::json!({
+                "files": [
+                    {"id": "f0", "fileName": movie, "container": "Matroska"}
+                ],
+                "tracks": [
+                    {"id": "t0", "type": "subtitles", "file": "f0", "trackId": 0, "codec": "SubRip/SRT", "language": "en", "copy": true, "properties": {"codec_id": "S_TEXT/UTF8"}}
+                ],
+                "global": {"destination": at.join("Episode (1).mkv")}
+            }))
+            .expect("state"),
+            None,
+        );
+        app.learn_extract_subtitle(true);
+
+        assert_eq!(app.reads_as(Action::Encode), ("extract", true));
+        assert_eq!(app.act(Action::Encode), None);
+
+        let field = app.saving().expect("extract dialog");
+        assert!(field.is_extract_subtitle());
+        assert_eq!(field.name(), "Episode.en.srt");
+        assert!(field.extract_and_add_at().is_some());
+        assert!(field.new_directory_at().is_some());
+
+        // Enter on field emits disk-only extract (`add_after: false`).
+        let request = app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(
+            request,
+            Some(Request::ExtractSubtitle {
+                track: "t0".to_owned(),
+                path: existing.to_string_lossy().into_owned(),
+                overwrite: false,
+                add_after: false,
+            })
+        );
+
+        // `Extract & add` button emits `add_after: true` (Tab -> Row -> Extract -> Right -> Extract & add).
+        app.act(Action::Encode);
+        app.key_in_saving(KeyCode::Tab, KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Tab, KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Right, KeyModifiers::NONE);
+        let add_request = app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(
+            add_request,
+            Some(Request::ExtractSubtitle {
+                track: "t0".to_owned(),
+                path: existing.to_string_lossy().into_owned(),
+                overwrite: false,
+                add_after: true,
+            })
+        );
+
+        // Existing destination requires confirmation and sets `overwrite: true` on `'y'`.
+        std::fs::write(&existing, "old srt").expect("existing");
+        app.act(Action::Encode);
+        assert_eq!(app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE), None);
+        assert!(app.mode().confirming().is_some());
+        assert_eq!(
+            app.key_in_confirm(KeyCode::Char('y'), KeyModifiers::NONE),
+            Some(Request::ExtractSubtitle {
+                track: "t0".to_owned(),
+                path: existing.to_string_lossy().into_owned(),
+                overwrite: true,
+                add_after: false,
+            })
+        );
+
+        // Typing a path that matches an open source file is refused before submitting.
+        let open_sub = at.join("OpenSub.srt");
+        std::fs::write(&open_sub, "1\n00:00:00,000 --> 00:00:01,000\nOpen\n\n").expect("open sub");
+        let mut guarded_app = App::starting_from(
+            serde_json::from_value(serde_json::json!({
+                "files": [
+                    {"id": "f0", "fileName": movie, "container": "Matroska"},
+                    {"id": "f1", "fileName": open_sub, "container": "SRT subtitles"}
+                ],
+                "tracks": [
+                    {"id": "t0", "type": "subtitles", "file": "f0", "trackId": 0, "codec": "SubRip/SRT", "language": "en", "copy": true, "properties": {"codec_id": "S_TEXT/UTF8"}}
+                ],
+                "global": {"destination": at.join("Episode (1).mkv")}
+            }))
+            .expect("state"),
+            None,
+        );
+        guarded_app.learn_extract_subtitle(true);
+        guarded_app.act(Action::Encode);
+        clear_save_name(&mut guarded_app);
+        typed_save(&mut guarded_app, "OpenSub.srt");
+        assert_eq!(
+            guarded_app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE),
+            None
+        );
+        assert!(
+            guarded_app
+                .saving()
+                .and_then(Saving::validation_error)
+                .is_some_and(|m| m.contains("open source file")),
+            "expected open source file refusal, got {:?}",
+            guarded_app.saving().and_then(Saving::validation_error)
+        );
+        let _ = std::fs::remove_file(&existing);
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn extracting_activity_turns_e_into_stop_extract() {
+        let mut app = App::new(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": "/tmp/a.mkv", "container": "Matroska"}],
+                "tracks": [{"id": "t0", "type": "subtitles", "file": "f0", "codec": "SubRip/SRT", "language": "en", "copy": true}],
+                "extracting": true
+            }))
+            .expect("state"),
+        );
+        app.learn_extract_subtitle(true);
+
+        assert_eq!(app.activity(), crate::app::Activity::Extracting);
+        assert_eq!(app.reads_as(Action::Encode), ("stop extract", true));
+        assert_eq!(app.act(Action::Encode), Some(Request::AbortExtract));
     }
 }

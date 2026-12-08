@@ -823,7 +823,9 @@ mod tests {
                         prop_assert_eq!(saving.spot, Spot::Row(entry + 1));
                         prop_assert!(saving.matches.get(entry).is_some());
                     }
-                    SavingTarget::NewDirectory | SavingTarget::CreateDirectory => {
+                    SavingTarget::NewDirectory
+                    | SavingTarget::CreateDirectory
+                    | SavingTarget::ExtractAndAdd => {
                         prop_assert!(false, "configuration saving grew a destination action")
                     }
                 }

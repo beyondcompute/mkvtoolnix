@@ -120,6 +120,24 @@ pub fn apply(
             Err(error) => Err(error),
         },
         Request::Abort => client.ask(wire::Abort {}).map(|reply| Some(reply.state)),
+        Request::ExtractSubtitle {
+            track,
+            path,
+            overwrite,
+            add_after,
+        } => client
+            .ask(wire::ExtractSubtitle {
+                track,
+                path: path.clone(),
+                overwrite,
+            })
+            .map(|reply| {
+                application.start_extract(path, add_after);
+                Some(reply.state)
+            }),
+        Request::AbortExtract => client
+            .ask(wire::AbortExtract {})
+            .map(|reply| Some(reply.state)),
 
         Request::Encode {
             track,
@@ -264,7 +282,12 @@ pub fn apply(
             },
         },
 
-        Request::AddFiles { paths } => client.ask(wire::AddFiles { paths }).map(Some),
+        Request::AddFiles { paths } => client
+            .ask(wire::AddFiles {
+                paths,
+                select: None,
+            })
+            .map(Some),
         Request::AddAttachments { paths } => client.ask(wire::AddAttachments { paths }).map(Some),
         Request::StartFrom { paths } => client.ask(wire::NewConfig { paths }).map(Some),
         Request::AppendFiles { paths, target } => {
@@ -652,7 +675,26 @@ pub fn drain_encoder(
 pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> bool {
     let notes = client.take_notifications();
 
-    let refresh = apply_notifications(&notes, application);
+    let (refresh, add_extracted) = apply_notifications_with_extract(&notes, application);
+
+    if let Some(path) = add_extracted {
+        match client.ask(wire::AddFiles {
+            paths: vec![path.clone()],
+            select: Some(false),
+        }) {
+            Ok(state) => {
+                application.adopt(state);
+                measure(client, application);
+                let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
+                application.set_notice(format!("extracted & added {name} (unselected)"));
+                return true;
+            }
+            Err(error) => application.set_error(format!(
+                "extracted subtitle, but could not add to project: {}",
+                error.user_message()
+            )),
+        }
+    }
 
     if !refresh {
         return false;
@@ -666,11 +708,20 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
 }
 
 /// Applies queued core notifications to `application` and returns whether `merge.state` should be refetched.
+#[cfg_attr(not(test), allow(dead_code))]
 fn apply_notifications(
     notes: &[crate::core::client::Notification],
     application: &mut app::App,
 ) -> bool {
+    apply_notifications_with_extract(notes, application).0
+}
+
+fn apply_notifications_with_extract(
+    notes: &[crate::core::client::Notification],
+    application: &mut app::App,
+) -> (bool, Option<String>) {
     let mut refresh = false;
+    let mut add_extracted = None;
     let now = app::Message::now();
 
     for note in notes {
@@ -741,11 +792,87 @@ fn apply_notifications(
                 application.post(severity, line.text, now);
             }
 
+            wire::ExtractProgress::NAME => {
+                let Some(progress) = wire::payload::<wire::ExtractProgress>(note) else {
+                    continue;
+                };
+                application.note_extract_progress(
+                    progress.percent.map(|percent| percent.clamp(0, 100) as u8),
+                );
+                if !application.state.extracting {
+                    refresh = true;
+                }
+            }
+
+            wire::ExtractLine::NAME => {
+                let Some(line) = wire::payload::<wire::ExtractLine>(note) else {
+                    continue;
+                };
+                let severity = match line.kind.as_str() {
+                    "warning" => app::Severity::Warning,
+                    "error" => app::Severity::Failed,
+                    _ => continue,
+                };
+                application.post(severity, line.text, now);
+            }
+
+            wire::ExtractFinished::NAME => {
+                refresh = true;
+                let job = application.finish_extract();
+                let Some(finished) = wire::payload::<wire::ExtractFinished>(note) else {
+                    application.set_error("the core sent an unreadable extraction completion".into());
+                    continue;
+                };
+                let (path, add_after) = job.unwrap_or((finished.path.clone(), false));
+                let target_path = if finished.path.is_empty() {
+                    path
+                } else {
+                    finished.path
+                };
+                let name = target_path
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or(&target_path);
+
+                let summary = match finished.status {
+                    wire::Outcome::Ok => {
+                        if add_after && !target_path.is_empty() {
+                            add_extracted = Some(target_path.clone());
+                        }
+                        format!("extracted {name}")
+                    }
+                    wire::Outcome::Warnings => {
+                        if add_after && !target_path.is_empty() {
+                            add_extracted = Some(target_path.clone());
+                        }
+                        let unit = if finished.warnings == 1 {
+                            "warning"
+                        } else {
+                            "warnings"
+                        };
+                        format!("extraction finished with {} {unit}", finished.warnings)
+                    }
+                    wire::Outcome::Aborted => "extraction stopped".to_owned(),
+                    wire::Outcome::Failed => format!(
+                        "extraction failed: {}",
+                        finished.error.as_deref().unwrap_or("see the log"),
+                    ),
+                };
+                if finished.status == wire::Outcome::Failed && finished.error.is_some() {
+                    application.post(app::Severity::Failed, summary.clone(), now);
+                }
+                if finished.status == wire::Outcome::Failed {
+                    application.set_error(summary);
+                } else {
+                    application.set_notice(summary);
+                }
+            }
+
             _ => {}
         }
     }
 
-    refresh
+    (refresh, add_extracted)
 }
 
 /// Appends the newest non-noise lines from the core's stderr to an RPC `CallError`.

@@ -140,6 +140,16 @@ finished, the encoded audio file is added to the project and swapped in for the
 original track as a single undoable edit. See [mtx-encode](../encode-rust/README.md)
 and [re-encoding decisions](../doc/frontend-decoupling/decisions.md#re-encoding-ffmpeg-sidecar).
 
+## Extracting text subtitles (`e`)
+
+Press `e` on a container's text subtitle track (`SubRip/SRT`, `SubStationAlpha`,
+`Timed Text`, `WebVTT`, `UniversalSubtitleFormat`; excluding appended tracks,
+standalone subtitle files, and bitmap subtitles) to open the save dialog
+pre-filled with `<source>.<lang>.<ext>` (omitting `.<lang>` when unset/`und`).
+Choose **Extract** to save to disk or **Extract & add** to save and attach the
+extracted file to the project unselected as an undoable edit. Press `e` while
+extracting to stop.
+
 ## Muxing and diagnostics (`m`, `l`)
 
 Press `m` to start a mux (or stop a running mux). Press `l` to toggle the

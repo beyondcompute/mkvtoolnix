@@ -25,6 +25,8 @@ fn actions(field: &Saving) -> Vec<path_box::Action> {
     let mut actions = vec![path_box::Action {
         shown: if field.is_destination() {
             "Use destination"
+        } else if field.is_extract_subtitle() {
+            "Extract"
         } else {
             "Save"
         },
@@ -32,6 +34,14 @@ fn actions(field: &Saving) -> Vec<path_box::Action> {
         available: field.can_save(),
         at: field.save_at(),
     }];
+    if let Some(at) = field.extract_and_add_at() {
+        actions.push(path_box::Action {
+            shown: "Extract & add",
+            chosen: chosen(at),
+            available: field.can_save(),
+            at,
+        });
+    }
     if let Some(at) = field.new_directory_at() {
         actions.push(path_box::Action {
             shown: "New directory…",
@@ -60,6 +70,11 @@ fn surface(field: &Saving) -> path_box::Surface {
         (" new directory ", " no files or directories here")
     } else if field.is_destination() {
         (" destination ", " no files or directories here")
+    } else if field.is_extract_subtitle() {
+        (
+            " extract subtitle ",
+            " no directories or subtitle files here",
+        )
     } else {
         (
             " save configuration ",

@@ -100,6 +100,8 @@ pub enum Action {
     Mux,
     /// Open re-encode settings for the current audio track, or abort a running encode.
     Encode,
+    /// Extract the current text subtitle track to disk, or abort a running extraction.
+    Extract,
     /// Open a source file or `.mtxcfg` configuration.
     Open,
     OpenAttachments,
@@ -159,6 +161,7 @@ impl Action {
                 | Self::View
                 | Self::CoverArt
                 | Self::Encode
+                | Self::Extract
                 | Self::Append
         )
     }
@@ -191,6 +194,7 @@ impl Action {
             | Self::Edit
             | Self::ToggleAppended
             | Self::Encode
+            | Self::Extract
             | Self::EditRow
             | Self::EditColumn
             | Self::View
@@ -226,6 +230,7 @@ impl Action {
             | Self::CloseFile
             | Self::RemoveAttachment
             | Self::Encode
+            | Self::Extract
             | Self::EditRow
             | Self::EditColumn
             | Self::CycleLog
@@ -263,6 +268,7 @@ impl Action {
             Self::EditDestination => "destination",
             Self::Mux => "mux",
             Self::Encode => "encode",
+            Self::Extract => "extract",
             Self::Open => "open",
             Self::OpenAttachments => "attach",
             Self::Save => "save cfg",
@@ -312,6 +318,7 @@ impl Action {
             | Self::CoverArt
             | Self::Mux
             | Self::Encode
+            | Self::Extract
             | Self::Open
             | Self::OpenAttachments
             | Self::Save
@@ -355,6 +362,7 @@ impl Action {
             | Self::CoverArt
             | Self::Mux
             | Self::Encode
+            | Self::Extract
             | Self::Open
             | Self::Save
             | Self::Append
@@ -391,6 +399,7 @@ impl Action {
             | Self::EditDestination
             | Self::Mux
             | Self::Encode
+            | Self::Extract
             | Self::Open
             | Self::OpenAttachments
             | Self::Save
