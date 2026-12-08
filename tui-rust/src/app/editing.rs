@@ -199,6 +199,7 @@ impl Intent {
                 if !control
                     && !(shift && (letter.is_lowercase() || letter == ' '))
                     && !letter.is_uppercase()
+                    && (open || letter != ' ')
                     && takes_a_language_character(letter) =>
             {
                 Intent::Narrow(letter)
@@ -445,6 +446,9 @@ impl App {
                     .typing()
                     .map(|field| field.query().to_owned())
                     .unwrap_or_default();
+                if letter == ' ' && query.is_empty() {
+                    return Next::Spent(None);
+                }
                 query.push(letter);
                 Next::Ask(query)
             }

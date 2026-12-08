@@ -422,33 +422,41 @@ use unicode_segmentation::UnicodeSegmentation;
         let keymap = keys::default_keymap();
 
         // Lower-case letters are letters while a cell takes text, so every hint bound to one has to stop advertising itself.
-        assert!(
-            keys::shadowed_by_typing(&keymap, "q"),
-            "q is a letter there"
-        );
-        assert!(
-            keys::shadowed_by_typing(&keymap, "x"),
-            "and so is the row editor"
-        );
-        assert!(keys::shadowed_by_typing(&keymap, "u"), "and undo");
+        for open in [false, true] {
+            assert!(
+                keys::shadowed_by_typing(&keymap, "q", open),
+                "q is a letter there"
+            );
+            assert!(
+                keys::shadowed_by_typing(&keymap, "x", open),
+                "and so is the row editor"
+            );
+            assert!(
+                keys::shadowed_by_typing(&keymap, "u", open),
+                "and undo"
+            );
 
-        // These are not: no letter is involved, or it is a capital.
-        assert!(!keys::shadowed_by_typing(&keymap, "arrows"));
-        // The pane entry survives, because the key it answers for is tab.
-        assert!(!keys::shadowed_by_typing(&keymap, "f/t/p/d"));
-        assert!(
-            !keys::shadowed_by_typing(&keymap, "< >"),
-            "reordering must survive a field"
-        );
-        assert!(
-            !keys::shadowed_by_typing(&keymap, "U"),
-            "and so must the capital ones"
-        );
-        // A modifier makes ctrl+u a command rather than text.
-        assert!(
-            !keys::shadowed_by_typing(&keymap, "ctrl+u"),
-            "ctrl+u is not a u"
-        );
+            // These are not: tab, uppercase, control chords, or symbols.
+            assert!(!keys::shadowed_by_typing(&keymap, "arrows", open));
+            assert!(!keys::shadowed_by_typing(&keymap, "f/t/p/d", open));
+            assert!(
+                !keys::shadowed_by_typing(&keymap, "< >", open),
+                "reordering must survive a field"
+            );
+            assert!(
+                !keys::shadowed_by_typing(&keymap, "U", open),
+                "and so must the capital ones"
+            );
+            // A modifier makes ctrl+u a command rather than text.
+            assert!(
+                !keys::shadowed_by_typing(&keymap, "ctrl+u", open),
+                "ctrl+u is not a u"
+            );
+        }
+
+        // Space toggles copy when resting on `lang`, and types inside an open query.
+        assert!(!keys::shadowed_by_typing(&keymap, "space", false));
+        assert!(keys::shadowed_by_typing(&keymap, "space", true));
     }
 
     #[test]
@@ -2052,13 +2060,46 @@ use unicode_segmentation::UnicodeSegmentation;
     #[test]
     fn the_language_cell_only_takes_characters_a_language_search_can_use() {
         // The cell shadows letters on purpose, and that bargain is why the keys that must work everywhere avoid them.
-        for letter in ['d', 'e', '2', ' ', '-', '(', ')', ','] {
+        for letter in ['d', 'e', '2', '-', '(', ')', ','] {
             assert_eq!(
                 Intent::of(pressed(letter), false),
                 Intent::Narrow(letter),
                 "{letter:?} appears in a language and should narrow the search"
             );
         }
+
+        // Plain Space toggles copy while resting on the cell, and narrows only once the popup is open.
+        assert_eq!(
+            Intent::of(pressed(' '), false),
+            Intent::Unrelated,
+            "plain Space while resting on `lang` should fall through to ToggleCopy"
+        );
+        assert_eq!(
+            Intent::of(pressed(' '), true),
+            Intent::Narrow(' '),
+            "Space inside an open popup narrows multi-word language names"
+        );
+
+        let shortlist = vec![crate::model::Language {
+            tag: "de".to_owned(),
+            name: "German".to_owned(),
+            common: true,
+        }];
+        let mut app = choosing_german();
+        assert!(app.type_into_cell(String::new(), shortlist.clone()));
+        assert_eq!(
+            app.follow(Intent::Narrow(' ')),
+            Next::Spent(None),
+            "leading Space in an empty open shortlist must be ignored safely"
+        );
+        assert!(app.typing().is_some());
+
+        assert!(app.type_into_cell("old".to_owned(), shortlist));
+        assert_eq!(
+            app.follow(Intent::Narrow(' ')),
+            Next::Ask("old ".to_owned()),
+            "internal Space in a non-empty query continues searching"
+        );
 
         for letter in ['<', '>', '/', '=', '*', '#'] {
             assert_eq!(
@@ -2076,7 +2117,8 @@ use unicode_segmentation::UnicodeSegmentation;
             "the reorder key is not bound where this claims"
         );
         assert!(
-            !crate::keys::shadowed_by_typing(&keymap, "< >"),
+            !crate::keys::shadowed_by_typing(&keymap, "< >", false)
+                && !crate::keys::shadowed_by_typing(&keymap, "< >", true),
             "reordering was shadowed by the language cell"
         );
     }

@@ -263,16 +263,17 @@ pub fn hints(keymap: &[Binding]) -> Vec<(&'static str, Vec<Action>)> {
     grouped
 }
 
-/// Whether `hint` is bound to an unmodified lowercase letter that is consumed as text
-/// when an inline language cell is focused.
-pub fn shadowed_by_typing(keymap: &[Binding], hint: &str) -> bool {
+/// Whether `hint` is bound to a key consumed as query text (`Intent::Narrow`) on an inline
+/// language cell (`open` indicates whether the match popup is already open).
+pub fn shadowed_by_typing(keymap: &[Binding], hint: &str, open: bool) -> bool {
     keymap
         .iter()
         .filter(|binding| binding.hint == Some(hint))
         .any(|binding| {
-            binding.modifiers.is_empty()
-                && matches!(binding.code, KeyCode::Char(character)
-                    if !character.is_uppercase() && crate::app::takes_a_language_character(character))
+            matches!(
+                crate::app::Intent::of(KeyEvent::new(binding.code, binding.modifiers), open),
+                crate::app::Intent::Narrow(_)
+            )
         })
 }
 
@@ -714,7 +715,8 @@ mod tests {
             "the hint omitted shift+tab"
         );
         assert!(
-            !shadowed_by_typing(&keymap, "f/t/p/d"),
+            !shadowed_by_typing(&keymap, "f/t/p/d", false)
+                && !shadowed_by_typing(&keymap, "f/t/p/d", true),
             "it must survive a cell taking text, because tab does"
         );
 

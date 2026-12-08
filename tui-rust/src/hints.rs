@@ -65,7 +65,9 @@ pub fn hint_state(
         return (label, false);
     }
 
-    if application.cell_takes_text() && keys::shadowed_by_typing(keymap, hint) {
+    if application.cell_takes_text()
+        && keys::shadowed_by_typing(keymap, hint, application.typing().is_some())
+    {
         return (label, false);
     }
 
@@ -536,5 +538,39 @@ mod tests {
             ],
         );
         assert_eq!(hint_state(&single_track, &keymap, hint, &actions), ("choose", true));
+    }
+
+    #[test]
+    fn idle_language_cell_keeps_space_lit_while_open_popup_shadows_it() {
+        let mut application = app::App::new(preview::sample_state());
+        application.set_editable_columns(vec![
+            crate::layout::Column::Copy,
+            crate::layout::Column::Language,
+        ]);
+        let keymap = keys::default_keymap();
+        let bar_entry = |app: &app::App, target_key: &str| {
+            bar_hints(app, &keymap, &mut std::collections::HashMap::new(), 0)
+                .into_iter()
+                .find(|h| h.key == target_key)
+                .map(|h| (h.label, h.available))
+        };
+
+        // Resting on `lang` without an open popup: `space copy` stays available while
+        // shadowed single letters like `q` dim.
+        application.select_cell(crate::layout::Column::Language);
+        assert!(application.cell_takes_text());
+        assert_eq!(bar_entry(&application, "space"), Some(("copy", true)));
+        assert_eq!(bar_entry(&application, "q"), Some(("quit", false)));
+
+        // Once the popup is open, `space` types into the query so its hint dims/hides.
+        application.type_into_cell(
+            String::new(),
+            vec![model::Language {
+                tag: "de".to_owned(),
+                name: "German".to_owned(),
+                common: true,
+            }],
+        );
+        assert_eq!(bar_entry(&application, "space"), Some(("copy", false)));
     }
 }
