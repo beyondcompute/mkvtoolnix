@@ -105,6 +105,16 @@ public:
   void stopMuxing();
   bool stoppingMux() const;
 
+  // ---- extracting ---------------------------------------------------------
+  //
+  // Mutually exclusive with muxing via m_muxMutex so only one long-running
+  // child tool pipeline runs per session.
+  [[nodiscard]] bool beginExtracting();
+  void endExtracting();
+  bool extracting() const;
+  void stopExtracting();
+  bool stoppingExtract() const;
+
   // ---- undo ---------------------------------------------------------------
   //
   // Beside the configuration rather than inside it: what can be taken back is a
@@ -253,6 +263,8 @@ private:
   mutable std::mutex m_muxMutex;
   bool m_muxing{};
   bool m_stoppingMux{};
+  bool m_extracting{};
+  bool m_stoppingExtract{};
 
   QHash<QString, Identified> m_identified;
   mutable QHash<QString, FileExtent> m_extents;

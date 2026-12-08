@@ -4968,7 +4968,7 @@ scenario "documented reply keys match what the core returns" do |c, tmp_dir|
   has_keys.call("prefs.fileTypes", c.result("prefs.fileTypes"), %w[types])
 
   state = c.result("merge.new", "paths" => [ mkv ])
-  has_keys.call("merge.new", state, %w[global files tracks measuring muxing undo redo])
+  has_keys.call("merge.new", state, %w[global files tracks measuring muxing extracting undo redo])
 
   audio = state["tracks"].find { |t| t["type"] == "audio" }
   tags  = state["tracks"].find { |t| t["type"] == "global-tags" }
@@ -5304,6 +5304,135 @@ scenario "overwriting saved project in process 1 preserves open chapter edit in 
   ensure
     c2&.close
   end
+end
+
+scenario "merge.extractSubtitle extracts SRT and ASS tracks from Matroska and merge.addFiles supports select: false" do |c, tmp_dir|
+  srt_in = File.join(tmp_dir, "dialogue.srt")
+  File.write(srt_in, "1\n00:00:01,000 --> 00:00:02,500\nHello world\n\n")
+  ass_in = File.join(tmp_dir, "styled.ass")
+  File.write(ass_in, <<~ASS)
+    [Script Info]
+    ScriptType: v4.00+
+
+    [V4+ Styles]
+    Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+    Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+    [Events]
+    Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+    Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Line from ASS
+  ASS
+
+  src_mkv = bare_mkv(tmp_dir, "WithSubs.mkv", 1, [
+    "--language", "0:eng", srt_in,
+    "--language", "0:jpn", ass_in,
+  ])
+
+  state = c.result("merge.new", "paths" => [src_mkv])
+  subs = state["tracks"].select { |t| t["type"] == "subtitles" }
+  expect(subs.length == 2, "expected 2 subtitle tracks, got #{subs.inspect}")
+  srt_track = subs.find { |t| t["codec"].include?("SRT") }
+  ass_track = subs.find { |t| t["codec"].include?("SubStationAlpha") }
+  expect(srt_track && ass_track, "expected SRT and ASS tracks, got #{subs.inspect}")
+
+  out_srt = File.join(tmp_dir, "WithSubs.en.srt")
+  started = c.result("merge.extractSubtitle", "track" => srt_track["id"], "path" => out_srt)
+  expect(started["started"] == true, "expected started: true, got #{started.inspect}")
+  finished = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(finished["status"] == "ok", "expected ok SRT extraction, got #{finished.inspect}")
+  expect(File.expand_path(finished["path"]) == File.expand_path(out_srt), "unexpected finished path: #{finished.inspect}")
+  expect(File.read(out_srt).include?("Hello world"), "extracted SRT missing dialogue: #{File.read(out_srt).inspect}")
+  expect(c.result("merge.state")["extracting"] == false, "extracting flag should clear after completion")
+
+  progress = c.notifications.select { |n| n["method"] == "merge.extractProgress" }.map { |n| n["params"]["percent"] }
+  expect(!progress.empty?, "expected merge.extractProgress notifications")
+
+  out_ass = File.join(tmp_dir, "WithSubs.ja.ass")
+  c.result("merge.extractSubtitle", "track" => ass_track["id"], "path" => out_ass)
+  finished_ass = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(finished_ass["status"] == "ok", "expected ok ASS extraction, got #{finished_ass.inspect}")
+  expect(File.read(out_ass).include?("Line from ASS"), "extracted ASS missing dialogue")
+
+  added = c.result("merge.addFiles", "paths" => [out_srt], "select" => false)
+  added_sub = added["tracks"].select { |t| t["type"] == "subtitles" }.last
+  expect(added_sub && added_sub["copy"] == false, "addFiles { select: false } should leave new tracks unselected: #{added_sub.inspect}")
+  expect(added["undo"]["can"] == true, "expected undoable addFiles")
+
+  undone = c.result("merge.undo")
+  expect(undone["files"].length == 1, "expected undo to remove added subtitle file in one step")
+end
+
+scenario "merge.extractSubtitle enforces overwrite, source protection, validation, and idle abort" do |c, tmp_dir|
+  srt_in = File.join(tmp_dir, "sub.srt")
+  File.write(srt_in, "1\n00:00:00,500 --> 00:00:01,500\nOriginal\n\n")
+  src_mkv = bare_mkv(tmp_dir, "Guard.mkv", 1, ["--language", "0:eng", srt_in])
+  second_mkv = bare_mkv(tmp_dir, "Guard2.mkv", 1, ["--language", "0:eng", srt_in])
+
+  state = c.result("merge.new", "paths" => [src_mkv, second_mkv, srt_in])
+  audio = state["tracks"].find { |t| t["type"] == "audio" }
+  mkv_sub = state["tracks"].find { |t| t["type"] == "subtitles" && t["file"] == state["files"][0]["id"] }
+  standalone_sub = state["tracks"].find { |t| t["type"] == "subtitles" && t["file"] == state["files"][2]["id"] }
+  expect(audio && mkv_sub && standalone_sub, "expected audio, mkv sub, and standalone sub rows")
+
+  bad_id = c.call("merge.extractSubtitle", "track" => "track-999999", "path" => File.join(tmp_dir, "x.srt"))
+  expect(bad_id.dig("error", "code") == -32001, "expected UnknownObject for missing track: #{bad_id.inspect}")
+
+  bad_type = c.call("merge.extractSubtitle", "track" => audio["id"], "path" => File.join(tmp_dir, "x.srt"))
+  expect(bad_type["error"], "expected error for audio track extraction")
+
+  bad_standalone = c.call("merge.extractSubtitle", "track" => standalone_sub["id"], "path" => File.join(tmp_dir, "x.srt"))
+  expect(bad_standalone["error"], "expected error for standalone SRT track extraction")
+
+  bad_source = c.call("merge.extractSubtitle", "track" => mkv_sub["id"], "path" => srt_in, "overwrite" => true)
+  expect(bad_source["error"], "expected source protection even with overwrite: true")
+  expect(File.read(srt_in).include?("Original"), "source file must remain untouched")
+
+  idle_abort = c.call("merge.abortExtract")
+  expect(idle_abort["error"], "expected error when aborting idle extraction")
+
+  # Appended track cannot be extracted individually
+  c.result("merge.new", "paths" => [src_mkv])
+  appended_state = c.result("merge.appendFiles", "paths" => [second_mkv], "target" => c.result("merge.state")["files"][0]["id"])
+  appended_sub = appended_state["tracks"].find { |t| t["type"] == "subtitles" && t["appended"] == true }
+  mkv_sub = appended_state["tracks"].find { |t| t["type"] == "subtitles" && t["appended"] == false }
+  expect(appended_sub && mkv_sub, "expected regular and appended subtitle rows")
+  bad_appended = c.call("merge.extractSubtitle", "track" => appended_sub["id"], "path" => File.join(tmp_dir, "app.srt"))
+  expect(bad_appended["error"], "expected error for appended subtitle track")
+
+  existing = File.join(tmp_dir, "existing.srt")
+  File.write(existing, "sentinel\n")
+  refused_overwrite = c.call("merge.extractSubtitle", "track" => mkv_sub["id"], "path" => existing)
+  expect(refused_overwrite["error"], "expected error when destination exists and overwrite is false")
+  expect(File.read(existing) == "sentinel\n", "existing destination modified on refused overwrite")
+
+  c.result("merge.extractSubtitle", "track" => mkv_sub["id"], "path" => existing, "overwrite" => true)
+  finished = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(finished["status"] == "ok", "expected overwrite extraction ok, got #{finished.inspect}")
+  expect(File.read(existing).include?("Original"), "expected overwritten SRT content")
+end
+
+scenario "merge.extractSubtitle extracts Timed Text from MP4 via mkvmerge bridge" do |c, tmp_dir|
+  ffmpeg = `which ffmpeg`.strip
+  raise SkipScenario, "ffmpeg not found on PATH" if ffmpeg.empty?
+
+  srt_in = File.join(tmp_dir, "mp4_sub.srt")
+  File.write(srt_in, "1\n00:00:00,200 --> 00:00:00,800\nBridge OK\n\n")
+  mp4_in = File.join(tmp_dir, "Bridge.mp4")
+  _out, err, st = Open3.capture3(
+    ffmpeg, "-y", "-f", "lavfi", "-i", "color=c=black:s=16x16:d=1",
+    "-i", srt_in, "-c:v", "mpeg4", "-c:s", "mov_text", mp4_in
+  )
+  raise SkipScenario, "ffmpeg mov_text build failed: #{err}" unless st.success? && File.file?(mp4_in)
+
+  state = c.result("merge.new", "paths" => [mp4_in])
+  sub = state["tracks"].find { |t| t["type"] == "subtitles" }
+  expect(sub, "expected Timed Text track in MP4: #{state['tracks'].inspect}")
+
+  out_srt = File.join(tmp_dir, "Bridge.srt")
+  c.result("merge.extractSubtitle", "track" => sub["id"], "path" => out_srt)
+  finished = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(finished["status"] == "ok", "expected MP4 subtitle extraction ok, got #{finished.inspect}")
+  expect(File.read(out_srt).include?("Bridge OK"), "extracted MP4 SRT missing dialogue: #{File.read(out_srt).inspect}")
 end
 
 puts

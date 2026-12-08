@@ -1,0 +1,399 @@
+#include "common/common_pch.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QTemporaryDir>
+
+#if !defined(SYS_WINDOWS)
+# include <csignal>
+# include <sys/types.h>
+#endif
+
+#include <algorithm>
+
+#include "common/qt.h"
+#include "mkvtoolnix-core/subtitle_extractor.h"
+#include "mkvtoolnix-gui/merge/mux_output.h"
+#include "mkvtoolnix-gui/util/settings.h"
+
+namespace mtx::gui::Core {
+
+std::optional<QString>
+subtitleExtensionFor(QString const &codec,
+                     QString const &codecId) {
+  auto const id = codecId.trimmed().toUpper();
+  if ((id == Q("S_TEXT/UTF8")) || (id == Q("S_TEXT/ASCII")))
+    return Q("srt");
+  if (id == Q("S_TEXT/SSA"))
+    return Q("ssa");
+  if (id == Q("S_TEXT/ASS"))
+    return Q("ass");
+  if (id == Q("S_TEXT/WEBVTT"))
+    return Q("vtt");
+  if (id == Q("S_TEXT/USF"))
+    return Q("usf");
+
+  if ((codec == Q("SubRip/SRT")) || (codec == Q("Timed Text")))
+    return Q("srt");
+  if (codec == Q("SubStationAlpha"))
+    return Q("ass");
+  if (codec == Q("WebVTT"))
+    return Q("vtt");
+  if (codec == Q("UniversalSubtitleFormat"))
+    return Q("usf");
+
+  return {};
+}
+
+namespace {
+
+void
+reportLine(MuxOutcome &outcome,
+           MuxCallbacks const &callbacks,
+           QString const &text,
+           char kind) {
+  outcome.output << text;
+  if (kind == 'w') {
+    ++outcome.warnings;
+    outcome.warningLines << text;
+    if (outcome.status == MuxOutcome::Status::DoneOk)
+      outcome.status = MuxOutcome::Status::DoneWarnings;
+  } else if (kind == 'e') {
+    ++outcome.errors;
+    outcome.errorLines << text;
+    outcome.status = MuxOutcome::Status::Failed;
+  }
+
+  if (callbacks.line)
+    callbacks.line(text, kind);
+}
+
+void
+processToolLine(QString const &rawLine,
+                unsigned progressBase,
+                unsigned progressSpan,
+                MuxOutcome &outcome,
+                MuxCallbacks const &callbacks) {
+  auto line = rawLine;
+  line.replace(QRegularExpression{Q("[\r\n]+")}, Q(""));
+  if (line.isEmpty())
+    return;
+
+  if (line.startsWith(Q("#GUI#warning "))) {
+    line.replace(QRegularExpression{Q("^#GUI#warning *")}, Q(""));
+    reportLine(outcome, callbacks, line, 'w');
+    return;
+  }
+
+  if (line.startsWith(Q("#GUI#error "))) {
+    line.replace(QRegularExpression{Q("^#GUI#error *")}, Q(""));
+    reportLine(outcome, callbacks, line, 'e');
+    return;
+  }
+
+  if (line.startsWith(Q("#GUI#begin_scanning_playlists")) || line.startsWith(Q("#GUI#end_scanning_playlists")))
+    return;
+
+  auto match = QRegularExpression{Q("^#GUI#progress\\s+(\\d+)%")}.match(line);
+  if (match.hasMatch()) {
+    if (callbacks.progress) {
+      auto raw     = std::min<unsigned>(match.captured(1).toUInt(), 100);
+      auto scaled  = progressBase + (raw * progressSpan) / 100;
+      callbacks.progress(std::min<unsigned>(scaled, 100));
+    }
+    return;
+  }
+
+  // mkvextract emits "Warning: ..." and "Error: ..." without #GUI# prefixes
+  // on stdout when a line is emitted outside the GUI wrapper.
+  if (line.startsWith(Q("Warning: "), Qt::CaseInsensitive)) {
+    reportLine(outcome, callbacks, line, 'w');
+    return;
+  }
+  if (line.startsWith(Q("Error: "), Qt::CaseInsensitive)) {
+    reportLine(outcome, callbacks, line, 'e');
+    return;
+  }
+
+  reportLine(outcome, callbacks, line, 'i');
+}
+
+MuxOutcome::Status
+runToolProcess(QString const &toolName,
+               QString const &executable,
+               QStringList const &arguments,
+               unsigned progressBase,
+               unsigned progressSpan,
+               MuxOutcome &outcome,
+               MuxCallbacks const &callbacks) {
+  QProcess process;
+  process.start(executable, arguments, QIODevice::ReadOnly);
+
+  if (!process.waitForStarted(-1)) {
+    reportLine(outcome, callbacks, Q("The %1 executable was not found.").arg(toolName), 'e');
+    return MuxOutcome::Status::Failed;
+  }
+
+  if (callbacks.progress)
+    callbacks.progress(progressBase);
+
+  QByteArray pending;
+  QByteArray stderrData;
+  constexpr qsizetype kMaxStderrBytes = 16 * 1024;
+  auto appendStderr = [&](QByteArray const &chunk) {
+    if (chunk.isEmpty() || (stderrData.size() >= kMaxStderrBytes))
+      return;
+    stderrData.append(chunk.left(kMaxStderrBytes - stderrData.size()));
+  };
+
+  auto drain = [&](bool flush) {
+    appendStderr(process.readAllStandardError());
+    pending += process.readAllStandardOutput();
+
+    while (true) {
+      auto idx = pending.indexOf('\n');
+      if (idx < 0)
+        break;
+
+      processToolLine(QString::fromUtf8(pending.left(idx)), progressBase, progressSpan, outcome, callbacks);
+      pending.remove(0, idx + 1);
+    }
+
+    if (flush && !pending.isEmpty()) {
+      processToolLine(QString::fromUtf8(pending), progressBase, progressSpan, outcome, callbacks);
+      pending.clear();
+    }
+  };
+
+  QObject::connect(&process, &QProcess::readyReadStandardError, &process, [&process, &appendStderr]() {
+    appendStderr(process.readAllStandardError());
+  });
+
+  auto aborted = false;
+  while (true) {
+    if (callbacks.stopping && callbacks.stopping()) {
+      aborted = true;
+#if defined(SYS_WINDOWS)
+      process.kill();
+#else
+      auto pid = process.processId();
+      if (pid > 0) {
+        ::kill(static_cast<pid_t>(pid), SIGINT);
+        if (!process.waitForFinished(10'000))
+          process.kill();
+      }
+#endif
+      break;
+    }
+
+    if (!process.waitForReadyRead(200)) {
+      drain(false);
+      if (QProcess::NotRunning == process.state())
+        break;
+      continue;
+    }
+
+    drain(false);
+  }
+
+  process.waitForFinished(-1);
+  drain(true);
+
+  if (aborted) {
+    outcome.status = MuxOutcome::Status::Aborted;
+    return outcome.status;
+  }
+
+  outcome.exitCode = process.exitCode();
+  auto exitStatus  = process.exitStatus();
+  auto stageStatus = QProcess::NormalExit != exitStatus ? MuxOutcome::Status::Failed
+                   : 0 == outcome.exitCode             ? MuxOutcome::Status::DoneOk
+                   : 1 == outcome.exitCode             ? MuxOutcome::Status::DoneWarnings
+                   :                                     MuxOutcome::Status::Failed;
+
+  if (stageStatus == MuxOutcome::Status::Failed) {
+    outcome.status = MuxOutcome::Status::Failed;
+    if (outcome.errors == 0) {
+      QStringList stderrLines;
+      for (auto const &raw : QString::fromUtf8(stderrData).split(QLatin1Char{'\n'})) {
+        auto trimmed = raw.trimmed();
+        if (!trimmed.isEmpty())
+          stderrLines << trimmed;
+      }
+      if (QProcess::NormalExit != exitStatus) {
+        reportLine(outcome, callbacks, Q("%1 terminated unexpectedly (crashed or killed by signal).").arg(toolName), 'e');
+        for (auto const &line : stderrLines)
+          reportLine(outcome, callbacks, line, 'e');
+      } else if (!stderrLines.isEmpty()) {
+        for (auto const &line : stderrLines)
+          reportLine(outcome, callbacks, line, 'e');
+      } else {
+        reportLine(outcome, callbacks, Q("%1 exited with code %2.").arg(toolName).arg(outcome.exitCode), 'e');
+      }
+    }
+    return MuxOutcome::Status::Failed;
+  }
+
+  if ((stageStatus == MuxOutcome::Status::DoneWarnings) || (outcome.warnings > 0)) {
+    if (outcome.status != MuxOutcome::Status::Failed)
+      outcome.status = MuxOutcome::Status::DoneWarnings;
+  }
+
+  return outcome.status;
+}
+
+bool
+publishExtractedFile(QString const &stagedPath,
+                     QString const &destination,
+                     QString const &backupPath,
+                     bool overwrite,
+                     QStringList const &protectedPaths,
+                     MuxOutcome &outcome,
+                     MuxCallbacks const &callbacks) {
+  if (!QFileInfo::exists(stagedPath)) {
+    reportLine(outcome, callbacks, Q("Subtitle extraction produced no output file."), 'e');
+    return false;
+  }
+
+  QFileInfo info{destination};
+  auto exists = info.exists() || info.isSymLink();
+
+  if (Merge::isSourcePath(destination, protectedPaths)) {
+    reportLine(outcome, callbacks, Q("The destination would overwrite a source file: %1").arg(destination), 'e');
+    return false;
+  }
+
+  if (exists && (!overwrite || (!info.isFile() && !info.isSymLink()) || info.isDir())) {
+    reportLine(outcome, callbacks, Q("The destination already exists: %1").arg(destination), 'e');
+    return false;
+  }
+
+  if (exists && !QFile::rename(destination, backupPath)) {
+    reportLine(outcome, callbacks, Q("The file could not be moved into place: %1").arg(destination), 'e');
+    return false;
+  }
+
+  if (!QFile::rename(stagedPath, destination)) {
+    if (exists)
+      QFile::rename(backupPath, destination);
+
+    reportLine(outcome, callbacks, Q("The file could not be moved into place: %1").arg(destination), 'e');
+    return false;
+  }
+
+  return true;
+}
+
+} // namespace
+
+MuxOutcome
+runSubtitleExtraction(SubtitleExtractJob const &job,
+                      MuxCallbacks const &callbacks) {
+  MuxOutcome outcome;
+
+  if (job.sourceFiles.isEmpty()) {
+    reportLine(outcome, callbacks, Q("No source file was supplied for extraction."), 'e');
+    return outcome;
+  }
+
+  if (job.destination.trimmed().isEmpty()) {
+    reportLine(outcome, callbacks, Q("No output path was specified."), 'e');
+    return outcome;
+  }
+
+  QFileInfo destInfo{job.destination};
+  auto const parentPath = destInfo.dir().absolutePath();
+  if (!QFileInfo{parentPath}.isDir()) {
+    reportLine(outcome, callbacks, Q("Output folder does not exist: %1").arg(parentPath), 'e');
+    return outcome;
+  }
+  QDir parentDir{parentPath};
+
+  if (destInfo.isDir()) {
+    reportLine(outcome, callbacks, Q("The destination is a directory: %1").arg(job.destination), 'e');
+    return outcome;
+  }
+
+  if (Merge::isSourcePath(job.destination, job.protectedPaths)) {
+    reportLine(outcome, callbacks, Q("The destination would overwrite a source file: %1").arg(job.destination), 'e');
+    return outcome;
+  }
+
+  if ((destInfo.exists() || destInfo.isSymLink()) && !job.overwrite) {
+    reportLine(outcome, callbacks, Q("The destination already exists: %1").arg(job.destination), 'e');
+    return outcome;
+  }
+
+  QTemporaryDir stage{parentDir.filePath(Q(".mkvtoolnix-core-extract-XXXXXX"))};
+  if (!stage.isValid()) {
+    reportLine(outcome, callbacks, Q("Could not create staging directory in %1: %2").arg(parentDir.absolutePath(), stage.errorString()), 'e');
+    return outcome;
+  }
+
+  auto stagedPath = stage.filePath(destInfo.fileName());
+  auto mkvextract = Util::Settings::exeWithPath(Q("mkvextract"));
+
+  // Start optimistically so stage helpers preserve DoneWarnings across stages.
+  outcome.status = MuxOutcome::Status::DoneOk;
+
+  QStringList normalizedSources;
+  normalizedSources.reserve(job.sourceFiles.size());
+  for (auto const &src : job.sourceFiles)
+    normalizedSources << QFileInfo{src}.absoluteFilePath();
+
+  auto const normalizedDestination = destInfo.absoluteFilePath();
+
+  if (job.directMatroska) {
+    auto status = runToolProcess(Q("mkvextract"),
+                                 mkvextract,
+                                 {normalizedSources.first(), Q("tracks"), Q("--gui-mode"), Q("%1:%2").arg(job.trackId).arg(stagedPath)},
+                                 0, 100, outcome, callbacks);
+    if ((status == MuxOutcome::Status::Failed) || (status == MuxOutcome::Status::Aborted))
+      return outcome;
+  } else {
+    auto scratchMkv = stage.filePath(Q("scratch.mkv"));
+    QStringList mkvmergeArgs{
+      Q("--gui-mode"), Q("-o"), scratchMkv,
+      Q("--no-video"), Q("--no-audio"), Q("--no-buttons"),
+      Q("--no-chapters"), Q("--no-global-tags"), Q("--no-track-tags"), Q("--no-attachments"),
+      Q("--subtitle-tracks"), QString::number(job.trackId),
+      Q("("),
+    };
+    mkvmergeArgs << normalizedSources << Q(")");
+
+    auto stage1 = runToolProcess(Q("mkvmerge"),
+                                 Util::Settings::get().actualMkvmergeExe(),
+                                 mkvmergeArgs,
+                                 0, 50, outcome, callbacks);
+    if ((stage1 == MuxOutcome::Status::Failed) || (stage1 == MuxOutcome::Status::Aborted))
+      return outcome;
+
+    if (callbacks.stopping && callbacks.stopping()) {
+      outcome.status = MuxOutcome::Status::Aborted;
+      return outcome;
+    }
+
+    auto stage2 = runToolProcess(Q("mkvextract"),
+                                 mkvextract,
+                                 {scratchMkv, Q("tracks"), Q("--gui-mode"), Q("0:%1").arg(stagedPath)},
+                                 50, 50, outcome, callbacks);
+    if ((stage2 == MuxOutcome::Status::Failed) || (stage2 == MuxOutcome::Status::Aborted))
+      return outcome;
+  }
+
+  if (callbacks.stopping && callbacks.stopping()) {
+    outcome.status = MuxOutcome::Status::Aborted;
+    return outcome;
+  }
+
+  auto backupPath = stage.filePath(Q("backup"));
+  if (!publishExtractedFile(stagedPath, normalizedDestination, backupPath, job.overwrite, job.protectedPaths, outcome, callbacks))
+    outcome.status = MuxOutcome::Status::Failed;
+
+  return outcome;
+}
+
+}

@@ -320,7 +320,7 @@ bool
 Session::beginMuxing() {
   std::lock_guard<std::mutex> lock{m_muxMutex};
 
-  if (m_muxing)
+  if (m_muxing || m_extracting)
     return false;
 
   m_muxing       = true;
@@ -354,6 +354,46 @@ Session::stoppingMux()
   const {
   std::lock_guard<std::mutex> lock{m_muxMutex};
   return m_stoppingMux;
+}
+
+bool
+Session::beginExtracting() {
+  std::lock_guard<std::mutex> lock{m_muxMutex};
+
+  if (m_muxing || m_extracting)
+    return false;
+
+  m_extracting      = true;
+  m_stoppingExtract = false;
+
+  return true;
+}
+
+void
+Session::endExtracting() {
+  std::lock_guard<std::mutex> lock{m_muxMutex};
+  m_extracting      = false;
+  m_stoppingExtract = false;
+}
+
+bool
+Session::extracting()
+  const {
+  std::lock_guard<std::mutex> lock{m_muxMutex};
+  return m_extracting;
+}
+
+void
+Session::stopExtracting() {
+  std::lock_guard<std::mutex> lock{m_muxMutex};
+  m_stoppingExtract = true;
+}
+
+bool
+Session::stoppingExtract()
+  const {
+  std::lock_guard<std::mutex> lock{m_muxMutex};
+  return m_stoppingExtract;
 }
 
 std::optional<Session::Identified>
@@ -488,6 +528,7 @@ Session::stopScanning(std::function<void()> onWait) {
   // its own lock -- taken and released before the wait below, so the two never
   // overlap.
   stopMuxing();
+  stopExtracting();
 
   std::unique_lock<std::mutex> lock{m_measurementsMutex};
 

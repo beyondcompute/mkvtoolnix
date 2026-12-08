@@ -156,10 +156,14 @@ decodeRequest(QString const &method,
     return Save{p.text(Q("path")), p.flag(Q("persistMetadata"))};
   if (method == Q("merge.run"))
     return Run{p.flag(Q("overwrite")), p.flag(Q("allowIncomplete"))};
+  if (method == Q("merge.extractSubtitle"))
+    return ExtractSubtitle{p.text(Q("track")), p.text(Q("path")), p.flag(Q("overwrite"))};
+  if (method == Q("merge.abortExtract"))
+    return AbortExtract{};
   if (method == Q("identify.file"))
     return Identify{p.text(Q("path"))};
   if (method == Q("merge.addFiles"))
-    return AddFiles{p.list(Q("paths"))};
+    return AddFiles{p.list(Q("paths")), p.has(Q("select")) ? p.flag(Q("select"), true) : true};
   if (method == Q("merge.installEncodedTrack"))
     return InstallEncodedTrack{p.text(Q("track")), p.text(Q("path"))};
   if (method == Q("merge.appendFiles")) {

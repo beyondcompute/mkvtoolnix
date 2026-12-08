@@ -47,6 +47,7 @@
 #include "mkvtoolnix-core/metadata_files.h"
 #include "mkvtoolnix-core/mux_runner.h"
 #include "mkvtoolnix-core/rpc.h"
+#include "mkvtoolnix-core/subtitle_extractor.h"
 #include "mkvtoolnix-core/tab_policy.h"
 #include "mkvtoolnix-core/tags.h"
 #include "mkvtoolnix-core/track_mover.h"
@@ -564,6 +565,7 @@ stateObject(Session const &session,
   // front-end that remembered what "started" said would show a progress bar
   // forever if the finishing notification were ever missed.
   root[Q("muxing")] = session.muxing();
+  root[Q("extracting")] = session.extracting();
 
   // What can be taken back, and what it would take back. Reported rather than
   // remembered: a front-end that counted its own edits would be keeping a
@@ -954,8 +956,11 @@ Server::dispatch(Rpc::Request const &request) {
   // configuration to change while that snapshot is being muxed is still a
   // trap: the destination and track choices on screen would no longer describe
   // the file being written. Queries, saving, progress and abort remain usable.
-  if (m_session.muxing() && Rpc::changesConfiguration(request))
-    return DispatchResult::error(RpcError::InvalidParams, Q("the configuration cannot be changed while a mux is running"));
+  if ((m_session.muxing() || m_session.extracting()) && Rpc::changesConfiguration(request))
+    return DispatchResult::error(RpcError::InvalidParams,
+                                 m_session.extracting()
+                                   ? Q("the configuration cannot be changed while a subtitle extraction is running")
+                                   : Q("the configuration cannot be changed while a mux is running"));
 
   if (auto const *command = std::get_if<Rpc::Hello>(&request)) {
     if (command->checkMkvmerge) {
@@ -981,7 +986,7 @@ Server::dispatch(Rpc::Request const &request) {
     // so a partial implementation can declare what it supports and a driver
     // can skip the rest instead of failing it.
     QJsonArray capabilities;
-    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing", "undo", "languages", "encodedTrack", "trackEditBatch", "moveOutcome", "moveCheckpoint", "coverArt" })
+    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing", "undo", "languages", "encodedTrack", "trackEditBatch", "moveOutcome", "moveCheckpoint", "coverArt", "extractSubtitle" })
       capabilities << Q(name);
     result[Q("capabilities")] = capabilities;
 
@@ -1336,6 +1341,19 @@ Server::dispatch(Rpc::Request const &request) {
       return DispatchResult::error(RpcError::IdentifyFailed, error);
 
     openFiles(*m_session.config, *identified);
+    if (!command->select) {
+      std::function<void(Merge::SourceFile const &)> deselectTracks = [&](auto const &file) {
+        for (auto const &track : file.m_tracks)
+          setMuxThis(*track, false);
+        for (auto const &attached : file.m_attachedFiles)
+          setMuxThis(*attached, false);
+        for (auto const &appended : file.m_appendedFiles)
+          deselectTracks(*appended);
+      };
+      for (auto const &file : *identified)
+        deselectTracks(*file);
+      refreshDestination(*m_session.config);
+    }
     m_session.recordUndo(identified->size() > 1 ? Q("opening files") : Q("opening a file"), before, *m_session.config);
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session, true));
@@ -2232,7 +2250,10 @@ Server::dispatch(Rpc::Request const &request) {
     auto config = std::make_shared<Merge::MuxConfig>(*m_session.config);
 
     if (!m_session.beginMuxing())
-      return DispatchResult::error(RpcError::InvalidParams, Q("a mux is already running"));
+      return DispatchResult::error(RpcError::InvalidParams,
+                                   m_session.extracting()
+                                     ? Q("a subtitle extraction is already running")
+                                     : Q("a mux is already running"));
 
     launchWorker(m_session, [this, config, overwrite, allowIncomplete]() {
       MuxCallbacks callbacks;
@@ -2295,6 +2316,120 @@ Server::dispatch(Rpc::Request const &request) {
     return committedEdit(m_session, result, true);
   }
 
+  if (auto const *command = std::get_if<Rpc::ExtractSubtitle>(&request)) {
+    auto track = m_session.track(command->track);
+    if (!track)
+      return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(command->track));
+
+    if (!track->isRegular() || !track->isSubtitles())
+      return DispatchResult::error(RpcError::InvalidParams, Q("only regular subtitle tracks can be extracted"));
+
+    if (track->isAppended())
+      return DispatchResult::error(RpcError::InvalidParams, Q("appended subtitle tracks cannot be extracted individually"));
+
+    if (!track->m_file)
+      return DispatchResult::error(RpcError::InvalidParams, Q("that subtitle track belongs to no source file"));
+
+    auto const fileType = track->m_file->m_type;
+    if ((fileType == mtx::file_type_e::srt)
+        || (fileType == mtx::file_type_e::ssa)
+        || (fileType == mtx::file_type_e::usf)
+        || (fileType == mtx::file_type_e::webvtt)
+        || (fileType == mtx::file_type_e::microdvd))
+      return DispatchResult::error(RpcError::InvalidParams, Q("standalone subtitle files cannot be extracted"));
+
+    auto const codecId = track->m_properties.value(Q("codec_id")).toString();
+    if (!subtitleExtensionFor(track->m_codec, codecId))
+      return DispatchResult::error(RpcError::InvalidParams, Q("subtitle codec '%1' is not extractable as text").arg(track->m_codec));
+
+    auto const destRaw = command->path.trimmed();
+    if (destRaw.isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams, Q("path must not be empty"));
+
+    QFileInfo destInfo{destRaw};
+    if (!QFileInfo{destInfo.dir().absolutePath()}.isDir())
+      return DispatchResult::error(RpcError::InvalidParams, Q("output folder does not exist: %1").arg(destInfo.dir().absolutePath()));
+
+    if (destInfo.isDir())
+      return DispatchResult::error(RpcError::InvalidParams, Q("the destination is a directory: %1").arg(destInfo.absoluteFilePath()));
+
+    auto protectedPaths = Merge::collectInputPaths(*m_session.config);
+    protectedPaths << track->m_file->m_fileName;
+    for (auto const &part : track->m_file->m_additionalParts)
+      protectedPaths << part->m_fileName;
+
+    auto const destination = destInfo.absoluteFilePath();
+    if (Merge::isSourcePath(destination, protectedPaths))
+      return DispatchResult::error(RpcError::InvalidParams, Q("the destination would overwrite a source file: %1").arg(destination));
+
+    auto const exists = destInfo.exists() || destInfo.isSymLink();
+    if (exists && !command->overwrite)
+      return DispatchResult::error(RpcError::InvalidParams, Q("the destination already exists: %1").arg(destination));
+
+    SubtitleExtractJob job;
+    job.sourceFiles << track->m_file->m_fileName;
+    for (auto const &part : track->m_file->m_additionalParts)
+      job.sourceFiles << part->m_fileName;
+    job.trackId        = track->m_id;
+    job.destination    = destination;
+    job.directMatroska = (fileType == mtx::file_type_e::matroska) && track->m_file->m_additionalParts.isEmpty() && !track->m_file->m_isPlaylist;
+    job.overwrite      = command->overwrite;
+    job.protectedPaths = std::move(protectedPaths);
+
+    if (!m_session.beginExtracting())
+      return DispatchResult::error(RpcError::InvalidParams,
+                                   m_session.muxing()
+                                     ? Q("a mux is already running")
+                                     : Q("a subtitle extraction is already running"));
+
+    launchWorker(m_session, [this, job = std::move(job)]() {
+      MuxCallbacks callbacks;
+      callbacks.progress = [this](unsigned percent) {
+        QJsonObject params;
+        params[Q("percent")] = static_cast<int>(percent);
+        notify(Q("merge.extractProgress"), params);
+      };
+      callbacks.line = [this](QString const &text, char kind) {
+        QJsonObject params;
+        params[Q("text")] = text;
+        params[Q("kind")] = kind == 'w' ? Q("warning") : kind == 'e' ? Q("error") : Q("info");
+        notify(Q("merge.extractLine"), params);
+      };
+      callbacks.stopping = [this]() { return m_session.stoppingExtract(); };
+
+      QJsonObject params;
+      params[Q("path")] = job.destination;
+
+      try {
+        auto outcome = runSubtitleExtraction(job, callbacks);
+        params[Q("status")]   = describeMuxStatus(outcome.status);
+        params[Q("exitCode")] = outcome.exitCode;
+        params[Q("warnings")] = static_cast<int>(outcome.warnings);
+        params[Q("errors")]   = static_cast<int>(outcome.errors);
+      } catch (std::exception const &error) {
+        params[Q("status")] = Q("failed");
+        params[Q("error")]  = Q(error.what());
+      } catch (...) {
+        params[Q("status")] = Q("failed");
+        params[Q("error")]  = Q("subtitle extraction failed");
+      }
+
+      notify(Q("merge.extractFinished"), params, [this]() { m_session.endExtracting(); });
+    }, [this]() { m_session.endExtracting(); });
+
+    result[Q("started")] = true;
+    return committedEdit(m_session, result, true);
+  }
+
+  if (std::holds_alternative<Rpc::AbortExtract>(request)) {
+    if (!m_session.extracting())
+      return DispatchResult::error(RpcError::InvalidParams, Q("no subtitle extraction is running"));
+
+    m_session.stopExtracting();
+    result[Q("stopping")] = true;
+    return committedEdit(m_session, result, true);
+  }
+
   if (std::holds_alternative<Rpc::ListJobs>(request)) {
     JobQueue queue;
     queue.load();
@@ -2332,8 +2467,11 @@ Server::dispatch(Rpc::Request const &request) {
   }
 
   if (std::holds_alternative<Rpc::RunPending>(request)) {
-    if (m_session.muxing())
-      return DispatchResult::error(RpcError::InvalidParams, Q("queued jobs cannot run while a foreground mux is running"));
+    if (m_session.muxing() || m_session.extracting())
+      return DispatchResult::error(RpcError::InvalidParams,
+                                   m_session.extracting()
+                                     ? Q("queued jobs cannot run while a subtitle extraction is running")
+                                     : Q("queued jobs cannot run while a foreground mux is running"));
 
     JobQueue queue;
     if (!queue.lockForWriting())
