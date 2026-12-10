@@ -83,6 +83,16 @@ tui-preview size="100x24" theme="dark":
 tui-theme-probe:
     cargo run -q -p mtx-tui -- --theme-probe
 
+# Preview folder markers, palette candidates, and status banners with live WCAG contrast math
+[group('tui')]
+tui-theme-lab *args:
+    cargo run -q -p mtx-tui --example theme_lab -- {{args}}
+
+# Generate a self-contained HTML gallery of real mtx-tui screens across Dark, Light, and Plain themes
+[group('tui')]
+tui-gallery *args:
+    cargo run -q -p mtx-tui --example theme_gallery -- {{args}}
+
 # Print raw terminal key/modifier events until 'q'
 [group('tui')]
 tui-keys:
