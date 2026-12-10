@@ -10,6 +10,7 @@
 #include "mkvtoolnix-gui/merge/mux_output.h"
 #include "mkvtoolnix-gui/merge/track.h"
 #include "mkvtoolnix-gui/util/settings.h"
+#include "mkvtoolnix-gui/util/string.h"
 
 #include <array>
 
@@ -160,6 +161,49 @@ checkReadyToMux(Merge::MuxConfig const &config) {
     return QY("WebM does not support attachments. Uncheck or remove all attachments before multiplexing.");
 
   return {};
+}
+
+bool
+discardsFootage(Merge::MuxConfig const &config) {
+  if (config.m_stopAfterVideoEnds
+      || (config.m_splitMode == Merge::MuxConfig::SplitByParts)
+      || (config.m_splitMode == Merge::MuxConfig::SplitByPartsFrames)
+      || ((config.m_splitMode == Merge::MuxConfig::DoNotSplit) && config.isSplittingEnabled()))
+    return true;
+
+  auto hasDiscardingOption = [](QString const &options) {
+    if (options.trimmed().isEmpty())
+      return false;
+    auto tokens = Util::unescapeSplit(options, Util::EscapeShellUnix);
+    for (auto const &token : tokens)
+      if ((token == Q("--stop-after-video-ends"))
+          || (token == Q("--split"))
+          || token.startsWith(Q("--split=")))
+        return true;
+    return false;
+  };
+
+  if (hasDiscardingOption(config.m_additionalOptions))
+    return true;
+
+  auto fileHasDiscardingOption = [&hasDiscardingOption](auto const &self, Merge::SourceFile const &file) -> bool {
+    for (auto const &track : file.m_tracks)
+      if (hasDiscardingOption(track->m_additionalOptions))
+        return true;
+    for (auto const &appended : file.m_appendedFiles)
+      if (self(self, *appended))
+        return true;
+    for (auto const &part : file.m_additionalParts)
+      if (self(self, *part))
+        return true;
+    return false;
+  };
+
+  for (auto const &file : config.m_files)
+    if (fileHasDiscardingOption(fileHasDiscardingOption, *file))
+      return true;
+
+  return false;
 }
 
 std::optional<QString>

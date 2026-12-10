@@ -62,96 +62,17 @@ pub struct Global {
     pub effective_webm: bool,
     #[serde(default)]
     pub splitting: bool,
-    #[serde(rename = "split-mode", default)]
-    pub split_mode: String,
-    #[serde(rename = "stop-after-video-ends", default)]
-    pub stop_after_video_ends: bool,
-    #[serde(rename = "additional-options", default)]
-    pub additional_options: String,
+    #[serde(rename = "discardsFootage", default)]
+    pub discards_footage: bool,
     /// External chapter file path overriding source file chapters, or empty when unset.
     #[serde(default)]
     pub chapters: String,
-}
-
-fn shell_tokens(input: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut in_token = false;
-    let mut quote: Option<char> = None;
-    let mut chars = input.chars().peekable();
-
-    while let Some(ch) = chars.next() {
-        match quote {
-            Some('\'') => {
-                if ch == '\'' {
-                    quote = None;
-                } else {
-                    current.push(ch);
-                }
-            }
-            Some('"') => {
-                if ch == '"' {
-                    quote = None;
-                } else if ch == '\\' {
-                    if let Some(&next) = chars.peek() {
-                        if matches!(next, '"' | '\\' | '$' | '`') {
-                            current.push(chars.next().unwrap());
-                        } else {
-                            current.push(ch);
-                        }
-                    } else {
-                        current.push(ch);
-                    }
-                } else {
-                    current.push(ch);
-                }
-            }
-            Some(_) => {}
-            None => {
-                if ch.is_whitespace() {
-                    if in_token {
-                        tokens.push(std::mem::take(&mut current));
-                        in_token = false;
-                    }
-                } else if ch == '\'' || ch == '"' {
-                    quote = Some(ch);
-                    in_token = true;
-                } else if ch == '\\' {
-                    in_token = true;
-                    if let Some(next) = chars.next() {
-                        current.push(next);
-                    }
-                } else {
-                    in_token = true;
-                    current.push(ch);
-                }
-            }
-        }
-    }
-
-    if in_token {
-        tokens.push(current);
-    }
-
-    tokens
 }
 
 impl Global {
     /// True when the project outputs WebM, either explicitly or via destination extension.
     pub fn is_webm_output(&self) -> bool {
         self.effective_webm || self.webm
-    }
-
-    /// True when global mux settings can discard parts of the selected inputs
-    /// (`parts` / `parts-frames` range cuts, raw `--split` via additional options
-    /// where `split-mode` is `"none"`, or `stop-after-video-ends`).
-    pub fn discards_footage(&self) -> bool {
-        self.stop_after_video_ends
-            || (self.splitting
-                && matches!(self.split_mode.as_str(), "parts" | "parts-frames" | "none"))
-            || shell_tokens(&self.additional_options)
-                .iter()
-                .any(|tok| tok == "--stop-after-video-ends")
     }
 }
 
@@ -329,11 +250,11 @@ impl State {
 
     /// Estimates output size by summing `size_in_bytes()` across copied streams and attachments.
     ///
-    /// Returns [`Projection::Unknown`] when global mux settings can discard selected footage
-    /// (such as `parts` / `parts-frames` range cuts, `stop-after-video-ends`, or manual `--split`
+    /// Returns [`Projection::Unknown`] when `mkvtoolnix-core` reports `global.discardsFootage`
+    /// (such as `parts` / `parts-frames` range cuts, `stop-after-video-ends`, or raw `--split`
     /// additional options), so the bar never displays an inflated `~` estimate or `≥` lower bound.
     pub fn projection(&self) -> Projection {
-        if self.global.discards_footage() {
+        if self.global.discards_footage {
             return Projection::Unknown;
         }
 
@@ -504,6 +425,7 @@ struct StreamFields {
     track_id: Option<u64>,
     measured_bytes: Option<u64>,
     measured_bitrate: Option<u64>,
+    extractable_extension: Option<String>,
 }
 
 /// Flat wire representation of a track row as sent by `mkvtoolnix-core`.
@@ -554,6 +476,8 @@ struct Wire {
     measured_bytes: Option<u64>,
     #[serde(rename = "measuredBitrate", default)]
     measured_bitrate: Option<u64>,
+    #[serde(rename = "extractableExtension", default)]
+    extractable_extension: Option<String>,
     #[serde(default)]
     properties: serde_json::Map<String, serde_json::Value>,
     #[serde(rename = "hearingImpaired", default)]
@@ -620,6 +544,7 @@ impl<'de> Deserialize<'de> for Track {
                 track_id: wire.track_id,
                 measured_bytes: wire.measured_bytes,
                 measured_bitrate: wire.measured_bitrate,
+                extractable_extension: wire.extractable_extension.filter(|ext| !ext.is_empty()),
             })),
             "tags" => What::Tags {
                 track_id: wire.track_id,
@@ -1085,45 +1010,11 @@ impl Track {
         )
     }
 
-    /// File extension (`srt`, `ass`, `ssa`, `vtt`, `usf`) when this row is an
-    /// extractable text subtitle track from a container; `None` for appended rows,
-    /// standalone subtitle files, and bitmap subtitle tracks.
-    pub fn extractable_subtitle_extension(&self, files: &[File]) -> Option<&'static str> {
-        let stream = self.stream()?;
-        if self.kind != "subtitles" || stream.appended() {
-            return None;
-        }
-        let parent = self
-            .file
-            .as_deref()
-            .and_then(|file_id| files.iter().find(|file| file.id == file_id))?;
-        if matches!(
-            parent.canonical_container(),
-            "SRT subtitles"
-                | "SSA/ASS subtitles"
-                | "USF subtitles"
-                | "WebVTT subtitles"
-                | "MicroDVD"
-        ) {
-            return None;
-        }
-
-        if let Some(codec_id) = self.properties.get("codec_id").and_then(|v| v.as_str()) {
-            match codec_id.trim().to_ascii_uppercase().as_str() {
-                "S_TEXT/UTF8" | "S_TEXT/ASCII" => return Some("srt"),
-                "S_TEXT/SSA" | "S_SSA" => return Some("ssa"),
-                "S_TEXT/ASS" | "S_ASS" => return Some("ass"),
-                "S_TEXT/WEBVTT" => return Some("vtt"),
-                "S_TEXT/USF" => return Some("usf"),
-                _ => {}
-            }
-        }
-
-        match stream.0.codec.as_str() {
-            "SubRip/SRT" | "Timed Text" => Some("srt"),
-            "SubStationAlpha" => Some("ass"),
-            "WebVTT" => Some("vtt"),
-            "UniversalSubtitleFormat" => Some("usf"),
+    /// File extension (`srt`, `ass`, `ssa`, `vtt`, `usf`) reported by `mkvtoolnix-core`
+    /// when this row is an extractable text subtitle track; `None` otherwise.
+    pub fn extractable_subtitle_extension(&self) -> Option<&str> {
+        match &self.what {
+            What::Stream(stream) => stream.extractable_extension.as_deref(),
             _ => None,
         }
     }
@@ -2426,29 +2317,27 @@ mod tests {
                     {"id":"f2","fileName":"/movies/Clip.mp4","container":"MP4/QuickTime"}
                 ],
                 "tracks":[
-                    {"id":"s0","type":"subtitles","file":"f0","codec":"SubRip/SRT","language":"en","properties":{"codec_id":"S_TEXT/UTF8"}},
-                    {"id":"s1","type":"subtitles","file":"f0","codec":"SubStationAlpha","language":"und","properties":{"codec_id":"S_TEXT/SSA"}},
-                    {"id":"s2","type":"subtitles","file":"f0","codec":"HDMV PGS","language":"en","properties":{"codec_id":"S_HDMV/PGS"}},
-                    {"id":"s3","type":"subtitles","file":"f0","codec":"SubRip/SRT","language":"fr","appended":true,"properties":{"codec_id":"S_TEXT/UTF8"}},
-                    {"id":"s4","type":"subtitles","file":"f1","codec":"SubRip/SRT","language":"en"},
-                    {"id":"s5","type":"subtitles","file":"f2","codec":"Timed Text","language":"ja"}
+                    {"id":"s0","type":"subtitles","file":"f0","codec":"SubRip/SRT","language":"en","extractableExtension":"srt"},
+                    {"id":"s1","type":"subtitles","file":"f0","codec":"SubStationAlpha","language":"und","extractableExtension":"ssa"},
+                    {"id":"s2","type":"subtitles","file":"f0","codec":"HDMV PGS","language":"en"},
+                    {"id":"s3","type":"subtitles","file":"f1","codec":"SubRip/SRT","language":"en","extractableExtension":""},
+                    {"id":"s4","type":"subtitles","file":"f2","codec":"Timed Text","language":"ja","extractableExtension":"srt"}
                 ]
             }"#,
         )
         .expect("state");
 
-        assert_eq!(state.tracks[0].extractable_subtitle_extension(&state.files), Some("srt"));
+        assert_eq!(state.tracks[0].extractable_subtitle_extension(), Some("srt"));
         assert_eq!(state.tracks[0].default_subtitle_filename(&state.files, "srt"), "Show (2024).en.srt");
 
-        assert_eq!(state.tracks[1].extractable_subtitle_extension(&state.files), Some("ssa"));
+        assert_eq!(state.tracks[1].extractable_subtitle_extension(), Some("ssa"));
         assert_eq!(state.tracks[1].default_subtitle_filename(&state.files, "ssa"), "Show (2024).ssa");
 
-        assert_eq!(state.tracks[2].extractable_subtitle_extension(&state.files), None);
-        assert_eq!(state.tracks[3].extractable_subtitle_extension(&state.files), None);
-        assert_eq!(state.tracks[4].extractable_subtitle_extension(&state.files), None);
+        assert_eq!(state.tracks[2].extractable_subtitle_extension(), None);
+        assert_eq!(state.tracks[3].extractable_subtitle_extension(), None);
 
-        assert_eq!(state.tracks[5].extractable_subtitle_extension(&state.files), Some("srt"));
-        assert_eq!(state.tracks[5].default_subtitle_filename(&state.files, "srt"), "Clip.ja.srt");
+        assert_eq!(state.tracks[4].extractable_subtitle_extension(), Some("srt"));
+        assert_eq!(state.tracks[4].default_subtitle_filename(&state.files, "srt"), "Clip.ja.srt");
     }
 
     #[test]
@@ -2463,12 +2352,8 @@ mod tests {
         };
 
         for whole_global in [
-            r#""splitting":false"#,
-            r#""splitting":true,"split-mode":"size""#,
-            r#""splitting":true,"split-mode":"duration""#,
-            r#""splitting":true,"split-mode":"timestamps""#,
-            r#""splitting":true,"split-mode":"frames""#,
-            r#""splitting":true,"split-mode":"chapters""#,
+            r#""splitting":false,"discardsFootage":false"#,
+            r#""splitting":true,"discardsFootage":false"#,
         ] {
             let s: State = serde_json::from_str(&base_json(whole_global, true)).unwrap();
             assert!(
@@ -2478,78 +2363,13 @@ mod tests {
             );
         }
 
-        for cut_global in [
-            r#""splitting":true,"split-mode":"parts""#,
-            r#""splitting":true,"split-mode":"parts-frames""#,
-            r#""splitting":true,"split-mode":"none""#,
-            r#""splitting":false,"stop-after-video-ends":true"#,
-        ] {
-            for measured in [true, false] {
-                let s: State = serde_json::from_str(&base_json(cut_global, measured)).unwrap();
-                assert_eq!(
-                    s.projection(),
-                    Projection::Unknown,
-                    "discarding mode {cut_global} (measured={measured}) must suppress projection"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn extractable_subtitles_use_canonical_container_and_legacy_ssa_ass_codec_ids() {
-        let state: State = serde_json::from_str(
-            r#"{
-                "files": [
-                    {"id":"f0","fileName":"/movies/sub.srt","container":"SRT-Textuntertitel","containerId":"SRT subtitles"},
-                    {"id":"f1","fileName":"/movies/Film.mkv","container":"Matroska","containerId":"Matroska"}
-                ],
-                "tracks": [
-                    {"id":"s0","type":"subtitles","file":"f0","codec":"SubRip/SRT","language":"de","properties":{"codec_id":"S_TEXT/UTF8"}},
-                    {"id":"s1","type":"subtitles","file":"f1","codec":"S_SSA","language":"en","properties":{"codec_id":"S_SSA"}},
-                    {"id":"s2","type":"subtitles","file":"f1","codec":"S_ASS","language":"ja","properties":{"codec_id":"S_ASS"}}
-                ]
-            }"#,
-        )
-        .expect("state");
-
-        assert_eq!(state.tracks[0].extractable_subtitle_extension(&state.files), None);
-        assert_eq!(state.tracks[1].extractable_subtitle_extension(&state.files), Some("ssa"));
-        assert_eq!(state.tracks[2].extractable_subtitle_extension(&state.files), Some("ass"));
-    }
-
-    #[test]
-    fn additional_options_stop_after_video_ends_suppresses_output_projection() {
-        let base_json = |additional_options: &str| {
-            format!(
-                r#"{{"global":{{"additional-options":{additional_options}}},
-                    "files":[{{"id":"f0","fileName":"/x/a.mkv"}}],
-                    "tracks":[{{"id":"t0","type":"audio","file":"f0","copy":true,"properties":{{"tag_number_of_bytes":"1920000"}}}}]}}"#
-            )
-        };
-
-        for discarding in [
-            r#""--stop-after-video-ends""#,
-            r#""--clusters-in-meta-seek \"--stop-after-video-ends\"""#,
-            r#""'--stop-after-video-ends'""#,
-        ] {
-            let s: State = serde_json::from_str(&base_json(discarding)).unwrap();
-            assert!(
-                s.global.discards_footage(),
-                "expected discards_footage for {discarding}"
+        for measured in [true, false] {
+            let s: State = serde_json::from_str(&base_json(r#""discardsFootage":true"#, measured)).unwrap();
+            assert_eq!(
+                s.projection(),
+                Projection::Unknown,
+                "discardsFootage=true (measured={measured}) must suppress projection"
             );
-            assert_eq!(s.projection(), Projection::Unknown);
-        }
-
-        for non_discarding in [
-            r#""--clusters-in-meta-seek""#,
-            r#""--title --stop-after-video-ends-not""#,
-        ] {
-            let s: State = serde_json::from_str(&base_json(non_discarding)).unwrap();
-            assert!(
-                !s.global.discards_footage(),
-                "did not expect discards_footage for {non_discarding}"
-            );
-            assert!(matches!(s.projection(), Projection::Whole { .. }));
         }
     }
 }

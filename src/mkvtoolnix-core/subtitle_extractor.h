@@ -14,11 +14,20 @@
 
 #include "mkvtoolnix-core/mux_runner.h"
 
+namespace mtx::gui::Merge {
+class Track;
+}
+
 namespace mtx::gui::Core {
 
 /// File extension (`srt`, `ass`, `ssa`, `vtt`, `usf`) for an extractable text
 /// subtitle codec, or empty when the track cannot be extracted as text.
 std::optional<QString> subtitleExtensionFor(QString const &codec, QString const &codecId = {});
+
+/// Authoritative check for whether a track can be extracted as text subtitles.
+/// Shared by `merge.state` (`extractableExtension`) and `merge.extractSubtitle`.
+/// When `reason` is non-null and extraction is disallowed, writes the user-facing error.
+std::optional<QString> extractableSubtitleExtension(Merge::Track const &track, QString *reason = nullptr);
 
 struct SubtitleExtractJob {
   QStringList sourceFiles;

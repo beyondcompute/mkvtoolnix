@@ -307,8 +307,8 @@ pub fn sample_state() -> State {
              "properties":{"audio_channels":2,"audio_sampling_frequency":44100,"tag_number_of_bytes":"100663296"}},
             {"id":"t4","type":"audio","codec":"AC-3","language":"en","name":"Director's commentary","copy":false,"enabled":true,"default":false,"forced":false,"appended":false,"file":"f2",
              "properties":{"audio_channels":2,"audio_sampling_frequency":48000}},
-            {"id":"t5","type":"subtitles","codec":"SubRip/SRT","language":"en","name":"","copy":true,"enabled":true,"default":false,"forced":false,"appended":false,"properties":{}},
-            {"id":"t6","type":"subtitles","codec":"SubRip/SRT","language":"de","name":"Forced","copy":true,"enabled":false,"default":false,"forced":true,"appended":false,"properties":{}},
+            {"id":"t5","type":"subtitles","codec":"SubRip/SRT","language":"en","name":"","copy":true,"enabled":true,"default":false,"forced":false,"appended":false,"extractableExtension":"srt","properties":{}},
+            {"id":"t6","type":"subtitles","codec":"SubRip/SRT","language":"de","name":"Forced","copy":true,"enabled":false,"default":false,"forced":true,"appended":false,"extractableExtension":"srt","properties":{}},
             {"id":"t7","type":"chapters","codec":"","language":"","name":"","copy":true,"enabled":true,"default":false,"forced":false,"appended":false,"file":"f0","entries":12,"properties":{}},
             {"id":"t8","type":"global-tags","codec":"","language":"","name":"","copy":true,"enabled":true,"default":false,"forced":false,"appended":false,"file":"f0","entries":3,"properties":{}},
             {"id":"t9","type":"global-tags","codec":"","language":"","name":"","copy":true,"enabled":true,"default":false,"forced":false,"appended":false,"file":"f2","entries":1,"properties":{}}

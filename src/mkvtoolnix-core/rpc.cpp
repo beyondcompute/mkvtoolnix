@@ -383,6 +383,9 @@ describeTrack(Session const &session,
     }
   }
 
+  if (auto ext = extractableSubtitleExtension(track); ext)
+    object[Q("extractableExtension")] = *ext;
+
   // For those same three types mkvmerge reports a count rather than a codec, and
   // the GUI shows it where the codec would go (TrackModel::setItemsFromTrack).
   // Sent as its own field rather than pushed into "codec": what it counts is a
@@ -567,6 +570,7 @@ stateObject(Session const &session,
   if (existingDestination)
     global[Q("existingDestination")] = *existingDestination;
   global[Q("splitting")]         = config.isSplittingEnabled();
+  global[Q("discardsFootage")]   = discardsFootage(config);
   global[Q("effectiveWebm")]     = effectiveWebmMode(config);
   root[Q("global")]              = global;
 
@@ -2457,26 +2461,9 @@ Server::dispatch(Rpc::Request const &request) {
     if (!track)
       return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(command->track));
 
-    if (!track->isRegular() || !track->isSubtitles())
-      return DispatchResult::error(RpcError::InvalidParams, Q("only regular subtitle tracks can be extracted"));
-
-    if (track->isAppended())
-      return DispatchResult::error(RpcError::InvalidParams, Q("appended subtitle tracks cannot be extracted individually"));
-
-    if (!track->m_file)
-      return DispatchResult::error(RpcError::InvalidParams, Q("that subtitle track belongs to no source file"));
-
-    auto const fileType = track->m_file->m_type;
-    if ((fileType == mtx::file_type_e::srt)
-        || (fileType == mtx::file_type_e::ssa)
-        || (fileType == mtx::file_type_e::usf)
-        || (fileType == mtx::file_type_e::webvtt)
-        || (fileType == mtx::file_type_e::microdvd))
-      return DispatchResult::error(RpcError::InvalidParams, Q("standalone subtitle files cannot be extracted"));
-
-    auto const codecId = track->m_properties.value(Q("codec_id")).toString();
-    if (!subtitleExtensionFor(track->m_codec, codecId))
-      return DispatchResult::error(RpcError::InvalidParams, Q("subtitle codec '%1' is not extractable as text").arg(track->m_codec));
+    QString reason;
+    if (!extractableSubtitleExtension(*track, &reason))
+      return DispatchResult::error(RpcError::InvalidParams, reason);
 
     auto const destRaw = command->path.trimmed();
     if (destRaw.isEmpty())
@@ -2508,7 +2495,7 @@ Server::dispatch(Rpc::Request const &request) {
       job.sourceFiles << part->m_fileName;
     job.trackId        = track->m_id;
     job.destination    = destination;
-    job.directMatroska = (fileType == mtx::file_type_e::matroska) && track->m_file->m_additionalParts.isEmpty() && !track->m_file->m_isPlaylist;
+    job.directMatroska = (track->m_file->m_type == mtx::file_type_e::matroska) && track->m_file->m_additionalParts.isEmpty() && !track->m_file->m_isPlaylist;
     job.overwrite      = command->overwrite;
     job.protectedPaths = std::move(protectedPaths);
 

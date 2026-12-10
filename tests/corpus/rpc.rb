@@ -5340,6 +5340,8 @@ scenario "merge.extractSubtitle extracts SRT and ASS tracks from Matroska and me
   srt_track = subs.find { |t| t["codec"].include?("SRT") }
   ass_track = subs.find { |t| t["codec"].include?("SubStationAlpha") }
   expect(srt_track && ass_track, "expected SRT and ASS tracks, got #{subs.inspect}")
+  expect(srt_track["extractableExtension"] == "srt", "expected srt extractableExtension, got #{srt_track.inspect}")
+  expect(ass_track["extractableExtension"] == "ass", "expected ass extractableExtension, got #{ass_track.inspect}")
 
   out_srt = File.join(tmp_dir, "WithSubs.en.srt")
   started = c.result("merge.extractSubtitle", "track" => srt_track["id"], "path" => out_srt)
@@ -5379,6 +5381,9 @@ scenario "merge.extractSubtitle enforces overwrite, source protection, validatio
   mkv_sub = state["tracks"].find { |t| t["type"] == "subtitles" && t["file"] == state["files"][0]["id"] }
   standalone_sub = state["tracks"].find { |t| t["type"] == "subtitles" && t["file"] == state["files"][2]["id"] }
   expect(audio && mkv_sub && standalone_sub, "expected audio, mkv sub, and standalone sub rows")
+  expect(!audio.key?("extractableExtension"), "audio track must omit extractableExtension: #{audio.inspect}")
+  expect(mkv_sub["extractableExtension"] == "srt", "mkv subtitle must report extractableExtension=srt: #{mkv_sub.inspect}")
+  expect(!standalone_sub.key?("extractableExtension"), "standalone subtitle must omit extractableExtension: #{standalone_sub.inspect}")
 
   bad_id = c.call("merge.extractSubtitle", "track" => "track-999999", "path" => File.join(tmp_dir, "x.srt"))
   expect(bad_id.dig("error", "code") == -32001, "expected UnknownObject for missing track: #{bad_id.inspect}")
@@ -5402,6 +5407,7 @@ scenario "merge.extractSubtitle enforces overwrite, source protection, validatio
   appended_sub = appended_state["tracks"].find { |t| t["type"] == "subtitles" && t["appended"] == true }
   mkv_sub = appended_state["tracks"].find { |t| t["type"] == "subtitles" && t["appended"] == false }
   expect(appended_sub && mkv_sub, "expected regular and appended subtitle rows")
+  expect(!appended_sub.key?("extractableExtension"), "appended subtitle must omit extractableExtension: #{appended_sub.inspect}")
   bad_appended = c.call("merge.extractSubtitle", "track" => appended_sub["id"], "path" => File.join(tmp_dir, "app.srt"))
   expect(bad_appended["error"], "expected error for appended subtitle track")
 
@@ -5433,6 +5439,7 @@ scenario "merge.extractSubtitle extracts Timed Text from MP4 via mkvmerge bridge
   state = c.result("merge.new", "paths" => [mp4_in])
   sub = state["tracks"].find { |t| t["type"] == "subtitles" }
   expect(sub, "expected Timed Text track in MP4: #{state['tracks'].inspect}")
+  expect(sub["extractableExtension"] == "srt", "MP4 Timed Text must report extractableExtension=srt: #{sub.inspect}")
 
   out_srt = File.join(tmp_dir, "Bridge.srt")
   c.result("merge.extractSubtitle", "track" => sub["id"], "path" => out_srt)
@@ -5638,6 +5645,7 @@ scenario "track-level --split enables splitting and detects existing split outpu
 
   global = c.result("merge.open", "path" => cfg).fetch("global")
   expect(global["splitting"] == true, "expected track-level --split to enable global.splitting: #{global.inspect}")
+  expect(global["discardsFootage"] == true, "expected track-level --split to enable global.discardsFootage: #{global.inspect}")
   expect(global["destinationExists"] == true && global["existingDestination"] == split_part,
          "expected split part overwrite detection for track-level --split: #{global.inspect}")
 end
@@ -5859,6 +5867,70 @@ scenario "additional-options -w/--webm, WebM attachment/coverArt/run guards, mis
 
   _, err_mt, status_mt = Open3.capture3(CORE, "muxthis", mkv_proj, File.join(tmp_dir, "out_mt.mtxcfg"), "0", "maybe")
   expect(status_mt.exitstatus == 2 && err_mt.include?("yes or no"), "CLI muxthis should reject invalid value with exit 2: #{status_mt.inspect} #{err_mt.inspect}")
+end
+
+scenario "global.discardsFootage and tracks[].extractableExtension cover split/stop rules and text formats" do |c, tmp_dir|
+  wav = write_wav(File.join(tmp_dir, "tone.wav"), 4_800, channels: 1)
+  st = c.result("merge.new", "paths" => [wav])
+  expect(st["global"]["discardsFootage"] == false, "fresh state must not set discardsFootage")
+
+  # Non-discarding split modes keep discardsFootage false while enabling splitting.
+  %w[size duration timestamps frames chapters].each do |mode|
+    g = c.result("merge.set", "key" => "split-mode", "value" => mode)["state"]["global"]
+    expect(g["splitting"] == true && g["discardsFootage"] == false,
+           "split-mode=#{mode} should set splitting=true, discardsFootage=false: #{g.inspect}")
+  end
+
+  # Range cuts set discardsFootage true.
+  %w[parts parts-frames].each do |mode|
+    g = c.result("merge.set", "key" => "split-mode", "value" => mode)["state"]["global"]
+    expect(g["discardsFootage"] == true, "split-mode=#{mode} must set discardsFootage=true: #{g.inspect}")
+  end
+  c.result("merge.set", "key" => "split-mode", "value" => "none")
+
+  # Explicit stop-after-video-ends sets discardsFootage true.
+  expect(c.result("merge.set", "key" => "stop-after-video-ends", "value" => true)["state"]["global"]["discardsFootage"] == true,
+         "stop-after-video-ends=true must set discardsFootage=true")
+  c.result("merge.set", "key" => "stop-after-video-ends", "value" => false)
+
+  # Global additional-options tokenization handles quotes and ignores similar prefixes.
+  [
+    "--stop-after-video-ends",
+    "'--stop-after-video-ends'",
+    "--split parts:00:00:00-00:00:01",
+    "--split=size:10M",
+  ].each do |opts|
+    g = c.result("merge.set", "key" => "additional-options", "value" => opts)["state"]["global"]
+    expect(g["discardsFootage"] == true, "additional-options=#{opts.inspect} must set discardsFootage=true: #{g.inspect}")
+  end
+  [
+    "--clusters-in-meta-seek",
+    "--title --stop-after-video-ends-not",
+    "--split-max-files 2",
+  ].each do |opts|
+    g = c.result("merge.set", "key" => "additional-options", "value" => opts)["state"]["global"]
+    expect(g["discardsFootage"] == false, "additional-options=#{opts.inspect} must keep discardsFootage=false: #{g.inspect}")
+  end
+  c.result("merge.set", "key" => "additional-options", "value" => "")
+
+  # Track-level --stop-after-video-ends also sets discardsFootage true.
+  cfg = File.join(tmp_dir, "track_stop.mtxcfg")
+  c.result("merge.save", "path" => cfg, "persistMetadata" => false)
+  parsed = JSON.parse(File.read(cfg))
+  parsed["input"]["files"]["0"]["tracks"]["0"]["additionalOptions"] = "--stop-after-video-ends"
+  File.write(cfg, JSON.generate(parsed))
+  expect(c.result("merge.open", "path" => cfg).dig("global", "discardsFootage") == true,
+         "track-level --stop-after-video-ends must set discardsFootage=true")
+
+  # extractableExtension reports ssa and vtt alongside srt/ass.
+  ssa = File.join(tmp_dir, "line.ssa")
+  File.write(ssa, "[Script Info]\nScriptType: v4.00\n[Events]\nFormat: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: Marked=0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello SSA\n")
+  vtt = File.join(tmp_dir, "line.vtt")
+  File.write(vtt, "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello VTT\n")
+  sub_mkv = File.join(tmp_dir, "formats.mkv")
+  expect(system(MKVMERGE, "-q", "-o", sub_mkv, ssa, vtt), "failed to mux ssa + vtt")
+  exts = c.result("merge.new", "paths" => [sub_mkv])["tracks"].map { |t| t["extractableExtension"] }
+  expect(exts == ["ssa", "vtt"], "expected ['ssa', 'vtt'], got #{exts.inspect}")
 end
 
 puts

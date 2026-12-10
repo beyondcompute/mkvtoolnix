@@ -758,6 +758,10 @@ fn subtitle_extraction_and_unselected_add_work_end_to_end() {
             .iter()
             .position(|t| t.kind == "subtitles")
             .expect("subtitle row");
+        assert_eq!(
+            app.state.tracks[sub_row].extractable_subtitle_extension(),
+            Some("srt")
+        );
         app.tracks.move_to(sub_row, app.rows().len(), 8);
 
         let mut encoder = None;

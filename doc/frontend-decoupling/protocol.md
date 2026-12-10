@@ -83,7 +83,10 @@ are mutually exclusive within a session.
 
 `merge.extractSubtitle` extracts a non-appended text subtitle stream (`SubRip/SRT`,
 `Timed Text`, `SubStationAlpha`, `WebVTT`, `UniversalSubtitleFormat`; excluding standalone
-subtitle files and bitmap subtitles). Single Matroska inputs invoke `mkvextract`
+subtitle files and bitmap subtitles). Extractable subtitle tracks carry `extractableExtension`
+(`"srt"`, `"ass"`, `"ssa"`, `"vtt"`, `"usf"`) in `merge.state` (omitted for non-extractable,
+appended, bitmap, or standalone subtitle tracks), derived by the same check
+`merge.extractSubtitle` enforces. Single Matroska inputs invoke `mkvextract`
 directly; non-Matroska, multi-part, and playlist inputs remux the stream into a
 scratch Matroska file via `mkvmerge` and extract it from there. Output is staged
 beside `path`, refuses to overwrite existing files unless `overwrite: true`, and
@@ -258,7 +261,10 @@ WebM; passing `-w` or `--webm` in `additional-options` has the same effect.
 cover-art admission (`merge.addAttachments`, `merge.coverArt`,
 `merge.previewCoverArt`, `merge.applyCoverArt`, enabling attachments via
 `merge.setCopy`/`merge.editTracks`, and `merge.validate`/`merge.run`
-readiness).
+readiness). Likewise, `state.global.discardsFootage` reports whether mux settings
+can discard part of the selected inputs (`split-mode` of `parts` or
+`parts-frames`, `stop-after-video-ends`, or global/track `additional-options`
+passing `--stop-after-video-ends` or raw `--split`).
 
 `setCopy` accepts either `track` or `tracks` (not both), allowing batch
 operations such as toggling all tag rows as a single Undo step. `setTrack`

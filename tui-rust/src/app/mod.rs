@@ -349,7 +349,7 @@ enum Transition {
     BeginDestination,
     BeginExtractSubtitle {
         track: String,
-        extension: &'static str,
+        extension: String,
     },
     BeginNamePrompt,
     BeginPropertyPrompt,
@@ -439,14 +439,14 @@ impl App {
         self.supports_extract_subtitle = supported;
     }
 
-    pub fn extractable_subtitle(&self) -> Option<(&crate::model::Track, &'static str)> {
+    pub fn extractable_subtitle(&self) -> Option<(&crate::model::Track, &str)> {
         if !self.supports_extract_subtitle {
             return None;
         }
         match self.rows().get(self.tracks.cursor()) {
             Some(Row::Stream(at)) => self.state.track(*at).and_then(|track| {
                 track
-                    .extractable_subtitle_extension(&self.state.files)
+                    .extractable_subtitle_extension()
                     .map(|ext| (track, ext))
             }),
             _ => None,
@@ -795,7 +795,7 @@ impl App {
                     let (track, extension) = self.extractable_subtitle()?;
                     Some(Transition::BeginExtractSubtitle {
                         track: track.id.clone(),
-                        extension,
+                        extension: extension.to_owned(),
                     })
                 }
             },

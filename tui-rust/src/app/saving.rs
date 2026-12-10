@@ -58,7 +58,7 @@ pub(super) enum SavingPurpose {
     Destination,
     ExtractSubtitle {
         track: String,
-        extension: &'static str,
+        extension: String,
     },
 }
 
@@ -690,7 +690,7 @@ impl App {
         self.mode = Mode::Saving(field);
     }
 
-    pub(super) fn begin_extract_subtitle(&mut self, track_id: String, extension: &'static str) {
+    pub(super) fn begin_extract_subtitle(&mut self, track_id: String, extension: String) {
         let Some(track) = self.state.tracks.iter().find(|track| track.id == track_id) else {
             return;
         };
@@ -704,7 +704,7 @@ impl App {
             })
             .or_else(|| self.opened_in.clone())
             .unwrap_or_else(crate::paths::current_directory);
-        let name = track.default_subtitle_filename(&self.state.files, extension);
+        let name = track.default_subtitle_filename(&self.state.files, &extension);
 
         let mut field = Saving {
             purpose: SavingPurpose::ExtractSubtitle {
@@ -1336,7 +1336,7 @@ mod tests {
                     {"id": "f0", "fileName": movie, "container": "Matroska"}
                 ],
                 "tracks": [
-                    {"id": "t0", "type": "subtitles", "file": "f0", "trackId": 0, "codec": "SubRip/SRT", "language": "en", "copy": true, "properties": {"codec_id": "S_TEXT/UTF8"}}
+                    {"id": "t0", "type": "subtitles", "file": "f0", "trackId": 0, "codec": "SubRip/SRT", "language": "en", "copy": true, "extractableExtension": "srt", "properties": {"codec_id": "S_TEXT/UTF8"}}
                 ],
                 "global": {"destination": at.join("Episode (1).mkv")}
             }))
@@ -1407,7 +1407,7 @@ mod tests {
                     {"id": "f1", "fileName": open_sub, "container": "SRT subtitles"}
                 ],
                 "tracks": [
-                    {"id": "t0", "type": "subtitles", "file": "f0", "trackId": 0, "codec": "SubRip/SRT", "language": "en", "copy": true, "properties": {"codec_id": "S_TEXT/UTF8"}}
+                    {"id": "t0", "type": "subtitles", "file": "f0", "trackId": 0, "codec": "SubRip/SRT", "language": "en", "copy": true, "extractableExtension": "srt", "properties": {"codec_id": "S_TEXT/UTF8"}}
                 ],
                 "global": {"destination": at.join("Episode (1).mkv")}
             }))

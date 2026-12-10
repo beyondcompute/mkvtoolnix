@@ -17,6 +17,8 @@
 #include "common/qt.h"
 #include "mkvtoolnix-core/subtitle_extractor.h"
 #include "mkvtoolnix-gui/merge/mux_output.h"
+#include "mkvtoolnix-gui/merge/source_file.h"
+#include "mkvtoolnix-gui/merge/track.h"
 #include "mkvtoolnix-gui/util/settings.h"
 
 namespace mtx::gui::Core {
@@ -45,6 +47,47 @@ subtitleExtensionFor(QString const &codec,
   if (codec == Q("UniversalSubtitleFormat"))
     return Q("usf");
 
+  return {};
+}
+
+std::optional<QString>
+extractableSubtitleExtension(Merge::Track const &track,
+                             QString *reason) {
+  if (!track.isRegular() || !track.isSubtitles()) {
+    if (reason)
+      *reason = Q("only regular subtitle tracks can be extracted");
+    return {};
+  }
+
+  if (track.isAppended()) {
+    if (reason)
+      *reason = Q("appended subtitle tracks cannot be extracted individually");
+    return {};
+  }
+
+  if (!track.m_file) {
+    if (reason)
+      *reason = Q("that subtitle track belongs to no source file");
+    return {};
+  }
+
+  auto const fileType = track.m_file->m_type;
+  if ((fileType == mtx::file_type_e::srt)
+      || (fileType == mtx::file_type_e::ssa)
+      || (fileType == mtx::file_type_e::usf)
+      || (fileType == mtx::file_type_e::webvtt)
+      || (fileType == mtx::file_type_e::microdvd)) {
+    if (reason)
+      *reason = Q("standalone subtitle files cannot be extracted");
+    return {};
+  }
+
+  auto const codecId = track.m_properties.value(Q("codec_id")).toString();
+  if (auto ext = subtitleExtensionFor(track.m_codec, codecId); ext)
+    return ext;
+
+  if (reason)
+    *reason = Q("subtitle codec '%1' is not extractable as text").arg(track.m_codec);
   return {};
 }
 

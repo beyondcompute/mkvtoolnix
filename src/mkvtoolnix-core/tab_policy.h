@@ -60,6 +60,12 @@ std::optional<QString> checkMissingAudioTrack(Merge::MuxConfig const &config);
 // configuration is structurally perfect and still cannot be muxed.
 std::optional<QString> checkReadyToMux(Merge::MuxConfig const &config);
 
+// True when global or per-track settings can discard part of the selected
+// inputs (range cuts via parts/parts-frames, stop-after-video-ends, or raw
+// --split / --stop-after-video-ends options), making whole-input size sums
+// invalid as output estimates.
+bool discardsFootage(Merge::MuxConfig const &config);
+
 // Mirrors Tab::findExistingDestination(). Returns a file the mux would
 // overwrite, or nothing.
 //
