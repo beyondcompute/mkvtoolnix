@@ -31,7 +31,7 @@
 namespace mtx::gui::Core {
 
 struct DestinationEnv {
-  // Defaults are the headless ones: the real filesystem, and no job queue.
+  // Defaults are the headless ones: the real filesystem and the on-disk job queue.
   std::function<bool(QString const &)> fileExists;
   std::function<QSet<QString>()>       pendingJobDestinations;
 

@@ -845,3 +845,65 @@ fn cli_once_opens_saved_mtxcfg_project() {
         );
     });
 }
+
+#[test]
+fn cli_inspect_resolves_relative_mtxcfg_paths_and_renders_schema_options() {
+    let Some(core_bin) = common::core_binary() else {
+        return;
+    };
+
+    with_core!(client, scratch, {
+        let srt = scratch.join("Rel.srt");
+        common::write_srt(&srt);
+        client
+            .call("merge.new", json!({"paths": [srt.to_str().unwrap()]}))
+            .unwrap();
+        let state = client.call("merge.state", json!({})).unwrap();
+        let tid = state["tracks"][0]["id"].as_str().unwrap();
+        client
+            .call("merge.setTrack", json!({"tracks": [tid], "props": {"delay": "-150"}}))
+            .unwrap();
+
+        let project = scratch.join("rel.mtxcfg");
+        client
+            .call(
+                "merge.save",
+                json!({"path": project.to_str().unwrap(), "persistMetadata": false}),
+            )
+            .unwrap();
+
+        // Rewrite fileName and destination to relative paths inside the .mtxcfg (as `mkvtoolnix-core build` writes).
+        let raw = std::fs::read_to_string(&project).unwrap();
+        let abs_srt = srt.to_str().unwrap().replace('\\', "\\\\");
+        let abs_dest = scratch.join("Rel.mks").to_str().unwrap().replace('\\', "\\\\");
+        let rel_json = raw
+            .replace(&abs_srt, "Rel.srt")
+            .replace(&abs_dest, "rel_out.mks");
+        std::fs::write(&project, rel_json).unwrap();
+
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_mkvtui"))
+            .current_dir(scratch)
+            .arg("--core")
+            .arg(&core_bin)
+            .arg("--inspect")
+            .arg("rel.mtxcfg")
+            .output()
+            .expect("run mkvtui --inspect rel.mtxcfg");
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "mkvtui --inspect failed: status={:?}\nstderr:\n{stderr}\nstdout:\n{stdout}",
+            output.status.code()
+        );
+        assert!(
+            stdout.contains("Rel.srt") && stdout.contains("Options:") && stdout.contains("-150"),
+            "inspect output missed relative file or schema Options/delay:\n{stdout}"
+        );
+        assert!(
+            !stdout.contains("missing"),
+            "relative source file resolved inside scratch dir instead of caller CWD:\n{stdout}"
+        );
+    });
+}

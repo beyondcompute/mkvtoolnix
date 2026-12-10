@@ -75,6 +75,11 @@ impl Preview {
         self
     }
 
+    pub fn schema(mut self, schema: Vec<crate::wire::Property>) -> Self {
+        self.stage.app.learn_schema(schema);
+        self
+    }
+
     pub fn focus(mut self, focus: Focus) -> Self {
         let _ = match focus {
             Focus::Files => self.stage.app.act(Action::Focus(Pane::Files)),
@@ -181,7 +186,20 @@ pub fn render_state(
     height: u16,
     cursor: usize,
 ) -> String {
+    render_state_with_schema(state, &[], layout, width, height, cursor)
+}
+
+/// Renders one frame of `state` using track schema `schema` and track cursor `cursor`.
+pub fn render_state_with_schema(
+    state: &State,
+    schema: &[crate::wire::Property],
+    layout: &Layout,
+    width: u16,
+    height: u16,
+    cursor: usize,
+) -> String {
     Preview::new(state.clone())
+        .schema(schema.to_vec())
         .layout(layout.clone())
         .row(cursor)
         .render(width, height)
@@ -190,6 +208,17 @@ pub fn render_state(
 
 /// Renders the full frame and every track's unclipped properties for `--inspect`.
 pub fn inspect(state: &State, layout: &Layout, width: u16, mode: crate::theme::Mode) -> String {
+    inspect_with_schema(state, &[], layout, width, mode)
+}
+
+/// Renders the full frame and every track's unclipped properties using `schema` for `--inspect`.
+pub fn inspect_with_schema(
+    state: &State,
+    schema: &[crate::wire::Property],
+    layout: &Layout,
+    width: u16,
+    mode: crate::theme::Mode,
+) -> String {
     let theme = Theme::of(mode);
     let fitted = layout.fitted(state);
     let mut frame_layout = layout.clone();
@@ -218,6 +247,7 @@ pub fn inspect(state: &State, layout: &Layout, width: u16, mode: crate::theme::M
         .saturating_add(app::rows_of(state).len() as u16)
         .saturating_add(2);
     let top = Preview::new(state.clone())
+        .schema(schema.to_vec())
         .layout(frame_layout)
         .theme(theme)
         .render(width, frame_height)
@@ -232,7 +262,7 @@ pub fn inspect(state: &State, layout: &Layout, width: u16, mode: crate::theme::M
         ));
 
         for line in
-            ui::editor::lines_for(state, &[], layout, &theme, Some(track), 1, pane, false).lines
+            ui::editor::lines_for(state, schema, layout, &theme, Some(track), 1, pane, false).lines
         {
             let text: String = line
                 .spans

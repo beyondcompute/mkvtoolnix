@@ -13,6 +13,22 @@
 
 namespace mtx::gui::Core {
 
+namespace {
+
+QString
+destinationKey(QString const &path) {
+  auto clean = QDir::toNativeSeparators(QDir::cleanPath(QFileInfo{path}.absoluteFilePath()));
+#if defined(SYS_APPLE)
+  return clean.normalized(QString::NormalizationForm_D).toLower();
+#elif defined(SYS_WINDOWS)
+  return clean.toLower();
+#else
+  return clean;
+#endif
+}
+
+}
+
 DestinationEnv
 DestinationEnv::defaults() {
   return {
@@ -35,8 +51,7 @@ DestinationEnv::defaults() {
             && (job->status != QueuedJob::Status::Running))
           continue;
 
-        destinations.insert(QDir::toNativeSeparators(QFileInfo{job->config->m_destination}.absoluteFilePath()));
-        destinations.insert(QDir::toNativeSeparators(job->config->m_destination));
+        destinations.insert(destinationKey(job->config->m_destination));
       }
       return destinations;
     },
@@ -124,7 +139,7 @@ generateUniqueName(Merge::MuxConfig const &config,
     auto candidateName   = fitBaseNameToFileNameLimit(baseName, Q("%1.%2").arg(candidateSuffix).arg(suffix));
     auto candidate       = QDir::toNativeSeparators(QFileInfo{outputDir, candidateName}.absoluteFilePath());
 
-    if (!settings.m_uniqueOutputFileNames || (!env.fileExists(candidate) && !pending.contains(candidate))) {
+    if (!settings.m_uniqueOutputFileNames || (!env.fileExists(candidate) && !pending.contains(destinationKey(candidate)) && !pending.contains(candidate))) {
       uniquenessSuffix = candidateSuffix;
       return candidate;
     }

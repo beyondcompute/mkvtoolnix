@@ -672,11 +672,11 @@ MuxConfig::buildMkvmergeOptions()
   auto &settings              = Util::Settings::get();
   auto locale                 = settings.localeToUse();
   auto additionalOptions      = Q(mtx::string::strip_copy(to_utf8(m_additionalOptions)));
+  auto additionalOptionTokens = additionalOptions.isEmpty()
+                              ? QStringList{}
+                              : Util::unescapeSplit(additionalOptions, Util::EscapeShellUnix);
   auto regenerateTrackUIDsStr = u"--regenerate-track-uids"_s;
-  auto regenerateTrackUIDs    = additionalOptions.contains(regenerateTrackUIDsStr);
-
-  if (regenerateTrackUIDs)
-    additionalOptions.remove(regenerateTrackUIDsStr);
+  auto regenerateTrackUIDs    = additionalOptionTokens.removeAll(regenerateTrackUIDsStr) > 0;
 
   if (!locale.isEmpty())
     options << u"--ui-language"_s << locale;
@@ -783,8 +783,8 @@ MuxConfig::buildMkvmergeOptions()
 
   add(u"--global-tags"_s, Util::CommandLineOption::fileName(m_globalTags));
 
-  if (!additionalOptions.isEmpty())
-    options << Util::unescapeSplit(additionalOptions, Util::EscapeShellUnix);
+  if (!additionalOptionTokens.isEmpty())
+    options << additionalOptionTokens;
 
   auto fileNumbers  = buildFileNumbers();
   options          << buildTrackOrder(fileNumbers);
@@ -898,8 +898,29 @@ MuxConfig::formatDelayAndStretchBy(QString const &delay,
 bool
 MuxConfig::isSplittingEnabled()
   const {
-  return (MuxConfig::DoNotSplit != m_splitMode)
-      || m_additionalOptions.contains(QRegularExpression{u"--split(?:[^a-z-]|$)"_s});
+  if ((MuxConfig::DoNotSplit != m_splitMode)
+      || m_additionalOptions.contains(QRegularExpression{u"--split(?:[^a-z-]|$)"_s}))
+    return true;
+
+  QRegularExpression trackSplitRe{u"(?:^|\\s)--split(?:[^a-z-]|$)"_s};
+  auto fileHasTrackSplit = [&trackSplitRe](auto const &self, SourceFile const &file) -> bool {
+    for (auto const &track : file.m_tracks)
+      if (track->m_additionalOptions.contains(trackSplitRe))
+        return true;
+    for (auto const &appended : file.m_appendedFiles)
+      if (self(self, *appended))
+        return true;
+    for (auto const &part : file.m_additionalParts)
+      if (self(self, *part))
+        return true;
+    return false;
+  };
+
+  for (auto const &file : m_files)
+    if (fileHasTrackSplit(fileHasTrackSplit, *file))
+      return true;
+
+  return false;
 }
 
 void

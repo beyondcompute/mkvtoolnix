@@ -194,7 +194,8 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         .map(|(key, value)| (*key, value.as_str()))
         .collect();
 
-    let mut client = Client::spawn(&binary, &env, scratch).map_err(|e| e.to_string())?;
+    let core_cwd = std::env::current_dir().unwrap_or_else(|_| scratch.to_path_buf());
+    let mut client = Client::spawn(&binary, &env, &core_cwd).map_err(|e| e.to_string())?;
 
     // Verify protocol version and mkvmerge availability upfront.
     let greeting = client
@@ -220,8 +221,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
     } else {
         let mut paths = Vec::with_capacity(options.files.len());
         for p in &options.files {
-            let abs = std::path::absolute(p).unwrap_or_else(|_| p.clone());
-            let Some(utf8) = abs.to_str() else {
+            let Some(utf8) = p.to_str() else {
                 return Err(format!("non-UTF-8 path is not supported: {}", p.display()));
             };
             paths.push(mkvtui::paths::absolutize(utf8));
@@ -247,14 +247,29 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
     let track = options.cursor.min(state.tracks.len().saturating_sub(1));
 
     if options.inspect {
-        let text = preview::inspect(&state, &diagnostic_layout, width, mode);
+        let schema = client
+            .ask(wire::TrackSchema {})
+            .map(|s| s.properties)
+            .unwrap_or_default();
+        let text = preview::inspect_with_schema(&state, &schema, &diagnostic_layout, width, mode);
         client.shutdown();
         return Ok(Some(text));
     }
 
     if options.once {
+        let schema = client
+            .ask(wire::TrackSchema {})
+            .map(|s| s.properties)
+            .unwrap_or_default();
         let row = preview::row_for_track(&state, track).unwrap_or(0);
-        let frame = preview::render_state(&state, &diagnostic_layout, width, height, row);
+        let frame = preview::render_state_with_schema(
+            &state,
+            &schema,
+            &diagnostic_layout,
+            width,
+            height,
+            row,
+        );
         client.shutdown();
         return Ok(Some(frame));
     }

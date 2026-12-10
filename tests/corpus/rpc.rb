@@ -5599,6 +5599,83 @@ scenario "destination ending in .webm activates effectiveWebm and rejects attach
          "expected attachment addition to succeed after renaming to .mkv: #{ok_att['tracks'].inspect}")
 end
 
+scenario "--regenerate-track-uids token splice cannot bypass output staging or overwrite targets" do |c, tmp_dir|
+  c.result("merge.new", "paths" => [ tag_test_audio(tmp_dir) ])
+  dest = File.join(tmp_dir, "output.mka")
+  target = File.join(tmp_dir, "protected.mka")
+  File.binwrite(target, "keep intact")
+  c.result("merge.set", "key" => "destination", "value" => dest)
+
+  c.result("merge.set", "key" => "additional-options", "value" => "--regenerate-track-uids--output #{target}")
+  opts = c.result("merge.buildOptions")["options"]
+  expect(opts.count("--output") == 1 && opts.include?("--regenerate-track-uids--output"),
+         "token splice synthesized extra --output target in options: #{opts.inspect}")
+
+  c.result("merge.run")
+  outcome = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome["status"] == "failed", "malformed spliced option should fail rather than succeed: #{outcome.inspect}")
+  expect(File.binread(target) == "keep intact", "protected target was overwritten!")
+
+  # Standalone --regenerate-track-uids still works normally.
+  c.result("merge.set", "key" => "additional-options", "value" => "--regenerate-track-uids")
+  standalone_opts = c.result("merge.buildOptions")["options"]
+  expect(standalone_opts.include?("--regenerate-track-uids"),
+         "standalone --regenerate-track-uids missing from options: #{standalone_opts.inspect}")
+end
+
+scenario "track-level --split enables splitting and detects existing split outputs" do |c, tmp_dir|
+  wav = write_wav(File.join(tmp_dir, "clip.wav"), 4_800, channels: 1)
+  c.result("merge.new", "paths" => [ wav ])
+  split_part = File.join(tmp_dir, "splitout-001.mka")
+  File.binwrite(split_part, "existing part")
+  c.result("merge.set", "key" => "destination", "value" => File.join(tmp_dir, "splitout.mka"))
+
+  cfg = File.join(tmp_dir, "track_split.mtxcfg")
+  c.result("merge.save", "path" => cfg, "persistMetadata" => false)
+  parsed = JSON.parse(File.read(cfg))
+  parsed["input"]["files"]["0"]["tracks"]["0"]["additionalOptions"] = "--split size:10M"
+  File.write(cfg, JSON.generate(parsed))
+
+  global = c.result("merge.open", "path" => cfg).fetch("global")
+  expect(global["splitting"] == true, "expected track-level --split to enable global.splitting: #{global.inspect}")
+  expect(global["destinationExists"] == true && global["existingDestination"] == split_part,
+         "expected split part overwrite detection for track-level --split: #{global.inspect}")
+end
+
+scenario "queued destination collision normalizes case on case-insensitive filesystems" do |_c, tmp_dir|
+  dir_a = File.join(tmp_dir, "dir_a")
+  dir_b = File.join(tmp_dir, "dir_b")
+  out_dir = File.join(tmp_dir, "out")
+  client_dir = File.join(tmp_dir, "client")
+  FileUtils.mkdir_p([ dir_a, dir_b, out_dir, client_dir ])
+  src_upper = bare_mkv(dir_a, "Movie.mka", 1)
+  src_lower = bare_mkv(dir_b, "movie.mka", 1)
+
+  File.write(File.join(client_dir, "prefs.ini"), <<~INI)
+    [settings]
+    outputFileNamePolicy=3
+    fixedOutputDir=#{out_dir}
+  INI
+
+  c2 = start_client(client_dir)
+  begin
+    c2.result("merge.new", "paths" => [ src_upper ])
+    dest1 = c2.result("merge.state")["global"]["destination"]
+    c2.result("jobs.add", "description" => "upper", "startNow" => true)
+
+    dest2 = c2.result("merge.new", "paths" => [ src_lower ])["global"]["destination"]
+    if RUBY_PLATFORM.include?("darwin") || RUBY_PLATFORM =~ /mswin|mingw/
+      expect(dest2.downcase != dest1.downcase,
+             "case-insensitive queued collision missed: dest1=#{dest1.inspect} dest2=#{dest2.inspect}")
+    end
+    c2.result("jobs.add", "description" => "lower", "startNow" => true)
+    ran = c2.result("jobs.runPending")
+    expect(ran["ran"] == 2, "expected both jobs to run cleanly, got #{ran.inspect}")
+  ensure
+    c2.close
+  end
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)
