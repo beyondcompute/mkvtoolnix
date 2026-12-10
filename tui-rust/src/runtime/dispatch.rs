@@ -219,15 +219,59 @@ mod tests {
     use super::*;
     use crate::preview;
 
+    #[derive(Default)]
+    struct RecordingHost {
+        applied: Vec<Request>,
+        language_queries: Vec<String>,
+        matches: Vec<crate::model::Language>,
+    }
+
+    impl Host for RecordingHost {
+        fn apply(
+            &mut self,
+            _application: &mut app::App,
+            request: Request,
+            _reordering: &mut Option<wire::MoveCheckpoint>,
+        ) {
+            self.applied.push(request);
+        }
+
+        fn languages(&mut self, query: &str) -> Result<Vec<crate::model::Language>, String> {
+            self.language_queries.push(query.to_owned());
+            Ok(self.matches.clone())
+        }
+    }
+
     #[test]
     fn dispatch_local_actions_without_reaching_a_terminal_or_core() {
         let mut application = app::App::new(preview::sample_state());
+        let mut host = RecordingHost::default();
+        let mut reordering = None;
         assert_eq!(application.focus(), app::Focus::Tracks);
 
-        // Local focus change executes cleanly through `act` and updates state without RPCs.
-        assert!(application.is_available(app::Action::Focus(app::Pane::Files)));
-        assert_eq!(application.act(app::Action::Focus(app::Pane::Files)), None);
+        // Local focus changes execute cleanly through `dispatch_actions_with` without RPCs.
+        dispatch_actions_with(
+            &mut host,
+            &mut application,
+            &mut reordering,
+            [app::Action::Focus(app::Pane::Files)],
+        );
         assert_eq!(application.focus(), app::Focus::Files);
+        assert!(host.applied.is_empty());
+
+        // Switching back and toggling copy emits the expected core Request through Host.
+        dispatch_actions_with(
+            &mut host,
+            &mut application,
+            &mut reordering,
+            [
+                app::Action::Focus(app::Pane::Tracks),
+                app::Action::ToggleCopy,
+            ],
+        );
+        assert_eq!(application.focus(), app::Focus::Tracks);
+        assert_eq!(host.applied.len(), 1);
+        assert!(matches!(host.applied[0], Request::SetCopy { .. }));
     }
 
     #[test]
@@ -241,18 +285,35 @@ mod tests {
             )
             .expect("a state"),
         );
-        application.type_into_cell(
-            "en".to_owned(),
-            vec![crate::model::Language {
+        let mut host = RecordingHost {
+            matches: vec![crate::model::Language {
                 tag: "eng".to_owned(),
                 name: "English".to_owned(),
                 common: true,
             }],
-        );
-        assert!(application.typing().is_some());
+            ..RecordingHost::default()
+        };
+        let mut reordering = None;
 
-        let intent = app::Intent::of(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), true);
-        assert_eq!(application.follow(intent), app::Next::Spent(None));
+        let spent_query = language_key_with(
+            &mut host,
+            &mut application,
+            KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE),
+            &mut reordering,
+        );
+        assert!(spent_query);
+        assert_eq!(host.language_queries, vec!["e"]);
+        assert!(application.typing().is_some());
+        assert!(host.applied.is_empty());
+
+        let spent_drop = language_key_with(
+            &mut host,
+            &mut application,
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+            &mut reordering,
+        );
+        assert!(spent_drop);
         assert!(application.typing().is_none());
+        assert!(host.applied.is_empty());
     }
 }

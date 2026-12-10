@@ -408,14 +408,14 @@ fn dispatch_with_gate(
         // a default that is not occasionally ruinous: 128k over two channels is
         // ordinary and over six is a 1990s web stream.
         wire::method::SOURCE => {
-            let Some(found) = Ffmpeg::find() else {
-                return Err((-32010, "no ffmpeg".to_owned()));
-            };
-
             let asked: wire::SourceOf = asked(params)?;
             if asked.source.is_empty() {
                 return Err((-32602, "encode.source needs a source".to_owned()));
             }
+
+            let Some(found) = Ffmpeg::find() else {
+                return Err((-32010, "no ffmpeg".to_owned()));
+            };
 
             let (about, _) = audio_source(
                 &found,
@@ -861,7 +861,12 @@ mod tests {
             &output,
             &state,
         );
-        assert!(result.is_err());
+        let (code, message) = result.expect_err("empty source must be rejected");
+        assert_eq!(code, -32602);
+        assert!(
+            message.contains("source"),
+            "unexpected error message: {message}"
+        );
     }
 
     #[test]

@@ -1321,11 +1321,17 @@ use unicode_segmentation::UnicodeSegmentation;
             r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],"tracks":[],"global":{}}"#,
             r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
                 "tracks":[{"id":"t0","type":"audio","file":"f0","copy":true}],
-                "global":{"destination":"/out.mkv","destination_exists":true}}"#,
+                "global":{"destination":"/out.mkv","destinationExists":true}}"#,
             r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
                 "tracks":[{"id":"t0","type":"audio","file":"f0","copy":false}],
                 "global":{"destination":"/out.mkv"}}"#,
         ];
+
+        let overwrite_state: State = serde_json::from_str(states[3]).expect("overwrite state");
+        assert!(
+            Facts::of(&overwrite_state).overwrites(),
+            "states[3] must exercise the overwrites() branch"
+        );
 
         // Fresh, and then adopted in every order, because a stale cache shows up as "right when built, wrong after a change".
         let mut app = App::new(serde_json::from_str(states[0]).expect("a state"));
@@ -4640,10 +4646,8 @@ use unicode_segmentation::UnicodeSegmentation;
             "files": [{"id": "f0", "fileName": "/f0.mkv"}],
             "tracks": [
                 {"id": "t0", "type": "video", "copy": true, "enabled": true, "file": "f0"},
-                {"id": "t1", "type": "audio", "copy": true, "enabled": true, "file": "f0"}
-            ],
-            "attachments": [
-                {"id": "a0", "name": "cover.jpg", "mimeType": "image/jpeg", "size": 100}
+                {"id": "t1", "type": "audio", "copy": true, "enabled": true, "file": "f0"},
+                {"id": "a0", "type": "attachment", "codec": "image/jpeg", "name": "cover.jpg", "copy": true, "bytes": 100}
             ]
         }"#;
         let mut app = App::new(serde_json::from_str(json).expect("fixture"));
@@ -4654,6 +4658,11 @@ use unicode_segmentation::UnicodeSegmentation;
 
         // Row 2 is Row::AttachmentsRule; scrolling to offset 2 must snap off the divider
         // onto a selectable row and reset the details scroll.
+        assert!(
+            matches!(app.rows().get(2), Some(Row::AttachmentsRule)),
+            "precondition: row 2 must be Row::AttachmentsRule, got {:?}",
+            app.rows()
+        );
         app.act(Action::ScrollTo(Pane::Tracks, 2));
         assert!(
             !matches!(app.rows().get(app.tracks.cursor()), Some(Row::AttachmentsRule)),

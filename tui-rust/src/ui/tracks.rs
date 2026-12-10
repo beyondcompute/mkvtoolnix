@@ -1236,22 +1236,82 @@ mod tests {
 
     #[test]
     fn language_popup_hit_matches_drawn_rows_and_respects_header_height() {
-        let popup = super::LanguagePopup {
-            area: ratatui::layout::Rect::new(10, 5, 28, 2),
-            rows: vec![(6, 0), (5, 1)],
-        };
-        assert_eq!(popup.hit(15, 6), Some(0));
-        assert_eq!(popup.hit(15, 5), Some(1));
-        assert_eq!(popup.hit(9, 6), None);
-        assert_eq!(popup.hit(15, 7), None);
+        let tracks_json: Vec<String> = (0..8)
+            .map(|i| format!(r#"{{"id":"t{i}","type":"audio","language":"und","file":"f0"}}"#))
+            .collect();
+        let state: crate::model::State = serde_json::from_str(&format!(
+            r#"{{"files":[{{"id":"f0","fileName":"/tmp/a.mka"}}],"tracks":[{}]}}"#,
+            tracks_json.join(",")
+        ))
+        .expect("state");
 
-        // Header height = 2: row right below header (`y = body.y + 2`) has `above == 0`,
-        // so placement flips downwards instead of overwriting the table header.
-        let body_y = 2u16;
-        let header = 2u16;
-        let first_row = body_y + header;
-        let above = first_row.saturating_sub(body_y + header) as usize;
-        assert_eq!(above, 0);
-        assert_eq!(super::hint_placement(5, above, 4), (4, true));
+        let layout = crate::layout::Layout::default();
+        let header = layout.tracks_header.height();
+        assert_eq!(header, 2, "test requires the 2-row ruled tracks header");
+        let theme = crate::theme::Theme::dark();
+        let facts = crate::app::Facts::of(&state);
+        let area = Rect::new(0, 0, 80, 12);
+        let body = super::inner(&layout, area);
+        assert_eq!(body.height - header, 8);
+
+        let mut app = crate::app::App::new(state.clone());
+        let matches = ["eng", "deu", "fra"]
+            .into_iter()
+            .map(|tag| crate::model::Language {
+                tag: tag.to_owned(),
+                name: format!("Lang {tag}"),
+                common: true,
+            })
+            .collect();
+        assert!(app.type_into_cell("e".to_owned(), matches));
+
+        // Case A: cursor at row 0 (immediately under the 2-row header) -> flips downwards.
+        let view_top = super::super::View {
+            cell: Some(Column::Language),
+            row_cursor: 0,
+            ..super::super::View::test_default(&state, &facts, &layout, &theme, app.mode())
+        };
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 12)).unwrap();
+        let mut popup_top = None;
+        term.draw(|frame| {
+            (_, _, popup_top) = super::render(frame, area, &view_top);
+        })
+        .unwrap();
+        let popup_top = popup_top.expect("popup drawn below row 0");
+        assert_eq!(popup_top.rows.len(), 3);
+        for &(y, idx) in &popup_top.rows {
+            assert!(
+                y > body.y + header,
+                "popup row y={y} must flip downwards below row 0 (header={header}, body.y={})",
+                body.y
+            );
+            assert_eq!(popup_top.hit(popup_top.area.x, y), Some(idx));
+            assert_eq!(popup_top.hit(popup_top.area.x.saturating_sub(1), y), None);
+        }
+        assert_eq!(popup_top.hit(popup_top.area.x, body.y), None);
+        assert_eq!(popup_top.hit(popup_top.area.x, body.y + 1), None);
+
+        // Case B: cursor at bottom visible row (7) -> opens upwards without entering the header.
+        let view_bottom = super::super::View {
+            cell: Some(Column::Language),
+            row_cursor: 7,
+            ..super::super::View::test_default(&state, &facts, &layout, &theme, app.mode())
+        };
+        let mut popup_bottom = None;
+        term.draw(|frame| {
+            (_, _, popup_bottom) = super::render(frame, area, &view_bottom);
+        })
+        .unwrap();
+        let popup_bottom = popup_bottom.expect("popup drawn above bottom row");
+        assert_eq!(popup_bottom.rows.len(), 3);
+        let cursor_y = body.y + header + 7;
+        for &(y, idx) in &popup_bottom.rows {
+            assert!(
+                y >= body.y + header && y < cursor_y,
+                "upward popup row y={y} must stay below header ({}) and above cursor ({cursor_y})",
+                body.y + header
+            );
+            assert_eq!(popup_bottom.hit(popup_bottom.area.x, y), Some(idx));
+        }
     }
 }

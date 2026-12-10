@@ -258,42 +258,45 @@ impl Ffmpeg {
         // legend's lines have the same shape as an encoder's, so reading from
         // the top produced an encoder called "=" that ffmpeg would reject if
         // anyone chose it. Everything before the separator is prose.
-        let text = String::from_utf8_lossy(&output.stdout);
-        let lines: Vec<&str> = text.lines().collect();
-        let listing = match lines.iter().position(|line| line.trim() == "------") {
-            Some(sep) => &lines[sep + 1..],
-            // No separator: an ffmpeg that prints its list differently. Better
-            // to read what is there than to report none at all.
-            None => &lines[..],
-        };
-
-        listing
-            .iter()
-            .copied()
-            .filter_map(|line| {
-                let line = line.strip_prefix(' ')?;
-                let (flags, rest) = line.split_once(' ')?;
-
-                // Six flag characters, the first of which is the media type.
-                if (flags.len() != 6) || !flags.starts_with('A') {
-                    return None;
-                }
-
-                // Position three is X for experimental -- the native `opus`
-                // encoder is one. ffmpeg refuses to use them without
-                // `-strict experimental`, so offering one is offering a choice
-                // that fails after the job has started.
-                if flags.as_bytes().get(3) == Some(&b'X') {
-                    return None;
-                }
-
-                let rest = rest.trim_start();
-                let (name, description) = rest.split_once(' ').unwrap_or((rest, ""));
-
-                Some((name.to_owned(), description.trim().to_owned()))
-            })
-            .collect()
+        audio_encoders_in(&String::from_utf8_lossy(&output.stdout))
     }
+}
+
+fn audio_encoders_in(text: &str) -> Vec<(String, String)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let listing = match lines.iter().position(|line| line.trim() == "------") {
+        Some(sep) => &lines[sep + 1..],
+        // No separator: an ffmpeg that prints its list differently. Better
+        // to read what is there than to report none at all.
+        None => &lines[..],
+    };
+
+    listing
+        .iter()
+        .copied()
+        .filter_map(|line| {
+            let line = line.strip_prefix(' ')?;
+            let (flags, rest) = line.split_once(' ')?;
+
+            // Six flag characters, the first of which is the media type.
+            if (flags.len() != 6) || !flags.starts_with('A') {
+                return None;
+            }
+
+            // Position three is X for experimental -- the native `opus`
+            // encoder is one. ffmpeg refuses to use them without
+            // `-strict experimental`, so offering one is offering a choice
+            // that fails after the job has started.
+            if flags.as_bytes().get(3) == Some(&b'X') {
+                return None;
+            }
+
+            let rest = rest.trim_start();
+            let (name, description) = rest.split_once(' ').unwrap_or((rest, ""));
+
+            Some((name.to_owned(), description.trim().to_owned()))
+        })
+        .collect()
 }
 
 /// What to make, from what.
@@ -1425,45 +1428,12 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        bitrate_in, duration_in, kind_in, local_path, lossless_in, source_in, stream_line, Job,
-        Source,
+        audio_encoders_in, bitrate_in, duration_in, kind_in, local_path, lossless_in, source_in,
+        stream_line, Job, Source,
     };
 
-    /// The legend ffmpeg prints above its list, and two real entries.
-    const LISTING: &str = "Encoders:\n V..... = Video\n A..... = Audio\n S..... = Subtitle\n ------\n A....D aac                  AAC (Advanced Audio Coding)\n V....D libx264              H.264\n A....D libopus              libopus Opus\n";
-
-    /// The same parse `audio_encoders` runs, over text rather than a process.
-    fn parsed(text: &str) -> Vec<(String, String)> {
-        let listing = match text.split_once("\n ------\n") {
-            Some((_, listing)) => listing,
-            None => text,
-        };
-
-        listing
-            .lines()
-            .filter_map(|line| {
-                let line = line.strip_prefix(' ')?;
-                let (flags, rest) = line.split_once(' ')?;
-
-                if (flags.len() != 6) || !flags.starts_with('A') {
-                    return None;
-                }
-
-                // Position three is X for experimental -- the native `opus`
-                // encoder is one. ffmpeg refuses to use them without
-                // `-strict experimental`, so offering one is offering a choice
-                // that fails after the job has started.
-                if flags.as_bytes().get(3) == Some(&b'X') {
-                    return None;
-                }
-
-                let rest = rest.trim_start();
-                let (name, description) = rest.split_once(' ').unwrap_or((rest, ""));
-
-                Some((name.to_owned(), description.trim().to_owned()))
-            })
-            .collect()
-    }
+    /// The legend ffmpeg prints above its list, real entries, and an experimental audio encoder.
+    const LISTING: &str = "Encoders:\n V..... = Video\n A..... = Audio\n S..... = Subtitle\n ------\n A....D aac                  AAC (Advanced Audio Coding)\n V....D libx264              H.264\n A..X.D opus                 Opus\n A....D libopus              libopus Opus\n";
 
     /// Real `ffmpeg -i` output, from four containers. Kept verbatim: the parsing
     /// rules below hold because of exactly what these lines contain, and a
@@ -1538,7 +1508,10 @@ Input #0, matroska,webm, from 'a.mkv':
         // after them, which is the shape of an encoder line. Read from the top,
         // it produced an encoder named "=" -- offered in the front-end's list,
         // above the real ones, and rejected by ffmpeg if anyone chose it.
-        let names: Vec<String> = parsed(LISTING).into_iter().map(|(name, _)| name).collect();
+        let names: Vec<String> = audio_encoders_in(LISTING)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
 
         assert_eq!(names, vec!["aac".to_owned(), "libopus".to_owned()]);
         assert!(
@@ -1551,7 +1524,7 @@ Input #0, matroska,webm, from 'a.mkv':
     fn a_listing_with_no_separator_is_still_read() {
         // An ffmpeg that formats differently should cost the odd bad entry, not
         // the whole list: an empty list is indistinguishable from "no ffmpeg".
-        let names: Vec<String> = parsed(" A....D aac                  AAC\n")
+        let names: Vec<String> = audio_encoders_in(" A....D aac                  AAC\n")
             .into_iter()
             .map(|(name, _)| name)
             .collect();

@@ -1266,20 +1266,31 @@ mod tests {
     #[test]
     fn a_run_keeps_its_pace_as_it_progresses() {
         // The estimate needs to know when the *run* started, not when the last message arrived.
-        let started = Encoding::Idle.at(Some(5));
+        let started = Encoding::Running(super::super::RunProgress {
+            percent: Some(5),
+            pace: crate::pace::Pace::began_ms_ago(5_000),
+        });
         let later = started.at(Some(50));
 
         let (Encoding::Running(first), Encoding::Running(second)) = (started, later) else {
             panic!("both should be running");
         };
 
-        assert_eq!(first.pace, second.pace, "the clock restarted mid-run");
+        assert!(
+            second.pace.elapsed_ms() >= first.pace.elapsed_ms() && second.pace.elapsed_ms() >= 5_000,
+            "the clock restarted mid-run (first={}ms, second={}ms)",
+            first.pace.elapsed_ms(),
+            second.pace.elapsed_ms()
+        );
 
         // And a finished run that starts again gets a new one, or the second encode would be estimated from the first one's start.
-        let (Encoding::Running(fresh), _) = (Encoding::Idle.at(Some(5)), ()) else {
+        let Encoding::Running(fresh) = Encoding::Idle.at(Some(5)) else {
             panic!("should be running");
         };
-        assert_ne!(fresh.pace.elapsed_ms(), u128::MAX, "a new run has its own clock");
+        assert!(
+            fresh.pace.elapsed_ms() < 5_000,
+            "a new run must start with a fresh clock"
+        );
     }
 
     #[test]
