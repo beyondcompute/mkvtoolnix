@@ -967,6 +967,17 @@ fn parse_stream_line(line: &str) -> Option<ParsedStream<'_>> {
     })
 }
 
+/// Extracts the leading lowercase codec name from an `ffmpeg -i` Audio stream line
+/// (e.g. `"Stream #0:1[0x1100](eng): Audio: truehd (Dolby TrueHD), ..."` -> `"truehd"`).
+fn audio_codec_in(line: &str) -> Option<&str> {
+    let after = line.split_once("Audio:")?.1.trim_start();
+    let end = after
+        .find(|ch: char| ch.is_whitespace() || ch == ',' || ch == '(')
+        .unwrap_or(after.len());
+    let token = &after[..end];
+    (!token.is_empty()).then_some(token)
+}
+
 /// Extracts the channel layout token from a comma-separated `ffmpeg -i` field, if valid.
 fn channel_layout_in(field: &str) -> Option<String> {
     let mut trimmed = field.trim();
@@ -1110,6 +1121,53 @@ pub fn resolve_source_in(
                         "ambiguous MPEG-PS stream identity 0x{expected:x}: matched {} audio streams",
                         many.len()
                     ));
+                }
+            }
+        }
+        Some(encode_protocol::StreamIdentity::MpegTs { stream_id, codec }) => {
+            let streams = streams_in(text);
+            if streams.is_empty()
+                && let Some(reason) = stderr_error_reason(text)
+            {
+                return Err(reason);
+            }
+            let matches: Vec<&ParsedStream<'_>> = streams
+                .iter()
+                .filter(|stream| {
+                    stream.kind.eq_ignore_ascii_case("audio") && stream.stream_id == Some(*stream_id)
+                })
+                .collect();
+            match matches.as_slice() {
+                [only] => (only.global_index, only.line),
+                [] => {
+                    return Err(format!(
+                        "no audio stream matches MPEG-TS stream identity 0x{stream_id:x}"
+                    ));
+                }
+                many => {
+                    if let Some(expected_codec) = codec.as_deref() {
+                        let narrowed: Vec<&ParsedStream<'_>> = many
+                            .iter()
+                            .copied()
+                            .filter(|stream| {
+                                audio_codec_in(stream.line)
+                                    .is_some_and(|c| c.eq_ignore_ascii_case(expected_codec))
+                            })
+                            .collect();
+                        if let [only] = narrowed.as_slice() {
+                            (only.global_index, only.line)
+                        } else {
+                            return Err(format!(
+                                "ambiguous MPEG-TS stream identity 0x{stream_id:x} ({expected_codec}): matched {} audio streams",
+                                many.len()
+                            ));
+                        }
+                    } else {
+                        return Err(format!(
+                            "ambiguous MPEG-TS stream identity 0x{stream_id:x}: matched {} audio streams",
+                            many.len()
+                        ));
+                    }
                 }
             }
         }
@@ -2393,6 +2451,88 @@ Input #0, mpeg, from 'dup.vob':
 ";
         let ambiguous = super::resolve_source_in(dup, 0, Some(0), Some(&ac3_id)).unwrap_err();
         assert!(ambiguous.contains("ambiguous"), "{ambiguous}");
+    }
+
+    #[test]
+    fn mpeg_ts_stream_identity_resolves_pid_and_disambiguates_coupled_streams() {
+        use encode_protocol::StreamIdentity;
+
+        // mkvmerge drops unsupported Opus PID 0x100, reporting AC-3 PID 0x101 as audio ordinal 0.
+        let ts = "\
+Input #0, mpegts, from 'opus_ac3.ts':
+  Duration: 00:00:01.00, start: 1.400000, bitrate: 300 kb/s
+  Program 1
+    Stream #0:0[0x100]: Audio: opus (Opus / 0x7375704F), 48000 Hz, mono, fltp
+    Stream #0:1[0x101]: Audio: ac3 (AC-3 / 0x332D4341), 44100 Hz, mono, fltp, 96 kb/s
+";
+        let ac3_pid = StreamIdentity::MpegTs {
+            stream_id: 0x101,
+            codec: None,
+        };
+        let (src, idx) =
+            super::resolve_source_in(ts, 0, Some(0), Some(&ac3_pid)).expect("AC-3 by PID");
+        assert_eq!(idx, 1, "must pick #0:1[0x101] rather than ordinal 0 (#0:0)");
+        assert_eq!(src.bitrate_bps, Some(96_000));
+
+        // Coupled Blu-ray TrueHD + AC-3 on shared PID 0x1100 disambiguate via normalized codec.
+        let bluray = "\
+Input #0, mpegts, from 'bluray.m2ts':
+  Duration: 00:00:01.00, bitrate: 2000 kb/s
+  Program 1
+    Stream #0:1[0x1100](eng): Audio: truehd (Dolby TrueHD), 48000 Hz, 7.1, s32p
+    Stream #0:2[0x1100](eng): Audio: ac3, 48000 Hz, 5.1(side), fltp, 640 kb/s
+";
+        let (thd_src, thd_idx) = super::resolve_source_in(
+            bluray,
+            0,
+            Some(0),
+            Some(&StreamIdentity::MpegTs {
+                stream_id: 0x1100,
+                codec: Some("truehd".to_owned()),
+            }),
+        )
+        .expect("TrueHD by PID+codec");
+        assert_eq!(thd_idx, 1);
+        assert_eq!(thd_src.channels, Some(8));
+
+        let (core_src, core_idx) = super::resolve_source_in(
+            bluray,
+            1,
+            Some(1),
+            Some(&StreamIdentity::MpegTs {
+                stream_id: 0x1100,
+                codec: Some("ac3".to_owned()),
+            }),
+        )
+        .expect("AC-3 core by PID+codec");
+        assert_eq!(core_idx, 2);
+        assert_eq!(core_src.channels, Some(6));
+        assert_eq!(core_src.bitrate_bps, Some(640_000));
+
+        // Shared PID without codec or missing PID refuses without fallback.
+        let ambig = super::resolve_source_in(
+            bluray,
+            0,
+            Some(0),
+            Some(&StreamIdentity::MpegTs {
+                stream_id: 0x1100,
+                codec: None,
+            }),
+        )
+        .unwrap_err();
+        assert!(ambig.contains("ambiguous"), "{ambig}");
+
+        let missing = super::resolve_source_in(
+            ts,
+            0,
+            Some(0),
+            Some(&StreamIdentity::MpegTs {
+                stream_id: 0x999,
+                codec: None,
+            }),
+        )
+        .unwrap_err();
+        assert!(missing.contains("0x999"), "{missing}");
     }
 }
 

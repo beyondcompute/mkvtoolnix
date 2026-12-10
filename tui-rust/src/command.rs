@@ -74,6 +74,8 @@ pub enum Request {
     /// Batch of track edits from an `$EDITOR` session, applied as one undoable operation.
     SetMany {
         edits: Vec<crate::document::Edit>,
+        /// Temporary `$EDITOR` draft path kept until `merge.editTracks` succeeds.
+        draft: Option<std::path::PathBuf>,
     },
     /// Install an edited chapters/tags file for `track`, or restore embedded content when `path` is empty.
     ReplaceMetadata {

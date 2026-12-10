@@ -317,12 +317,10 @@ pub fn externalize<B: ratatui::backend::Backend>(
             application.set_notice("no changes".to_owned());
             None
         }
-        Ok(edits) => {
-            if let Some(session) = draft {
-                session.cleanup();
-            }
-            Some(Request::SetMany { edits })
-        }
+        Ok(edits) => Some(Request::SetMany {
+            edits,
+            draft: draft.map(|session| session.path),
+        }),
     }
 }
 

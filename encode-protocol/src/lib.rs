@@ -43,7 +43,8 @@ pub mod note {
 // ---------------------------------------------------------------------------
 
 /// Container-native identity for disambiguating tracks when `mkvmerge` and
-/// `ffmpeg` order streams differently (for example MPEG-PS / VOB).
+/// `ffmpeg` order or filter streams differently (for example MPEG-PS / VOB or
+/// MPEG-TS transport streams).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum StreamIdentity {
@@ -56,6 +57,14 @@ pub enum StreamIdentity {
             skip_serializing_if = "Option::is_none"
         )]
         sub_stream_id: Option<u64>,
+    },
+    MpegTs {
+        #[serde(rename = "streamId")]
+        stream_id: u64,
+        /// Optional normalized audio codec family (`"truehd"`, `"ac3"`, `"eac3"`, `"dts"`)
+        /// used only to disambiguate coupled streams sharing a PID (e.g. Blu-ray TrueHD + AC-3).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        codec: Option<String>,
     },
 }
 
@@ -393,6 +402,33 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "kind": "mpeg-ps", "streamId": 192 }))
                 .unwrap();
         assert_eq!(decoded_mp2, mp2);
+
+        let ts_pid = StreamIdentity::MpegTs {
+            stream_id: 0x101,
+            codec: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&ts_pid).unwrap(),
+            serde_json::json!({ "kind": "mpeg-ts", "streamId": 257 })
+        );
+        let decoded_ts_pid: StreamIdentity =
+            serde_json::from_value(serde_json::json!({ "kind": "mpeg-ts", "streamId": 257 }))
+                .unwrap();
+        assert_eq!(decoded_ts_pid, ts_pid);
+
+        let ts_coupled = StreamIdentity::MpegTs {
+            stream_id: 0x1100,
+            codec: Some("truehd".to_owned()),
+        };
+        assert_eq!(
+            serde_json::to_value(&ts_coupled).unwrap(),
+            serde_json::json!({ "kind": "mpeg-ts", "streamId": 4352, "codec": "truehd" })
+        );
+        let decoded_ts_coupled: StreamIdentity = serde_json::from_value(
+            serde_json::json!({ "kind": "mpeg-ts", "streamId": 4352, "codec": "truehd" }),
+        )
+        .unwrap();
+        assert_eq!(decoded_ts_coupled, ts_coupled);
 
         let src: SourceOf =
             serde_json::from_value(serde_json::json!({ "source": "a.mkv", "track": 1 })).unwrap();

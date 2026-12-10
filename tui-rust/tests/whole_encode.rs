@@ -1206,3 +1206,57 @@ fn reencode_preserves_audio_sync_offset_and_does_not_double_single_container_off
         "single-container audio expected ~2s (not doubled to 4s), got {sin_a}"
     );
 }
+
+#[test]
+fn mpeg_ts_encodes_requested_track_by_pid_when_mkvmerge_drops_earlier_audio() {
+    let scratch = scratch();
+    let ts = scratch.path().join("opus_ac3.ts");
+    if !run_ffmpeg(
+        &[
+            "-f", "lavfi", "-i", "sine=f=440:r=48000:d=1",
+            "-f", "lavfi", "-i", "sine=f=880:r=44100:d=1",
+            "-map", "0:a:0", "-map", "1:a:0",
+            "-c:a:0", "libopus", "-ac:a:0", "1",
+            "-c:a:1", "ac3", "-ac:a:1", "2", "-b:a:1", "192k",
+            "-f", "mpegts",
+        ],
+        &ts,
+        "ffmpeg could not create opus+ac3 .ts fixture",
+    ) {
+        return;
+    }
+
+    let Some(mut harness) = Harness::start_with_source(scratch.path(), &ts) else {
+        return;
+    };
+
+    // mkvmerge drops unsupported Opus (PID 0x100) and surfaces only AC-3 (PID 0x101) as audio(0),
+    // while ffmpeg lists Opus first (#0:0) and AC-3 second (#0:1).
+    let audio_tracks: Vec<&mkvtui::model::Track> = harness
+        .app
+        .state
+        .tracks
+        .iter()
+        .filter(|t| t.kind == "audio")
+        .collect();
+    assert_eq!(audio_tracks.len(), 1, "expected only AC-3 in mkvmerge state");
+    assert_eq!(harness.app.state.files[0].container_id, "MPEG transport stream");
+    let ac3_id = harness.onto_audio(0);
+    let rep_id = harness.encode_focused_audio(&ac3_id);
+
+    let rep_file = harness
+        .track(&rep_id)
+        .file
+        .as_deref()
+        .and_then(|fid| harness.app.state.files.iter().find(|f| f.id == fid))
+        .map(|f| std::path::PathBuf::from(&f.file_name))
+        .expect("replacement ac3 path");
+    let (ch, pcm) = decode_audio_stream_pcm(&rep_file, "0:a:0");
+    assert_eq!(ch, 2, "must encode stereo AC-3 PID rather than mono Opus PID");
+    let e880 = tone_energy(&pcm, ch, 48_000.0, 880.0);
+    let e440 = tone_energy(&pcm, ch, 48_000.0, 440.0);
+    assert!(
+        e880 > e440 * 10.0,
+        "MPEG-TS re-encode encoded wrong PID! e880={e880} e440={e440}"
+    );
+}

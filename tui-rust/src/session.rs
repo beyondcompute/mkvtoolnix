@@ -46,6 +46,13 @@ pub fn measure(client: &mut Client, application: &mut app::App) {
     }
 }
 
+fn cleanup_draft(path: &Path) {
+    let _ = std::fs::remove_file(path);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
+}
+
 /// Sends one `Request` to the core or encoder sidecar and adopts the resulting state.
 pub fn apply(
     client: &mut Client,
@@ -56,6 +63,8 @@ pub fn apply(
 ) {
     let mut note: Option<app::Notice> = None;
     let brings_files = request.brings_files();
+    let mut kept_draft: Option<PathBuf> = None;
+    let mut kept_metadata_path: Option<String> = None;
 
     let reply = match request {
         Request::SetCopy { track, copy } => client
@@ -158,7 +167,7 @@ pub fn apply(
                             && !application.supports_stream_identity()
                         {
                             note = Some(app::Notice::Alert(
-                                "re-encoding MPEG-PS audio requires a newer mtx-encode sidecar (missing stream-identity capability)"
+                                "re-encoding MPEG-PS/MPEG-TS audio requires a newer mtx-encode sidecar (missing stream-identity capability)"
                                     .to_owned(),
                             ));
                             Ok(None)
@@ -248,7 +257,7 @@ pub fn apply(
                         && !application.supports_stream_identity() =>
                 {
                     note = Some(app::Notice::Alert(
-                        "re-encoding MPEG-PS audio requires a newer mtx-encode sidecar (missing stream-identity capability)"
+                        "re-encoding MPEG-PS/MPEG-TS audio requires a newer mtx-encode sidecar (missing stream-identity capability)"
                             .to_owned(),
                     ));
                     Ok(None)
@@ -391,7 +400,8 @@ pub fn apply(
             }
         }
 
-        Request::SetMany { edits } => {
+        Request::SetMany { edits, draft } => {
+            kept_draft = draft;
             let edits = edits
                 .into_iter()
                 .map(|edit| {
@@ -433,6 +443,9 @@ pub fn apply(
         }
 
         Request::ReplaceMetadata { track, path } => {
+            if !path.is_empty() {
+                kept_metadata_path = Some(path.clone());
+            }
             client.ask(wire::ReplaceMetadata { track, path }).map(Some)
         }
 
@@ -477,9 +490,18 @@ pub fn apply(
     let succeeded = reply.is_ok();
 
     match reply {
-        Ok(Some(state)) => application.adopt(state),
+        Ok(Some(state)) => {
+            if let Some(draft) = kept_draft {
+                cleanup_draft(&draft);
+            }
+            application.adopt(state);
+        }
 
-        Ok(None) => {}
+        Ok(None) => {
+            if let Some(draft) = kept_draft {
+                cleanup_draft(&draft);
+            }
+        }
 
         Err(error) => {
             if (error.is_unknown_object() || matches!(error, CallError::Protocol(_)))
@@ -487,7 +509,18 @@ pub fn apply(
             {
                 application.adopt(state);
             }
-            application.set_error(error.user_message());
+            let suffix = kept_draft
+                .as_deref()
+                .filter(|path| path.is_file())
+                .map(|path| format!(" (edits kept at {})", path.display()))
+                .or_else(|| {
+                    kept_metadata_path
+                        .as_deref()
+                        .filter(|path| Path::new(path).is_file())
+                        .map(|path| format!(" (edits kept at {path})"))
+                })
+                .unwrap_or_default();
+            application.set_error(format!("{}{suffix}", error.user_message()));
         }
     }
 
@@ -937,6 +970,21 @@ pub struct EncodeSource {
     pub stream_identity: Option<wire::StreamIdentity>,
 }
 
+fn mpeg_ts_disambiguator_codec(track: &model::Track) -> Option<String> {
+    let codec = track.stream()?.codec();
+    if codec.starts_with("TrueHD") {
+        Some("truehd".to_owned())
+    } else if codec.starts_with("E-AC-3") {
+        Some("eac3".to_owned())
+    } else if codec.starts_with("AC-3") {
+        Some("ac3".to_owned())
+    } else if codec.starts_with("DTS") {
+        Some("dts".to_owned())
+    } else {
+        None
+    }
+}
+
 /// Resolves the source file path, `mkvmerge` track ID, 0-based audio index, and
 /// any container-native stream identity within that file without touching disk.
 pub fn encode_source(state: &State, id: &str) -> Result<EncodeSource, String> {
@@ -969,7 +1017,7 @@ pub fn encode_source(state: &State, id: &str) -> Result<EncodeSource, String> {
             .count() as u64
     });
 
-    let stream_identity = if file.requires_stream_identity() {
+    let stream_identity = if file.is_mpeg_ps() {
         let stream_id = track
             .properties
             .get("stream_id")
@@ -1013,6 +1061,51 @@ pub fn encode_source(state: &State, id: &str) -> Result<EncodeSource, String> {
             stream_id,
             sub_stream_id,
         })
+    } else if file.is_mpeg_ts() {
+        let stream_id = track
+            .properties
+            .get("stream_id")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| {
+                "cannot identify MPEG-TS audio track: missing stream_id property".to_owned()
+            })?;
+
+        let same_pid: Vec<&model::Track> = state
+            .tracks
+            .iter()
+            .filter(|candidate| {
+                candidate.kind == "audio"
+                    && candidate.file.as_deref() == Some(file.id.as_str())
+                    && candidate.properties.get("stream_id").and_then(serde_json::Value::as_u64)
+                        == Some(stream_id)
+            })
+            .collect();
+
+        if same_pid.len() <= 1 {
+            Some(wire::StreamIdentity::MpegTs {
+                stream_id,
+                codec: None,
+            })
+        } else {
+            let codec = mpeg_ts_disambiguator_codec(track).ok_or_else(|| {
+                format!(
+                    "cannot unambiguously identify MPEG-TS audio track: multiple tracks share stream_id 0x{stream_id:x}"
+                )
+            })?;
+            let same_pid_same_codec = same_pid
+                .iter()
+                .filter(|candidate| mpeg_ts_disambiguator_codec(candidate).as_deref() == Some(&codec))
+                .count();
+            if same_pid_same_codec > 1 {
+                return Err(format!(
+                    "cannot unambiguously identify MPEG-TS audio track: multiple tracks share stream_id 0x{stream_id:x}"
+                ));
+            }
+            Some(wire::StreamIdentity::MpegTs {
+                stream_id,
+                codec: Some(codec),
+            })
+        }
     } else {
         None
     };
@@ -1568,6 +1661,90 @@ mod tests {
         }))
         .unwrap();
         assert!(super::encode_source(&duplicate_ids, "t0")
+            .unwrap_err()
+            .contains("multiple tracks"));
+    }
+
+    #[test]
+    fn encode_source_extracts_and_validates_mpeg_ts_stream_identity() {
+        let ts_state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "files": [{ "id": "f0", "fileName": "/tmp/show.ts", "containerId": "MPEG transport stream" }],
+            "tracks": [
+                {
+                    "id": "t0",
+                    "type": "audio",
+                    "file": "f0",
+                    "trackId": 0,
+                    "codec": "AC-3",
+                    "properties": { "stream_id": 257 }
+                }
+            ]
+        }))
+        .unwrap();
+        let unique = super::encode_source(&ts_state, "t0").expect("unique PID");
+        assert_eq!(
+            unique.stream_identity,
+            Some(wire::StreamIdentity::MpegTs {
+                stream_id: 257,
+                codec: None,
+            })
+        );
+
+        let coupled: crate::model::State = serde_json::from_value(serde_json::json!({
+            "files": [{ "id": "f0", "fileName": "/tmp/bd.m2ts", "containerId": "MPEG transport stream" }],
+            "tracks": [
+                {
+                    "id": "t0",
+                    "type": "audio",
+                    "file": "f0",
+                    "trackId": 0,
+                    "codec": "TrueHD Atmos",
+                    "properties": { "stream_id": 0x1100 }
+                },
+                {
+                    "id": "t1",
+                    "type": "audio",
+                    "file": "f0",
+                    "trackId": 1,
+                    "codec": "AC-3",
+                    "properties": { "stream_id": 0x1100 }
+                }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(
+            super::encode_source(&coupled, "t0").unwrap().stream_identity,
+            Some(wire::StreamIdentity::MpegTs {
+                stream_id: 0x1100,
+                codec: Some("truehd".to_owned()),
+            })
+        );
+        assert_eq!(
+            super::encode_source(&coupled, "t1").unwrap().stream_identity,
+            Some(wire::StreamIdentity::MpegTs {
+                stream_id: 0x1100,
+                codec: Some("ac3".to_owned()),
+            })
+        );
+
+        let missing_pid: crate::model::State = serde_json::from_value(serde_json::json!({
+            "files": [{ "id": "f0", "fileName": "/tmp/no_pid.ts", "containerId": "MPEG transport stream" }],
+            "tracks": [{ "id": "t0", "type": "audio", "file": "f0", "trackId": 0, "codec": "AC-3", "properties": {} }]
+        }))
+        .unwrap();
+        assert!(super::encode_source(&missing_pid, "t0")
+            .unwrap_err()
+            .contains("stream_id"));
+
+        let same_codec_dup: crate::model::State = serde_json::from_value(serde_json::json!({
+            "files": [{ "id": "f0", "fileName": "/tmp/dup.ts", "containerId": "MPEG transport stream" }],
+            "tracks": [
+                { "id": "t0", "type": "audio", "file": "f0", "trackId": 0, "codec": "AC-3", "properties": { "stream_id": 257 } },
+                { "id": "t1", "type": "audio", "file": "f0", "trackId": 1, "codec": "AC-3", "properties": { "stream_id": 257 } }
+            ]
+        }))
+        .unwrap();
+        assert!(super::encode_source(&same_codec_dup, "t0")
             .unwrap_err()
             .contains("multiple tracks"));
     }

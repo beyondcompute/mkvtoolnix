@@ -628,7 +628,7 @@ fn a_column_edited_elsewhere_is_one_thing_to_take_back() {
         assert_eq!(edits.len(), 2);
 
         let ids: Vec<String> = tracks.iter().map(|track| track.id.clone()).collect();
-        send(&mut app, Request::SetMany { edits });
+        send(&mut app, Request::SetMany { edits, draft: None });
 
         let named = |app: &App, id: &str| {
             app.state
@@ -908,6 +908,87 @@ fn cli_inspect_resolves_relative_mtxcfg_paths_and_renders_schema_options() {
         assert!(
             !stdout.contains("missing"),
             "relative source file resolved inside scratch dir instead of caller CWD:\n{stdout}"
+        );
+    });
+}
+
+#[test]
+fn set_many_preserves_editor_draft_on_rpc_error_and_cleans_up_on_success() {
+    with_core!(client, scratch, {
+        let paths = generate_inputs(scratch, &["Clip.eng.wav"]);
+        let state: State = serde_json::from_value(
+            client
+                .call("merge.addFiles", json!({ "paths": paths }))
+                .expect("add file"),
+        )
+        .expect("state");
+        let track_id = state.tracks[0].id.clone();
+
+        let mut app = App::new(state);
+        let mut encoder = None;
+        let mut reordering = None;
+
+        let bad_dir = scratch.join("track-bad");
+        std::fs::create_dir_all(&bad_dir).unwrap();
+        let bad_draft = bad_dir.join("edited.txt");
+        std::fs::write(&bad_draft, "language: not-a-valid-language-tag-12345\n").unwrap();
+
+        mkvtui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::SetMany {
+                edits: vec![mkvtui::document::Edit {
+                    track: track_id.clone(),
+                    property: "language".to_owned(),
+                    value: serde_json::Value::String("not-a-valid-language-tag-12345".to_owned()),
+                }],
+                draft: Some(bad_draft.clone()),
+            },
+            &mut reordering,
+        );
+
+        assert!(
+            bad_draft.is_file(),
+            "failed merge.editTracks must preserve draft at {}",
+            bad_draft.display()
+        );
+        let msg = app.message().unwrap_or_default();
+        assert!(
+            msg.contains("edits kept at") && msg.contains(&bad_draft.display().to_string()),
+            "error notice should mention kept draft path, got {msg:?}"
+        );
+
+        let ok_dir = scratch.join("track-ok");
+        std::fs::create_dir_all(&ok_dir).unwrap();
+        let ok_draft = ok_dir.join("edited.txt");
+        std::fs::write(&ok_draft, "name: Renamed\n").unwrap();
+
+        mkvtui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::SetMany {
+                edits: vec![mkvtui::document::Edit {
+                    track: track_id.clone(),
+                    property: "name".to_owned(),
+                    value: serde_json::Value::String("Renamed".to_owned()),
+                }],
+                draft: Some(ok_draft.clone()),
+            },
+            &mut reordering,
+        );
+
+        assert!(
+            !ok_draft.exists() && !ok_dir.exists(),
+            "successful merge.editTracks must clean up temporary draft and parent dir"
+        );
+        assert_eq!(
+            app.state.tracks[0]
+                .stream()
+                .map(|s| s.name())
+                .unwrap_or_default(),
+            "Renamed"
         );
     });
 }

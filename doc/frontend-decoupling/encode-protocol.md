@@ -38,9 +38,10 @@ encoders, and places common encoders first. An unavailable `ffmpeg` is a valid
 For both source inspection and encoding, resolution follows three rules in order:
 when `streamIdentity` is present (and advertised via `stream-identity`), the
 sidecar resolves the unique matching audio stream by container-native identity
-without falling back (`{kind: "mpeg-ps", streamId, subStreamId?}`); otherwise
+without falling back (`{kind: "mpeg-ps", streamId, subStreamId?}` or
+`{kind: "mpeg-ts", streamId, codec?}`); otherwise
 when `audioIndex` is provided, it selects the zero-based ordinal among audio
-streams in `ffmpeg -i` (preventing mismatches on MP4 or MPEG-TS where
+streams in `ffmpeg -i` (preventing mismatches on MP4 or multi-track streams where
 `mkvmerge`’s `trackId` diverges from `ffmpeg`’s global stream index); otherwise
 `track` is treated as a legacy zero-based `ffmpeg` stream index for `-map 0:{track}`.
 See [stream identity](decisions.md#identify-the-stream-before-converting).

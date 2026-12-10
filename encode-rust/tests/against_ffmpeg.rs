@@ -919,3 +919,79 @@ fn ogg_opus_preserves_positive_start_offset() {
         "Ogg/Opus start offset lost on re-encode: expected ~2.0s, got {start_time}"
     );
 }
+
+#[test]
+fn mpeg_ts_stream_identity_resolves_second_pid_past_unselected_first() {
+    let mut sidecar = Sidecar::start();
+    if !require_ffmpeg(&mut sidecar) {
+        return;
+    }
+
+    let dir = ScratchDir::new("mpegts-pid-identity");
+    let source = dir.path().join("opus_ac3.ts");
+    assert!(
+        run_ffmpeg(
+            &[
+                "-f", "lavfi", "-i", "sine=f=440:r=48000:d=1",
+                "-f", "lavfi", "-i", "sine=f=880:r=44100:d=1",
+                "-map", "0:a", "-map", "1:a",
+                "-c:a:0", "libopus",
+                "-c:a:1", "ac3", "-ac:a:1", "2", "-b:a:1", "192k",
+                "-f", "mpegts",
+            ],
+            &source,
+        ),
+        "could not build Opus+AC-3 MPEG-TS fixture"
+    );
+
+    // Probe ffmpeg for the actual hex PID of the second audio stream (#0:1 / AC-3).
+    let probe = Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "stream=index,codec_name,id", "-of", "json"])
+        .arg(&source)
+        .output()
+        .expect("ffprobe should run");
+    assert!(probe.status.success());
+    let parsed: Value = serde_json::from_slice(&probe.stdout).expect("ffprobe json");
+    let ac3_stream = parsed["streams"]
+        .as_array()
+        .and_then(|s| s.iter().find(|st| st["codec_name"].as_str() == Some("ac3")))
+        .expect("AC-3 stream in ffprobe");
+    let ac3_pid_str = ac3_stream["id"].as_str().expect("hex PID id");
+    let ac3_pid = u64::from_str_radix(ac3_pid_str.trim_start_matches("0x"), 16)
+        .expect("valid hex PID");
+
+    let probed = sidecar.call(
+        "encode.source",
+        json!({
+            "source": source.to_string_lossy(),
+            "track": 0,
+            "audioIndex": 0,
+            "streamIdentity": { "kind": "mpeg-ts", "streamId": ac3_pid }
+        }),
+    );
+    assert_eq!(
+        probed["result"]["channels"].as_u64(),
+        Some(2),
+        "expected AC-3 PID 0x{ac3_pid:x} stereo channels (not mono Opus), got {probed}"
+    );
+    assert_eq!(probed["result"]["bitrate"].as_u64(), Some(192_000));
+
+    let out = dir.path().join("ac3_reencoded.mka");
+    let run = sidecar.call(
+        "encode.run",
+        json!({
+            "source": source.to_string_lossy(),
+            "track": 0,
+            "audioIndex": 0,
+            "streamIdentity": { "kind": "mpeg-ts", "streamId": ac3_pid },
+            "output": out.to_string_lossy(),
+            "codec": "libopus",
+            "bitrate": "128k"
+        }),
+    );
+    assert!(run["result"]["started"].as_bool().unwrap_or(false), "{run}");
+    assert_eq!(sidecar.wait_for("encode.finished")["params"]["status"], "ok");
+
+    let (channels, _) = ffprobe_audio_stream(&out);
+    assert_eq!(channels, 2, "must re-encode stereo AC-3 PID rather than mono Opus PID");
+}

@@ -58,7 +58,7 @@ impl Encoders {
         }
         if needs_stream_identity && !self.supports_stream_identity() {
             return Some(
-                "re-encoding MPEG-PS audio requires a newer mtx-encode sidecar (missing stream-identity capability)"
+                "re-encoding MPEG-PS/MPEG-TS audio requires a newer mtx-encode sidecar (missing stream-identity capability)"
                     .to_owned(),
             );
         }
@@ -1540,13 +1540,39 @@ mod tests {
         }))
         .expect("mkv state");
         let mut mkv_app = App::new(mkv_state);
-        mkv_app.learn_encoders(older_sidecar);
+        mkv_app.learn_encoders(older_sidecar.clone());
         assert!(
             matches!(
                 mkv_app.effect_of(Action::Encode),
                 Effect::Ask(Request::ProbeSource { .. })
             ),
-            "non-MPEG-PS containers must remain encodable without stream-identity"
+            "non-MPEG-PS/TS containers must remain encodable without stream-identity"
+        );
+
+        let ts_state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "files": [{
+                "id": "f0",
+                "fileName": "/tmp/clip.ts",
+                "container": "MPEG-Transportstrom",
+                "containerId": "MPEG transport stream"
+            }],
+            "tracks": [{ "id": "t0", "type": "audio", "file": "f0", "trackId": 0, "copy": true }]
+        }))
+        .expect("ts state");
+        assert!(
+            ts_state.files[0].requires_stream_identity(),
+            "translated MPEG-TS container must require stream identity via containerId"
+        );
+        let mut ts_app = App::new(ts_state);
+        ts_app.learn_encoders(older_sidecar);
+        assert_eq!(ts_app.effect_of(Action::Encode), Effect::Local);
+        assert_eq!(ts_app.act(Action::Encode), None);
+        assert!(
+            ts_app
+                .message()
+                .is_some_and(|msg| msg.contains("stream-identity")),
+            "expected refusal on MPEG-TS without stream-identity capability: {:?}",
+            ts_app.message()
         );
     }
 }

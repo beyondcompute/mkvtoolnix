@@ -120,9 +120,18 @@ impl File {
         }
     }
 
-    pub fn requires_stream_identity(&self) -> bool {
+    pub fn is_mpeg_ps(&self) -> bool {
         self.canonical_container()
             .eq_ignore_ascii_case("MPEG program stream")
+    }
+
+    pub fn is_mpeg_ts(&self) -> bool {
+        self.canonical_container()
+            .eq_ignore_ascii_case("MPEG transport stream")
+    }
+
+    pub fn requires_stream_identity(&self) -> bool {
+        self.is_mpeg_ps() || self.is_mpeg_ts()
     }
 }
 

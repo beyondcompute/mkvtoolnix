@@ -114,9 +114,8 @@ impl Editing {
     fn remember_dir(&mut self, path: &Path) {
         if let Some(parent) = path.parent()
             && parent.is_dir()
-            && let Some(dir) = parent.to_str()
         {
-            self.opened_in = dir.to_owned();
+            self.opened_in = crate::paths::with_separator(parent);
         }
     }
 
@@ -241,6 +240,48 @@ mod tests {
         assert_eq!(
             strip_verbatim_prefix(r"\\?\UNC\server\share\cover.png"),
             r"\\server\share\cover.png"
+        );
+    }
+
+    #[test]
+    fn remember_dir_keeps_trailing_separator_so_reopening_lists_artwork_contents() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let artwork = root.path().join("artwork");
+        std::fs::create_dir(&artwork).expect("artwork dir");
+        let poster = artwork.join("poster.jpg");
+        let landscape = artwork.join("landscape.jpg");
+        std::fs::write(&poster, b"jpg").expect("poster");
+        std::fs::write(&landscape, b"jpg").expect("landscape");
+
+        let mut editing = Editing {
+            anchor: String::new(),
+            candidates: Vec::new(),
+            dialog: Dialog::open(CoverArt::default(), ImageId(0)),
+            plan: None,
+            opened_in: String::new(),
+            picker: None,
+            error: None,
+        };
+        editing.remember_dir(&poster);
+        assert!(
+            editing.opened_in.ends_with(std::path::MAIN_SEPARATOR),
+            "remembered directory must retain trailing separator: {:?}",
+            editing.opened_in
+        );
+
+        let reopened = Opening::cover_images_in(editing.opened_in);
+        let listed: Vec<&str> = reopened
+            .matches()
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert!(
+            listed.contains(&"poster.jpg") && listed.contains(&"landscape.jpg"),
+            "reopened picker must list files inside artwork/ instead of filtering parent dir: {listed:?}"
+        );
+        assert!(
+            !listed.contains(&"artwork"),
+            "reopened picker listed parent directory prefix instead of inside artwork/: {listed:?}"
         );
     }
 }
