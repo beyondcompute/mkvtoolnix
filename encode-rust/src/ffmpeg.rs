@@ -319,6 +319,9 @@ pub struct Job {
     /// without it there is no fraction to report -- which is a thing to say
     /// rather than a thing to guess.
     pub duration_ms: Option<u64>,
+    /// Container timestamp offset in microseconds to pass via `-output_ts_offset`
+    /// so single-stream `.mka` output retains the source track's start alignment.
+    pub output_ts_offset_us: Option<i64>,
 }
 
 /// Whether a codec is inherently lossless (paired with `ffmpeg -encoders` lossless flags).
@@ -623,6 +626,13 @@ impl Job {
             }
         }
 
+        if let Some(us) = self.output_ts_offset_us
+            && us > 0
+        {
+            arguments.push("-output_ts_offset".into());
+            arguments.push(format!("{}.{:06}", us / 1_000_000, us % 1_000_000).into());
+        }
+
         arguments.push(local_path(&self.output));
         Ok(arguments)
     }
@@ -731,6 +741,109 @@ fn duration_in(text: &str) -> Option<u64> {
         .checked_add(seconds.checked_mul(1000)?)?
         .checked_add(milliseconds)?;
     (total > 0).then_some(total)
+}
+
+/// Demuxer name list from ffmpeg's `Input #0, <formats>, from '...'` line.
+fn input_format_in(text: &str) -> Option<&str> {
+    let line = text
+        .lines()
+        .map(str::trim_start)
+        .find(|line| line.starts_with("Input #0, "))?;
+    let rest = line.strip_prefix("Input #0, ")?;
+    let (formats, _) = rest.split_once(", from '")?;
+    Some(formats.trim())
+}
+
+/// Parses a signed decimal second count into microseconds, rounding on the 7th digit.
+fn parse_seconds_us(token: &str) -> Option<i64> {
+    let token = token.trim();
+    if token.is_empty() || token.starts_with('+') {
+        return None;
+    }
+    let (negative, unsigned) = match token.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, token),
+    };
+    let (whole_str, frac_str) = match unsigned.split_once('.') {
+        Some((w, f)) => {
+            if f.is_empty() {
+                return None;
+            }
+            (w, f)
+        }
+        None => (unsigned, ""),
+    };
+    let whole: i128 = i128::from(digits(whole_str)?);
+    if !frac_str.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let padded = format!("{frac_str:0<7}");
+    let mut frac: i128 = i128::from(digits(&padded[..6])?);
+    if padded.as_bytes()[6] >= b'5' {
+        frac += 1;
+    }
+    let magnitude = whole.checked_mul(1_000_000)?.checked_add(frac)?;
+    let signed = if negative { -magnitude } else { magnitude };
+    i64::try_from(signed).ok()
+}
+
+/// Container start time (`start: <secs>`) from `ffmpeg -i`'s `  Duration: ` line.
+fn input_start_us_in(text: &str) -> Option<i64> {
+    let line = text
+        .lines()
+        .skip_while(|line| !line.starts_with("Input #0"))
+        .skip(1)
+        .find(|line| line.starts_with("  Duration: "))?;
+    for field in line.split(',').map(str::trim) {
+        if let Some(rest) = field.strip_prefix("start:") {
+            return parse_seconds_us(rest.trim());
+        }
+    }
+    None
+}
+
+/// Stream start time (`start <secs>`) from a resolved `Stream #0:<n>` line.
+fn stream_start_us_in(line: &str) -> Option<i64> {
+    for field in line.split(',').map(str::trim) {
+        if let Some(rest) = field.strip_prefix("start ") {
+            let token = rest.split_whitespace().next()?;
+            return parse_seconds_us(token);
+        }
+    }
+    None
+}
+
+/// Timestamp offset to emit with `-output_ts_offset` so single-stream output preserves sync.
+///
+/// - Matroska/WebM inputs shift all timestamps by `-input_start` when decoding/remuxing to a
+///   single stream; passing positive `input_start` restores the track's original timeline offset
+///   (leaving `input_start <= 0` untouched, because mkv_0_2 already keeps 2.0s and negative bases
+///   normalize to 0).
+/// - MPEG-TS / MPEG-PS inputs carry relative A/V offsets against a non-zero container start
+///   (`input_start`), which `mkvmerge` preserves relative to `input_start` while `ffmpeg` resets
+///   single-stream audio output to 0; passing `stream_start - input_start` preserves that offset.
+fn output_ts_offset_us(
+    formats: Option<&str>,
+    input_start_us: Option<i64>,
+    stream_start_us: Option<i64>,
+) -> Option<i64> {
+    let formats = formats?;
+    let has_format = |wanted: &[&str]| {
+        formats
+            .split(',')
+            .map(str::trim)
+            .any(|fmt| wanted.contains(&fmt))
+    };
+
+    if has_format(&["matroska", "webm"]) {
+        return input_start_us.filter(|&us| us > 0);
+    }
+    if has_format(&["mpegts", "mpeg"]) {
+        let stream = stream_start_us?;
+        let input = input_start_us?;
+        return (stream > input).then(|| stream.saturating_sub(input));
+    }
+    None
 }
 
 /// A run of ASCII digits as a number; anything else, including a sign or an
@@ -943,6 +1056,8 @@ pub fn resolve_source_in(
     stream_identity: Option<&encode_protocol::StreamIdentity>,
 ) -> Result<(Source, u64), String> {
     let duration_ms = duration_in(text);
+    let input_formats = input_format_in(text);
+    let input_start_us = input_start_us_in(text);
 
     let (resolved_track, line) = match stream_identity {
         Some(encode_protocol::StreamIdentity::MpegPs {
@@ -1014,6 +1129,11 @@ pub fn resolve_source_in(
                     return Ok((
                         Source {
                             duration_ms,
+                            output_ts_offset_us: output_ts_offset_us(
+                                input_formats,
+                                input_start_us,
+                                None,
+                            ),
                             ..Source::default()
                         },
                         track,
@@ -1027,6 +1147,11 @@ pub fn resolve_source_in(
     let mut found = Source {
         duration_ms,
         kind: kind_in(line),
+        output_ts_offset_us: output_ts_offset_us(
+            input_formats,
+            input_start_us,
+            stream_start_us_in(line),
+        ),
         ..Source::default()
     };
 
@@ -1111,6 +1236,7 @@ pub struct Source {
     /// where they do not, an index that lands on the video is a wrong-track
     /// encode. Free to notice, so noticed -- see `Running::start`.
     pub kind: Option<String>,
+    pub output_ts_offset_us: Option<i64>,
 }
 
 /// How far into the output ffmpeg is, from one `-progress` line.
@@ -1424,6 +1550,7 @@ Input #0, matroska,webm, from 'a.mkv':
             codec: codec.map(str::to_owned),
             bitrate: None,
             duration_ms: None,
+            output_ts_offset_us: None,
         }
     }
 
@@ -1529,7 +1656,120 @@ Input #0, matroska,webm, from 'a.mkv':
                 bitrate_bps: Some(384_000),
                 duration_ms: Some(10_000),
                 kind: Some("Audio".to_owned()),
+                output_ts_offset_us: None,
             }
+        );
+    }
+
+    #[test]
+    fn offset_parsing_and_output_ts_offset_preserve_source_sync_without_doubling() {
+        use super::resolve_source_in;
+
+        // Standalone Matroska audio starting at +2s (`mka_2s`).
+        let mka_2s = "\
+Input #0, matroska,webm, from '/tmp/audio_2s.mka':
+  Duration: 00:00:01.00, start: 1.999997, bitrate: 184 kb/s
+  Stream #0:0: Audio: flac, 48000 Hz, mono, s16, start 1.999997 (default)
+";
+        let (parsed, _) = resolve_source_in(mka_2s, 0, Some(0), None).expect("mka_2s");
+        assert_eq!(parsed.output_ts_offset_us, Some(1_999_997));
+
+        let mut j = job(Some("libopus"));
+        j.output_ts_offset_us = parsed.output_ts_offset_us;
+        assert_eq!(
+            value_of(&j.arguments(), "-output_ts_offset"),
+            Some(OsStr::new("1.999997"))
+        );
+        let mut passthrough = job(None);
+        passthrough.output_ts_offset_us = parsed.output_ts_offset_us;
+        assert_eq!(
+            value_of(&passthrough.arguments(), "-output_ts_offset"),
+            Some(OsStr::new("1.999997"))
+        );
+
+        // Matroska container with video at 0s and audio at 2s (`input_start == 0` -> no extra offset).
+        let mkv_0_2 = "\
+Input #0, matroska,webm, from '/tmp/mkv_0_2.mkv':
+  Duration: 00:00:03.00, start: 0.000000, bitrate: 68 kb/s
+  Stream #0:0: Video: h264, 64x64, 25 fps
+  Stream #0:1: Audio: flac, 48000 Hz, mono, s16, start 2.000000 (default)
+";
+        let (parsed_02, _) = resolve_source_in(mkv_0_2, 1, Some(0), None).expect("mkv_0_2");
+        assert_eq!(parsed_02.output_ts_offset_us, None);
+
+        // Matroska container with video at 5s and audio at 7s (`input_start == 5s` -> shift +5s).
+        let mkv_5_7 = "\
+Input #0, matroska,webm, from '/tmp/mkv_5_7.mkv':
+  Duration: 00:00:03.00, start: 5.000000, bitrate: 68 kb/s
+  Stream #0:0: Video: h264, 64x64, 25 fps, start 5.000000
+  Stream #0:1: Audio: flac, 48000 Hz, mono, s16, start 7.000000 (default)
+";
+        let (parsed_57, _) = resolve_source_in(mkv_5_7, 1, Some(0), None).expect("mkv_5_7");
+        assert_eq!(parsed_57.output_ts_offset_us, Some(5_000_000));
+
+        // Negative Matroska start resets to 0 just like mkvmerge does.
+        let mkv_neg = "\
+Input #0, matroska,webm, from '/tmp/neg.mka':
+  Duration: 00:00:01.00, start: -0.200000, bitrate: 68 kb/s
+  Stream #0:0: Audio: flac, 48000 Hz, mono, s16
+";
+        assert_eq!(
+            resolve_source_in(mkv_neg, 0, Some(0), None)
+                .expect("mkv_neg")
+                .0
+                .output_ts_offset_us,
+            None
+        );
+
+        // MPEG-TS and MPEG-PS (VOB) carry relative offset `stream_start - input_start`.
+        let ts_off = "\
+Input #0, mpegts, from '/tmp/off.ts':
+  Duration: 00:00:03.00, start: 1.440000, bitrate: 203 kb/s
+  Stream #0:0[0x100]: Video: mpeg2video, 64x64, start 1.440000
+  Stream #0:1[0x101]: Audio: mp2, 48000 Hz, mono, fltp, 384 kb/s, start 3.429978
+";
+        assert_eq!(
+            resolve_source_in(ts_off, 1, Some(0), None)
+                .expect("ts_off")
+                .0
+                .output_ts_offset_us,
+            Some(1_989_978)
+        );
+
+        let vob_off = "\
+Input #0, mpeg, from '/tmp/off.vob':
+  Duration: 00:00:02.89, start: 0.540000, bitrate: 56 kb/s
+  Stream #0:0[0x1e0]: Video: mpeg2video, 64x64, start 0.540000
+  Stream #0:1[0x80]: Audio: ac3, 48000 Hz, mono, fltp, 96 kb/s, start 2.534667
+";
+        assert_eq!(
+            resolve_source_in(
+                vob_off,
+                1,
+                Some(0),
+                Some(&encode_protocol::StreamIdentity::MpegPs {
+                    stream_id: 0xbd,
+                    sub_stream_id: Some(0x80),
+                }),
+            )
+            .expect("vob_off")
+            .0
+            .output_ts_offset_us,
+            Some(1_994_667)
+        );
+
+        // MP4 edit-list / primed offset is not treated as a packet timestamp offset.
+        let mp4_off = "\
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '/tmp/off.mp4':
+  Duration: 00:00:03.00, start: 0.000000, bitrate: 35 kb/s
+  Stream #0:1[0x2](und): Audio: aac, 48000 Hz, mono, fltp, 67 kb/s, start 1.978667 (default)
+";
+        assert_eq!(
+            resolve_source_in(mp4_off, 1, Some(0), None)
+                .expect("mp4_off")
+                .0
+                .output_ts_offset_us,
+            None
         );
     }
 
@@ -2220,6 +2460,7 @@ mod proptests {
                 codec: codec.map(str::to_owned),
                 bitrate: bitrate.map(str::to_owned),
                 duration_ms: Some(10_000),
+                output_ts_offset_us: None,
             };
             let args = job.arguments();
             prop_assert!(args.windows(2).any(|w| w[0] == "-map_metadata:g" && w[1] == "-1"));

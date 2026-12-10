@@ -5441,6 +5441,48 @@ scenario "merge.extractSubtitle extracts Timed Text from MP4 via mkvmerge bridge
   expect(File.read(out_srt).include?("Bridge OK"), "extracted MP4 SRT missing dialogue: #{File.read(out_srt).inspect}")
 end
 
+scenario "installEncodedTrack compensates residual Matroska start offset and composes with user delay" do |c, tmp_dir|
+  wav_zero = File.join(tmp_dir, "zero.wav")
+  write_wav(wav_zero, 4_800)
+  src_2s = File.join(tmp_dir, "audio_2s.mka")
+  system(MKVMERGE, "-q", "-o", src_2s, "--sync", "0:2000", wav_zero)
+  raise "mkvmerge failed to create audio_2s.mka" unless $?.success?
+
+  repl_zero = File.join(tmp_dir, "repl_zero.mka")
+  system(MKVMERGE, "-q", "-o", repl_zero, wav_zero)
+  raise "mkvmerge failed to create repl_zero.mka" unless $?.success?
+
+  # 1. Empty original delay picks up the +2000 ms source offset delta.
+  state = c.result("merge.new", "paths" => [ src_2s ])
+  orig = state["tracks"].find { |t| t["type"] == "audio" }.fetch("id")
+  installed = c.result("merge.installEncodedTrack", "track" => orig, "path" => repl_zero)
+  rep = installed["state"]["tracks"].find { |t| t["id"] == installed["track"] }
+  expect(rep["delay"] == "2000", "expected delay 2000 for 2s->0s replacement, got #{rep.inspect}")
+
+  undone = c.result("merge.undo")
+  expect(undone["tracks"].find { |t| t["id"] == orig }["delay"] == "", "undo disturbed original delay")
+  redone = c.result("merge.redo")
+  expect(redone["tracks"].find { |t| t["id"] == installed["track"] }["delay"] == "2000", "redo lost compensated delay")
+
+  # 2. Existing user delay (+500 ms) composes with +2000 ms source delta => 2500 ms in final mux.
+  c.result("merge.undo")
+  c.result("merge.setTrack", "tracks" => [ orig ], "props" => { "delay" => "500" })
+  installed_delayed = c.result("merge.installEncodedTrack", "track" => orig, "path" => repl_zero)
+  rep_delayed = installed_delayed["state"]["tracks"].find { |t| t["id"] == installed_delayed["track"] }
+  expect(rep_delayed["delay"] == "2500", "expected delay 2500 (500 + 2000), got #{rep_delayed.inspect}")
+
+  out_mkv = File.join(tmp_dir, "muxed_sync.mka")
+  c.result("merge.set", "key" => "destination", "value" => out_mkv)
+  c.result("merge.run", "overwrite" => true)
+  finished = c.wait_for_notification("merge.finished")["params"]
+  expect(finished["status"] == "ok", "mux failed: #{finished.inspect}")
+
+  probed = JSON.parse(Open3.capture2(MKVMERGE, "-J", out_mkv).first)
+  min_ts = probed["tracks"].find { |t| t["type"] == "audio" }.dig("properties", "minimum_timestamp")
+  expect(min_ts && (min_ts - 2_500_000_000).abs <= 5_000_000,
+         "expected final audio minimum_timestamp near 2.5s, got #{min_ts.inspect}")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

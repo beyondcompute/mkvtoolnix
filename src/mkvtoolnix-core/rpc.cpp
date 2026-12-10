@@ -16,7 +16,9 @@
 #include <cctype>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 #if !defined(SYS_WINDOWS)
@@ -27,8 +29,10 @@
 #include "common/chapters/chapters.h"
 #include "common/file_types.h"
 #include "common/kax_info.h"
+#include "common/math_fwd.h"
 #include "common/path.h"
 #include "common/qt.h"
+#include "common/strings/parsing.h"
 #include "common/tags/tags.h"
 #include "common/version.h"
 #include "common/xml/ebml_tags_converter.h"
@@ -95,6 +99,77 @@ findEditableRow(Session const &session, QString const &id) {
       return EditableRow{index};
 
   return {};
+}
+
+std::optional<int64_t>
+effectiveMatroskaStartNs(Merge::Track const &track) {
+  if (!track.m_file || (track.m_file->m_type != mtx::file_type_e::matroska))
+    return {};
+
+  auto readMinTs = [](Merge::Track const &candidate) -> std::optional<int64_t> {
+    if (!candidate.m_properties.contains(Q("minimum_timestamp")))
+      return {};
+    bool ok = false;
+    auto val = candidate.m_properties.value(Q("minimum_timestamp")).toLongLong(&ok);
+    return ok ? std::optional<int64_t>{val} : std::nullopt;
+  };
+
+  auto trackMin = readMinTs(track);
+  if (!trackMin)
+    return {};
+
+  std::optional<int64_t> globalMin;
+  for (auto const &candidate : track.m_file->m_tracks) {
+    if (auto ts = readMinTs(*candidate))
+      globalMin = globalMin ? std::min(*globalMin, *ts) : *ts;
+  }
+
+  // Matches kax_reader_c::determine_global_timestamp_offset_to_apply() for
+  // non-appended files: negative minimum timestamps shift the whole file to 0.
+  auto globalOffset = (globalMin && (*globalMin < 0)) ? *globalMin : int64_t{0};
+  return *trackMin - globalOffset;
+}
+
+QString
+composeDelayWithResidualOffset(QString const &originalDelay,
+                               QString const &stretchBy,
+                               int64_t deltaNs) {
+  if (std::abs(deltaNs) <= 1'000'000)
+    return originalDelay;
+
+  auto trimmed = originalDelay.trimmed();
+  int64_t existingMs = 0;
+  if (!trimmed.isEmpty() && !mtx::string::parse_number(to_utf8(trimmed), existingMs))
+    return originalDelay;
+
+  mtx_mp_rational_t factor{1, 1};
+  auto stretch = to_utf8(stretchBy.trimmed());
+  if (!stretch.empty()) {
+    mtx_mp_rational_t parsedFactor{1, 1};
+    auto parsed = false;
+    auto slash = stretch.find('/');
+    if (slash != std::string::npos) {
+      int64_t num = 0, den = 0;
+      if (mtx::string::parse_number(stretch.substr(0, slash), num)
+          && mtx::string::parse_number(stretch.substr(slash + 1), den)
+          && (num > 0) && (den > 0)) {
+        parsedFactor = mtx::rational(num, den);
+        parsed = true;
+      }
+    } else {
+      parsed = mtx::string::parse_floating_point_number_as_rational(stretch, parsedFactor)
+            && (parsedFactor > mtx_mp_rational_t{0, 1});
+    }
+    if (parsed)
+      factor = parsedFactor;
+  }
+
+  auto shiftMs = mtx::to_int_rounded(factor * mtx::rational(deltaNs, int64_t{1'000'000}));
+  auto combined = existingMs + shiftMs;
+  if ((combined == 0) && trimmed.isEmpty())
+    return {};
+
+  return QString::number(combined);
 }
 
 QString
@@ -1415,6 +1490,9 @@ Server::dispatch(Rpc::Request const &request) {
     replacement->m_cues                 = original->m_cues;
     replacement->m_audioEmphasis        = original->m_audioEmphasis;
     replacement->m_delay                = original->m_delay;
+    if (auto origStart = effectiveMatroskaStartNs(*original), replStart = effectiveMatroskaStartNs(*replacement);
+        origStart && replStart)
+      replacement->m_delay = composeDelayWithResidualOffset(original->m_delay, original->m_stretchBy, *origStart - *replStart);
     replacement->m_stretchBy            = original->m_stretchBy;
     replacement->m_timestamps           = original->m_timestamps;
     replacement->m_tags                 = original->m_tags;

@@ -496,6 +496,7 @@ fn start(
         codec,
         bitrate: asked.bitrate.clone(),
         duration_ms: asked.duration_ms.or(about.duration_ms),
+        output_ts_offset_us: about.output_ts_offset_us,
     };
 
     let raw_arguments = job

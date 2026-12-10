@@ -1032,3 +1032,177 @@ fn vob_mpeg_ps_encodes_requested_track_by_stream_identity_and_after_reorder() {
         "muxed encoded MP2 track carried wrong tone! e330={e330_mux0} e880={e880_mux0}"
     );
 }
+
+fn first_video_audio_packet_pts_s(path: &Path) -> (f64, f64) {
+    let out = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=index,codec_type:packet=stream_index,pts_time",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .output()
+        .expect("ffprobe should run");
+    assert!(
+        out.status.success(),
+        "ffprobe failed on {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let info: serde_json::Value = serde_json::from_slice(&out.stdout).expect("ffprobe json");
+    let mut video_idx = None;
+    let mut audio_idx = None;
+    for stream in info["streams"].as_array().expect("streams array") {
+        let idx = stream["index"].as_u64();
+        match stream["codec_type"].as_str() {
+            Some("video") if video_idx.is_none() => video_idx = idx,
+            Some("audio") if audio_idx.is_none() => audio_idx = idx,
+            _ => {}
+        }
+    }
+    let video_idx = video_idx.expect("video stream");
+    let audio_idx = audio_idx.expect("audio stream");
+
+    let mut first_video = None;
+    let mut first_audio = None;
+    for pkt in info["packets"].as_array().expect("packets array") {
+        let Some(si) = pkt["stream_index"].as_u64() else {
+            continue;
+        };
+        let Some(pts) = pkt["pts_time"].as_str().and_then(|s| s.parse::<f64>().ok()) else {
+            continue;
+        };
+        if si == video_idx && first_video.is_none() {
+            first_video = Some(pts);
+        } else if si == audio_idx && first_audio.is_none() {
+            first_audio = Some(pts);
+        }
+        if first_video.is_some() && first_audio.is_some() {
+            break;
+        }
+    }
+    (
+        first_video.expect("first video packet pts"),
+        first_audio.expect("first audio packet pts"),
+    )
+}
+
+#[test]
+fn reencode_preserves_audio_sync_offset_and_does_not_double_single_container_offset() {
+    let Some(mkvmerge) = common::mkvmerge_binary() else {
+        return;
+    };
+
+    let scratch = scratch();
+    let vid_0s = scratch.path().join("video_0s.mkv");
+    let raw_flac = scratch.path().join("raw.flac");
+    let audio_2s = scratch.path().join("audio_2s.mka");
+    let single_0_2 = scratch.path().join("single_0_2.mkv");
+
+    if !run_ffmpeg(
+        &[
+            "-f", "lavfi", "-i", "color=c=black:s=64x64:d=3:r=25", "-c:v", "libx264",
+        ],
+        &vid_0s,
+        "ffmpeg could not create video_0s.mkv",
+    ) {
+        return;
+    }
+    if !run_ffmpeg(
+        &["-f", "lavfi", "-i", "sine=f=440:r=48000:d=1", "-c:a", "flac"],
+        &raw_flac,
+        "ffmpeg could not create raw.flac",
+    ) {
+        return;
+    }
+
+    common::run_mkvmerge(
+        &mkvmerge,
+        &audio_2s,
+        &["--sync", "0:2000", raw_flac.to_str().unwrap()],
+    );
+    common::run_mkvmerge(
+        &mkvmerge,
+        &single_0_2,
+        &[
+            vid_0s.to_str().unwrap(),
+            "--sync",
+            "0:2000",
+            raw_flac.to_str().unwrap(),
+        ],
+    );
+
+    // Part 1: separate 0s video + 2s FLAC track (baseline direct mux vs re-encode + install).
+    let Some(mut harness) = Harness::start_with_source(scratch.path(), &vid_0s) else {
+        return;
+    };
+    let added = harness
+        .core
+        .ask(mkvtui::wire::AddFiles {
+            paths: vec![audio_2s.to_string_lossy().into_owned()],
+            select: None,
+        })
+        .expect("add audio_2s.mka");
+    harness.app.adopt(added);
+
+    let direct_out = scratch.path().join("direct.mkv");
+    harness.mux_and_reidentify(Some(&direct_out));
+    let (dir_v, dir_a) = first_video_audio_packet_pts_s(&direct_out);
+    assert!(dir_v.abs() < 0.05, "direct video start expected ~0s, got {dir_v}");
+    assert!((dir_a - 2.0).abs() < 0.05, "direct audio start expected ~2s, got {dir_a}");
+
+    let audio_id = harness.onto_audio(0);
+    let rep_id = harness.encode_focused_audio(&audio_id);
+    assert!(!harness.track(&audio_id).copy);
+    assert!(harness.track(&rep_id).copy);
+
+    let reenc_out = scratch.path().join("reencoded.mkv");
+    harness.mux_and_reidentify(Some(&reenc_out));
+    let (enc_v, enc_a) = first_video_audio_packet_pts_s(&reenc_out);
+    assert!(enc_v.abs() < 0.05, "re-encoded video start expected ~0s, got {enc_v}");
+    assert!(
+        (enc_a - 2.0).abs() < 0.05,
+        "re-encoded audio lost 2s sync offset: expected ~2s, got {enc_a}"
+    );
+
+    // Undo restores original; setting +500ms user delay then re-encoding composes to ~2.5s.
+    harness.act(Action::Undo);
+    let edited = harness
+        .core
+        .ask(mkvtui::wire::SetTrack {
+            tracks: vec![audio_id.clone()],
+            props: serde_json::json!({ "delay": "500" }).as_object().unwrap().clone(),
+        })
+        .expect("set delay 500ms");
+    harness.app.adopt(edited.state);
+    harness.onto_audio(0);
+    let rep_delayed_id = harness.encode_focused_audio(&audio_id);
+    assert_eq!(harness.track(&rep_delayed_id).settings.delay, "500");
+
+    let delayed_out = scratch.path().join("delayed.mkv");
+    harness.mux_and_reidentify(Some(&delayed_out));
+    let (del_v, del_a) = first_video_audio_packet_pts_s(&delayed_out);
+    assert!(del_v.abs() < 0.05, "delayed video start expected ~0s, got {del_v}");
+    assert!(
+        (del_a - 2.5).abs() < 0.05,
+        "expected composed 2.5s audio offset, got {del_a}"
+    );
+
+    // Part 2: single-container MKV with 0s video + 2s audio must stay at ~2s (never doubled to 4s).
+    let Some(mut single_harness) = Harness::start_with_source(scratch.path(), &single_0_2) else {
+        return;
+    };
+    let single_audio_id = single_harness.onto_audio(0);
+    single_harness.encode_focused_audio(&single_audio_id);
+    let single_out = scratch.path().join("single_reencoded.mkv");
+    single_harness.mux_and_reidentify(Some(&single_out));
+    let (sin_v, sin_a) = first_video_audio_packet_pts_s(&single_out);
+    assert!(sin_v.abs() < 0.05, "single-container video start expected ~0s, got {sin_v}");
+    assert!(
+        (sin_a - 2.0).abs() < 0.05,
+        "single-container audio expected ~2s (not doubled to 4s), got {sin_a}"
+    );
+}
