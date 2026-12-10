@@ -27,9 +27,9 @@ subtitleExtensionFor(QString const &codec,
   auto const id = codecId.trimmed().toUpper();
   if ((id == Q("S_TEXT/UTF8")) || (id == Q("S_TEXT/ASCII")))
     return Q("srt");
-  if (id == Q("S_TEXT/SSA"))
+  if ((id == Q("S_TEXT/SSA")) || (id == Q("S_SSA")))
     return Q("ssa");
-  if (id == Q("S_TEXT/ASS"))
+  if ((id == Q("S_TEXT/ASS")) || (id == Q("S_ASS")))
     return Q("ass");
   if (id == Q("S_TEXT/WEBVTT"))
     return Q("vtt");
@@ -356,7 +356,8 @@ runSubtitleExtraction(SubtitleExtractJob const &job,
   } else {
     auto scratchMkv = stage.filePath(Q("scratch.mkv"));
     QStringList mkvmergeArgs{
-      Q("--gui-mode"), Q("-o"), scratchMkv,
+      Q("--gui-mode"), Q("--engage"), Q("keep_mp4_global_min_timestamp"),
+      Q("-o"), scratchMkv,
       Q("--no-video"), Q("--no-audio"), Q("--no-buttons"),
       Q("--no-chapters"), Q("--no-global-tags"), Q("--no-track-tags"), Q("--no-attachments"),
       Q("--subtitle-tracks"), QString::number(job.trackId),

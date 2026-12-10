@@ -370,7 +370,8 @@ qtmp4_reader_c::calculate_global_min_timestamp()
   std::optional<int64_t> global_min_timestamp;
 
   for (auto const &dmx : m_demuxers) {
-    if (!demuxing_requested(dmx->type, dmx->id, dmx->language)) {
+    if (!mtx::hacks::is_engaged(mtx::hacks::KEEP_MP4_GLOBAL_MIN_TIMESTAMP)
+        && !demuxing_requested(dmx->type, dmx->id, dmx->language)) {
       continue;
     }
 

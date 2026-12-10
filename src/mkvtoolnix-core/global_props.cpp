@@ -47,7 +47,7 @@ std::vector<GlobalProperty> const &properties() {
     { Q("chapter-language"),      Q("Chapter language"),      Q("chapters"),  GlobalKind::Language, {} },
     { Q("chapter-charset"),       Q("Chapter character set"), Q("chapters"),  GlobalKind::String,   {} },
     { Q("chapter-delay"),         Q("Chapter delay"),         Q("chapters"),  GlobalKind::String,   {},
-      Q("milliseconds, may be negative or fractional (e.g. -200)") },
+      Q("whole milliseconds, may be negative (e.g. -200)") },
     { Q("chapter-stretch-by"),    Q("Chapter stretch by"),    Q("chapters"),  GlobalKind::String,   {},
       Q("a factor or a ratio (e.g. 1.0303 or 25/24)") },
     { Q("chapter-title-number"),  Q("DVD title number"),      Q("chapters"),  GlobalKind::Unsigned, {} },

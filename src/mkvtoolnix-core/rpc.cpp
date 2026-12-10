@@ -149,11 +149,11 @@ composeDelayWithResidualOffset(QString const &originalDelay,
     auto parsed = false;
     auto slash = stretch.find('/');
     if (slash != std::string::npos) {
-      int64_t num = 0, den = 0;
-      if (mtx::string::parse_number(stretch.substr(0, slash), num)
-          && mtx::string::parse_number(stretch.substr(slash + 1), den)
-          && (num > 0) && (den > 0)) {
-        parsedFactor = mtx::rational(num, den);
+      mtx_mp_rational_t num, den;
+      if (mtx::string::parse_floating_point_number_as_rational(stretch.substr(0, slash), num)
+          && mtx::string::parse_floating_point_number_as_rational(stretch.substr(slash + 1), den)
+          && (num > mtx_mp_rational_t{0, 1}) && (den > mtx_mp_rational_t{0, 1})) {
+        parsedFactor = num / den;
         parsed = true;
       }
     } else {
@@ -1495,7 +1495,8 @@ Server::dispatch(Rpc::Request const &request) {
         origStart && replStart)
       replacement->m_delay = composeDelayWithResidualOffset(original->m_delay, original->m_stretchBy, *origStart - *replStart);
     replacement->m_stretchBy            = original->m_stretchBy;
-    replacement->m_timestamps           = original->m_timestamps;
+    // Per-packet timestamps-v2 files do not match re-encoded codec packet counts/durations.
+    replacement->m_timestamps.clear();
     replacement->m_tags                 = original->m_tags;
     replacement->m_additionalOptions    = original->m_additionalOptions;
 
@@ -1507,14 +1508,27 @@ Server::dispatch(Rpc::Request const &request) {
           return candidate.get();
       return nullptr;
     };
-    if (auto *origTags = findTrackTagsRow(*original), *replTags = findTrackTagsRow(*replacement);
-        origTags && replTags) {
+    auto *origTags = findTrackTagsRow(*original);
+    auto *replTags = findTrackTagsRow(*replacement);
+    if (origTags) {
       if (!metadataReplacementPath(*origTags).isEmpty()) {
-        replTags->m_tags = origTags->m_tags;
-        setMuxThis(*replTags, false);
+        if (replTags) {
+          replTags->m_tags = origTags->m_tags;
+          setMuxThis(*replTags, false);
+        }
+        if (sameMetadataPath(original->m_tags, origTags->m_tags))
+          original->m_tags.clear();
       } else {
-        setMuxThis(*replTags, origTags->m_muxThis);
+        if (replTags)
+          setMuxThis(*replTags, origTags->m_muxThis);
+        setMuxThis(*origTags, false);
       }
+    } else if (!original->m_tags.isEmpty()) {
+      if (replTags) {
+        replTags->m_tags = original->m_tags;
+        setMuxThis(*replTags, false);
+      }
+      original->m_tags.clear();
     }
 
     setMuxThis(*original, false);

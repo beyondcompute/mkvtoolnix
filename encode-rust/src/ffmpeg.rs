@@ -813,6 +813,18 @@ fn stream_start_us_in(line: &str) -> Option<i64> {
     None
 }
 
+fn stream_is_opus(line: &str) -> bool {
+    let Some(detail) = line.split(": ").nth(2) else {
+        return false;
+    };
+    let codec_token = detail
+        .trim_start()
+        .split(|c: char| c == ',' || c.is_ascii_whitespace())
+        .next()
+        .unwrap_or("");
+    codec_token.eq_ignore_ascii_case("opus")
+}
+
 /// Timestamp offset to emit with `-output_ts_offset` so single-stream output preserves sync.
 ///
 /// - Matroska/WebM inputs shift all timestamps by `-input_start` when decoding/remuxing to a
@@ -822,10 +834,13 @@ fn stream_start_us_in(line: &str) -> Option<i64> {
 /// - MPEG-TS / MPEG-PS inputs carry relative A/V offsets against a non-zero container start
 ///   (`input_start`), which `mkvmerge` preserves relative to `input_start` while `ffmpeg` resets
 ///   single-stream audio output to 0; passing `stream_start - input_start` preserves that offset.
+/// - Ogg/Opus inputs can carry a positive initial granulepos/start offset that `mkvmerge`
+///   preserves verbatim while `ffmpeg` resets to 0.
 fn output_ts_offset_us(
     formats: Option<&str>,
     input_start_us: Option<i64>,
     stream_start_us: Option<i64>,
+    is_opus: bool,
 ) -> Option<i64> {
     let formats = formats?;
     let has_format = |wanted: &[&str]| {
@@ -842,6 +857,9 @@ fn output_ts_offset_us(
         let stream = stream_start_us?;
         let input = input_start_us?;
         return (stream > input).then(|| stream.saturating_sub(input));
+    }
+    if has_format(&["ogg"]) && is_opus {
+        return stream_start_us.filter(|&us| us > 0);
     }
     None
 }
@@ -1133,6 +1151,7 @@ pub fn resolve_source_in(
                                 input_formats,
                                 input_start_us,
                                 None,
+                                false,
                             ),
                             ..Source::default()
                         },
@@ -1151,6 +1170,7 @@ pub fn resolve_source_in(
             input_formats,
             input_start_us,
             stream_start_us_in(line),
+            stream_is_opus(line),
         ),
         ..Source::default()
     };
@@ -1767,6 +1787,32 @@ Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '/tmp/off.mp4':
         assert_eq!(
             resolve_source_in(mp4_off, 1, Some(0), None)
                 .expect("mp4_off")
+                .0
+                .output_ts_offset_us,
+            None
+        );
+
+        // Ogg/Opus preserves positive initial granulepos offset, while Ogg/Vorbis does not.
+        let ogg_opus = "\
+Input #0, ogg, from '/tmp/opus_2s.ogg':
+  Duration: 00:00:03.01, start: 2.000000, bitrate: 26 kb/s
+  Stream #0:0: Audio: opus, 48000 Hz, mono, fltp, start 2.000000
+";
+        assert_eq!(
+            resolve_source_in(ogg_opus, 0, Some(0), None)
+                .expect("ogg_opus")
+                .0
+                .output_ts_offset_us,
+            Some(2_000_000)
+        );
+        let ogg_vorbis = "\
+Input #0, ogg, from '/tmp/vorbis_2s.ogg':
+  Duration: 00:00:03.01, start: 2.000000, bitrate: 128 kb/s
+  Stream #0:0: Audio: vorbis, 48000 Hz, stereo, fltp, 128 kb/s, start 2.000000
+";
+        assert_eq!(
+            resolve_source_in(ogg_vorbis, 0, Some(0), None)
+                .expect("ogg_vorbis")
                 .0
                 .output_ts_offset_us,
             None

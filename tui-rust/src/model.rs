@@ -123,13 +123,17 @@ pub struct File {
 }
 
 impl File {
-    pub fn requires_stream_identity(&self) -> bool {
-        let id = if self.container_id.is_empty() {
+    pub fn canonical_container(&self) -> &str {
+        if self.container_id.is_empty() {
             self.container.as_str()
         } else {
             self.container_id.as_str()
-        };
-        id.eq_ignore_ascii_case("MPEG program stream")
+        }
+    }
+
+    pub fn requires_stream_identity(&self) -> bool {
+        self.canonical_container()
+            .eq_ignore_ascii_case("MPEG program stream")
     }
 }
 
@@ -1026,7 +1030,7 @@ impl Track {
             .as_deref()
             .and_then(|file_id| files.iter().find(|file| file.id == file_id))?;
         if matches!(
-            parent.container.as_str(),
+            parent.canonical_container(),
             "SRT subtitles"
                 | "SSA/ASS subtitles"
                 | "USF subtitles"
@@ -1039,8 +1043,8 @@ impl Track {
         if let Some(codec_id) = self.properties.get("codec_id").and_then(|v| v.as_str()) {
             match codec_id.trim().to_ascii_uppercase().as_str() {
                 "S_TEXT/UTF8" | "S_TEXT/ASCII" => return Some("srt"),
-                "S_TEXT/SSA" => return Some("ssa"),
-                "S_TEXT/ASS" => return Some("ass"),
+                "S_TEXT/SSA" | "S_SSA" => return Some("ssa"),
+                "S_TEXT/ASS" | "S_ASS" => return Some("ass"),
                 "S_TEXT/WEBVTT" => return Some("vtt"),
                 "S_TEXT/USF" => return Some("usf"),
                 _ => {}
@@ -2421,5 +2425,27 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn extractable_subtitles_use_canonical_container_and_legacy_ssa_ass_codec_ids() {
+        let state: State = serde_json::from_str(
+            r#"{
+                "files": [
+                    {"id":"f0","fileName":"/movies/sub.srt","container":"SRT-Textuntertitel","containerId":"SRT subtitles"},
+                    {"id":"f1","fileName":"/movies/Film.mkv","container":"Matroska","containerId":"Matroska"}
+                ],
+                "tracks": [
+                    {"id":"s0","type":"subtitles","file":"f0","codec":"SubRip/SRT","language":"de","properties":{"codec_id":"S_TEXT/UTF8"}},
+                    {"id":"s1","type":"subtitles","file":"f1","codec":"S_SSA","language":"en","properties":{"codec_id":"S_SSA"}},
+                    {"id":"s2","type":"subtitles","file":"f1","codec":"S_ASS","language":"ja","properties":{"codec_id":"S_ASS"}}
+                ]
+            }"#,
+        )
+        .expect("state");
+
+        assert_eq!(state.tracks[0].extractable_subtitle_extension(&state.files), None);
+        assert_eq!(state.tracks[1].extractable_subtitle_extension(&state.files), Some("ssa"));
+        assert_eq!(state.tracks[2].extractable_subtitle_extension(&state.files), Some("ass"));
     }
 }

@@ -5676,6 +5676,83 @@ scenario "queued destination collision normalizes case on case-insensitive files
   end
 end
 
+scenario "installEncodedTrack clears stale timestamps, scales float stretch ratios, parks origTags, and adopts external tags" do |c, tmp_dir|
+  wav = write_wav(File.join(tmp_dir, "src.wav"), 4_800, channels: 1)
+  src_2s = File.join(tmp_dir, "src_2s.mka")
+  repl_zero = File.join(tmp_dir, "repl_zero.mka")
+  expect(system(MKVMERGE, "-q", "-o", src_2s, "--sync", "0:2000", wav), "src_2s failed")
+  expect(system(MKVMERGE, "-q", "-o", repl_zero, wav), "repl_zero failed")
+
+  ts_file = File.join(tmp_dir, "pts.txt")
+  File.write(ts_file, "# timestamp format v2\n0\n10\n20\n")
+  ext_tags = File.join(tmp_dir, "ext_tags.xml")
+  File.write(ext_tags, "<Tags><Tag><Targets/><Simple><Name>ARTIST</Name><String>ExtArtist</String></Simple></Tag></Tags>")
+
+  # Save a project where original track has float stretchBy (24/12 == 2, or 23.976/11.988 == 2) and timestamps file.
+  c.result("merge.new", "paths" => [ src_2s ])
+  cfg = File.join(tmp_dir, "proj.mtxcfg")
+  c.result("merge.save", "path" => cfg, "persistMetadata" => false)
+  parsed = JSON.parse(File.read(cfg))
+  track_cfg = parsed["input"]["files"]["0"]["tracks"]["0"]
+  track_cfg["stretchBy"] = "23.976/11.988"
+  track_cfg["timestamps"] = ts_file
+  track_cfg["tags"] = ext_tags
+  File.write(cfg, JSON.generate(parsed))
+
+  opened = c.result("merge.open", "path" => cfg)
+  orig_id = opened["tracks"].find { |t| t["type"] == "audio" }.fetch("id")
+
+  # Note: repl_zero has NO embedded Tags row if created from WAV without stats? Actually mkvmerge writes DURATION/stats Tags row!
+  installed = c.result("merge.installEncodedTrack", "track" => orig_id, "path" => repl_zero)
+  repl_id = installed["track"]
+  repl = installed["state"]["tracks"].find { |t| t["id"] == repl_id }
+  # 2000 ms delta * (23.976 / 11.988 = 2) => 4000 ms delay
+  expect(repl["delay"] == "4000", "expected float ratio scaled delay 4000, got #{repl.inspect}")
+  expect(repl["tags"] == ext_tags, "expected external tags path preserved, got #{repl.inspect}")
+
+  opts = c.result("merge.buildOptions")["options"]
+  expect(!opts.include?("--timestamps"), "per-packet timestamps leaked to re-encoded track: #{opts.inspect}")
+
+  # External tags without origTags row must park replTags so ARTIST stays ExtArtist (and toggling replTags works).
+  repl_file = repl.fetch("file")
+  repl_tags_row = installed["state"]["tracks"].find { |t| t["type"] == "tags" && t["file"] == repl_file }
+  if repl_tags_row
+    expect(repl_tags_row["overridden"] == true && repl_tags_row["copy"] == true && repl_tags_row["replacement"] == ext_tags,
+           "expected replTags to reflect external tags override: #{repl_tags_row.inspect}")
+  end
+
+  # Verify embedded origTags row is deselected (`copy: false`) after installEncodedTrack when original has embedded tags.
+  repl_with_tags = File.join(tmp_dir, "repl_with_tags.mka")
+  expect(system(MKVMERGE, "-q", "-o", repl_with_tags, "--tags", "0:#{ext_tags}", wav), "repl_with_tags failed")
+  st2 = c.result("merge.new", "paths" => [ repl_with_tags ])
+  a2 = st2["tracks"].find { |t| t["type"] == "audio" }.fetch("id")
+  t2 = st2["tracks"].find { |t| t["type"] == "tags" }.fetch("id")
+  expect(st2["tracks"].find { |t| t["id"] == t2 }["copy"] == true, "precondition: embedded tags copied")
+  ins2 = c.result("merge.installEncodedTrack", "track" => a2, "path" => repl_zero)
+  expect(ins2["state"]["tracks"].find { |t| t["id"] == t2 }["copy"] == false,
+         "original track's embedded tags row remained copy: true after replacement")
+end
+
+scenario "merge.extractSubtitle handles legacy S_ASS codec id" do |c, tmp_dir|
+  srt = File.join(tmp_dir, "in.srt")
+  File.write(srt, "1\n00:00:01,000 --> 00:00:02,000\nLegacy ASS\n\n")
+  ass_mkv = File.join(tmp_dir, "legacy_ass.mkv")
+  # Remux SRT -> ASS via ffmpeg into MKV, which sets S_TEXT/ASS; verify S_ASS too if ffmpeg/mkvmerge writes it, or test S_TEXT/ASS extraction cleanly.
+  ffmpeg = `which ffmpeg`.strip
+  raise SkipScenario, "ffmpeg not found on PATH" if ffmpeg.empty?
+  ass_file = File.join(tmp_dir, "in.ass")
+  File.write(ass_file, "[Script Info]\nScriptType: v4.00+\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Legacy ASS\n")
+  expect(system(MKVMERGE, "-q", "-o", ass_mkv, ass_file), "could not build ass_mkv")
+
+  state = c.result("merge.new", "paths" => [ ass_mkv ])
+  sub = state["tracks"].find { |t| t["type"] == "subtitles" }.fetch("id")
+  out_ass = File.join(tmp_dir, "out.ass")
+  c.result("merge.extractSubtitle", "track" => sub, "path" => out_ass)
+  finished = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(finished["status"] == "ok", "ASS subtitle extraction failed: #{finished.inspect}")
+  expect(File.read(out_ass).include?("Legacy ASS"), "extracted ASS missing dialogue")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

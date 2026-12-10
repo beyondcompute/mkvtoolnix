@@ -553,7 +553,7 @@ mod tests {
                 {"key":"characterSet","label":"Character set","kind":"string","appliesTo":["subtitles","chapters"]},
                 {"key":"tags","label":"Tags file","kind":"path","appliesTo":["audio","video","subtitles"]},
                 {"key":"delay","label":"Delay (ms)","kind":"string","appliesTo":["audio","video","subtitles"],
-                 "hint":"milliseconds, may be negative or fractional (e.g. -200)"}]"#,
+                 "hint":"whole milliseconds, may be negative (e.g. -200)"}]"#,
         )
         .expect("the fixture schema should parse")
     }
@@ -584,7 +584,7 @@ mod tests {
 
         assert!(
             written
-                .contains("# Delay (ms) — milliseconds, may be negative or fractional (e.g. -200)"),
+                .contains("# Delay (ms) — whole milliseconds, may be negative (e.g. -200)"),
             "the core's own wording did not reach the file:\n{written}"
         );
         assert!(

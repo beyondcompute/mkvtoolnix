@@ -867,3 +867,55 @@ fn mpeg_ps_vob_resolves_and_encodes_requested_audio_stream_by_identity() {
     assert_eq!(refused["error"]["code"], -32602, "{refused}");
     assert!(!missing_out.exists(), "missing identity must not produce output");
 }
+
+#[test]
+fn ogg_opus_preserves_positive_start_offset() {
+    let mut sidecar = Sidecar::start();
+    if !require_ffmpeg(&mut sidecar) {
+        return;
+    }
+
+    let dir = ScratchDir::new("ogg-opus-offset");
+    let source = dir.path().join("opus_2s.ogg");
+    assert!(
+        run_ffmpeg(
+            &[
+                "-f", "lavfi", "-i", "sine=f=440:r=48000:d=1",
+                "-c:a", "libopus", "-output_ts_offset", "2.000",
+            ],
+            &source,
+        ),
+        "could not build Ogg/Opus 2s offset fixture"
+    );
+
+    let out = dir.path().join("reencoded.mka");
+    let run = sidecar.call(
+        "encode.run",
+        json!({
+            "source": source.to_string_lossy(),
+            "track": 0,
+            "audioIndex": 0,
+            "output": out.to_string_lossy(),
+            "codec": "libopus",
+            "bitrate": "96k"
+        }),
+    );
+    assert!(run["result"]["started"].as_bool().unwrap_or(false), "{run}");
+    assert_eq!(sidecar.wait_for("encode.finished")["params"]["status"], "ok");
+
+    let probe = Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "stream=start_time", "-of", "json"])
+        .arg(&out)
+        .output()
+        .expect("ffprobe should run");
+    assert!(probe.status.success());
+    let parsed: Value = serde_json::from_slice(&probe.stdout).expect("ffprobe json");
+    let start_time = parsed["streams"][0]["start_time"]
+        .as_str()
+        .and_then(|s| s.parse::<f64>().ok())
+        .expect("start_time");
+    assert!(
+        (start_time - 2.0).abs() < 0.05,
+        "Ogg/Opus start offset lost on re-encode: expected ~2.0s, got {start_time}"
+    );
+}
