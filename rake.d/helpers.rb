@@ -1,3 +1,4 @@
+require "find"
 require "shellwords"
 
 $use_tempfile_for_run = defined?(RUBY_PLATFORM) && /mingw/i.match(RUBY_PLATFORM)
@@ -247,8 +248,38 @@ def install_data(destination, *files)
   end
 end
 
+CARGO_TARGET_DIRS = %w[
+  target
+  tui-rust/target
+  encode-rust/target
+  encode-protocol/target
+  rpc-framing/target
+].freeze
+
 def remove_files_by_patterns patterns
-  remove_files(*patterns.collect { |pattern| FileList[pattern].to_a }.flatten.uniq)
+  recursive, direct = patterns.uniq.partition { |pattern| pattern.start_with?("**/") }
+  files             = direct.flat_map { |pattern| FileList[pattern].to_a }
+
+  unless recursive.empty?
+    match_flags = File::FNM_PATHNAME | File::FNM_EXTGLOB
+    Find.find(".") do |path|
+      next if path == "."
+
+      rel  = path.delete_prefix("./")
+      base = File.basename(rel)
+
+      if FileTest.directory?(path) && !FileTest.symlink?(path)
+        Find.prune if base.start_with?(".") || CARGO_TARGET_DIRS.include?(rel)
+        next
+      end
+
+      next if base.start_with?(".")
+
+      files << rel if recursive.any? { |pat| File.fnmatch?(pat, rel, match_flags) }
+    end
+  end
+
+  remove_files(*files.uniq)
 end
 
 def read_files *file_names

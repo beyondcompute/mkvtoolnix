@@ -1164,9 +1164,11 @@ task :clean => "clean:icons" do
     src/mkvinfo
     src/mkvmerge
     src/mkvpropedit
+    src/mkvtoolnix-core/mkvtoolnix-core
     src/mkvtoolnix-gui/forms/**/*.h
     src/mkvtoolnix-gui/mkvtoolnix-gui
     src/mkvtoolnix/mkvtoolnix
+    src/model-harness/model-harness
   }
   patterns += $tools.collect { |name| "src/tools/#{name}" } + $benchmark_programs
   patterns += $gtest_apps

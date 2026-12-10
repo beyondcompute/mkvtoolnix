@@ -26,10 +26,58 @@ build-rust:
 [group('build')]
 build-all: build-core build-rust
 
-# Run macOS configure/build wrapper
+# Configure the C++ build on macOS using Homebrew dependencies (then run `just build-all`)
 [group('build')]
-mac-build *args:
-    ./mac-build.sh {{args}}
+[positional-arguments]
+configure-mac *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ ! -x configure ]]; then
+        ./autogen.sh
+    fi
+    if ! brew_prefix="$(brew --prefix 2>/dev/null)"; then
+        echo "Homebrew (brew) is required for configure-mac" >&2
+        exit 1
+    fi
+    for dep in libogg libvorbis boost gmp gettext; do
+        dep_prefix="${brew_prefix}/opt/${dep}"
+        if [[ -d "${dep_prefix}" ]]; then
+            export CPPFLAGS="-I${dep_prefix}/include ${CPPFLAGS:-}"
+            export LDFLAGS="-L${dep_prefix}/lib ${LDFLAGS:-}"
+            if [[ -d "${dep_prefix}/lib/pkgconfig" ]]; then
+                export PKG_CONFIG_PATH="${dep_prefix}/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+            fi
+            if [[ -d "${dep_prefix}/bin" ]]; then
+                export PATH="${dep_prefix}/bin:${PATH}"
+            fi
+        fi
+    done
+    qt_prefix="${brew_prefix}/opt/qt@6"
+    if [[ -d "${qt_prefix}" ]]; then
+        if [[ -d "${qt_prefix}/bin" ]]; then
+            export PATH="${qt_prefix}/bin:${PATH}"
+        fi
+        if [[ -d "${qt_prefix}/lib/pkgconfig" ]]; then
+            export PKG_CONFIG_PATH="${qt_prefix}/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+        fi
+    fi
+    configure_args=()
+    boost_prefix="${brew_prefix}/opt/boost"
+    if [[ -d "${boost_prefix}" ]]; then
+        configure_args+=(--with-boost="${boost_prefix}" --with-boost-libdir="${boost_prefix}/lib")
+        export BOOST_ROOT="${boost_prefix}"
+    fi
+    docbook_prefix="${brew_prefix}/opt/docbook-xsl"
+    for candidate in \
+        "${docbook_prefix}/docbook-xsl" \
+        "${docbook_prefix}/docbook-xsl-ns" \
+        "${docbook_prefix}/share/xsl/docbook"; do
+        if [[ -d "${candidate}" ]]; then
+            configure_args+=(--with-docbook-xsl-root="${candidate}")
+            break
+        fi
+    done
+    ./configure ${configure_args[@]+"${configure_args[@]}"} "$@"
 
 # Build release bundle and install mtx-tui + sidecars into <prefix>/libexec/mtx-tui (symlink in <prefix>/bin)
 [group('build')]
@@ -65,6 +113,20 @@ uninstall prefix="$HOME/.local":
     rm -f "${prefix}/bin/mtx-tui"
     rm -rf "${prefix}/libexec/mtx-tui"
     echo "Removed ${prefix}/bin/mtx-tui and ${prefix}/libexec/mtx-tui"
+
+# Remove compiled Rust artifacts (target/) without touching C++ objects
+[group('build')]
+clean-rust:
+    cargo clean
+
+# Remove compiled C++ objects and binaries without touching Rust target/ or build-config
+[group('build')]
+clean-cpp:
+    rake clean
+
+# Remove all compiled build artifacts (Rust, C++, and sanitizer worktrees)
+[group('build')]
+clean: clean-rust clean-cpp sanitizers-clean
 
 # ---- tui -------------------------------------------------------------------
 

@@ -10,6 +10,8 @@ commands. Run `just` (or `just --list`) to list every recipe:
 - `just install` / `just uninstall` — build and install `mtx-tui` and its
   sidecars into `~/.local/libexec/mtx-tui`, symlinked at `~/.local/bin/mtx-tui`
   (override with `prefix=…`).
+- `just clean` / `just clean-rust` / `just clean-cpp` — remove compiled Rust,
+  C++, and sanitizer build artifacts (leaves `build-config` intact).
 - `just tui [args]` — launch `mtx-tui` directly from the workspace.
 - `just test-tui` — run Rust TUI Clippy checks and fast unit, snapshot, and
   protocol tests.
@@ -19,8 +21,8 @@ commands. Run `just` (or `just --list`) to list every recipe:
 
 Upstream C++ build prerequisites, `configure` / `rake` instructions, and
 third-party license notices remain in
-[README.upstream.md](README.upstream.md) (see `just mac-build` for the macOS
-configure/build helper).
+[README.upstream.md](README.upstream.md) (on macOS with Homebrew, run
+`just configure-mac` before `just build-all`).
 
 ## Documentation
 
