@@ -27,6 +27,9 @@ third-party license notices remain in
 ## Documentation
 
 - [TUI user guide](tui-rust/README.md) — running and using `mkvtui`
+- [TUI theme gallery](https://beyondcompute.github.io/mkvtoolnix/theme-gallery/) —
+  interactive Dark, Light and Plain theme previews (or generate locally with
+  `just tui-gallery --open`)
 - [TUI architecture and UI design](tui-rust/ARCHITECTURE.md) — frontend
   boundaries, UI design principles, and deliberate divergences from
   MKVToolNix GUI

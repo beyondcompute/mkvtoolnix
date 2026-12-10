@@ -1,0 +1,50 @@
+name: Deploy GitHub Pages
+
+on:
+  workflow_dispatch:
+  # Uncomment once the repository is public and GitHub Pages (GitHub Actions source) is enabled:
+  # push:
+  #   branches: [main]
+  #   paths:
+  #     - "tui-rust/**"
+  #     - ".github/pages/**"
+  #     - ".github/workflows/pages.yml"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/configure-pages@v5
+
+      - name: Build Pages bundle
+        run: |
+          mkdir -p _site/theme-gallery
+          cp .github/pages/index.html _site/index.html
+          cargo run --release -p mkvtui --example theme_gallery -- --out _site/theme-gallery/index.html
+          touch _site/.nojekyll
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
