@@ -21,9 +21,9 @@ mod common;
 use std::path::Path;
 use std::process::Command;
 
-use mtx_tui::app::{self, Action, App};
-use mtx_tui::core::client::Client;
-use mtx_tui::model::State;
+use mkvtui::app::{self, Action, App};
+use mkvtui::core::client::Client;
+use mkvtui::model::State;
 
 use crossterm::event::KeyCode;
 
@@ -89,7 +89,7 @@ struct Harness {
     core: Client,
     encoder: Option<Client>,
     app: App,
-    reordering: Option<mtx_tui::wire::MoveCheckpoint>,
+    reordering: Option<mkvtui::wire::MoveCheckpoint>,
 }
 
 impl Harness {
@@ -102,7 +102,7 @@ impl Harness {
 
     fn start_with_source(scratch: &Path, source: &Path) -> Option<Self> {
         let mut core = common::connect_core(scratch)?;
-        let (encoder, encoders) = mtx_tui::encoder::start(scratch);
+        let (encoder, encoders) = mkvtui::encoder::start(scratch);
 
         if encoders.ready().is_none() {
             common::skip_or_fail(&format!("{:?}", encoders.why()));
@@ -114,7 +114,7 @@ impl Harness {
         // working while the app's own spelling drifted, which is how two defects
         // survived a green suite.
         let state: State = core
-            .ask(mtx_tui::wire::AddFiles {
+            .ask(mkvtui::wire::AddFiles {
                 paths: vec![source.to_string_lossy().into_owned()],
                 select: None,
             })
@@ -191,7 +191,7 @@ impl Harness {
         if let Some(dest) = dest {
             let reply = self
                 .core
-                .ask(mtx_tui::wire::SetGlobal {
+                .ask(mkvtui::wire::SetGlobal {
                     key: "destination".to_owned(),
                     value: dest.to_string_lossy().into_owned(),
                 })
@@ -208,7 +208,7 @@ impl Harness {
         self.app.clear_message();
         let started = self
             .core
-            .ask(mtx_tui::wire::Run {
+            .ask(mkvtui::wire::Run {
                 overwrite: false,
                 allow_incomplete: false,
             })
@@ -217,10 +217,10 @@ impl Harness {
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while self.app.state.muxing && std::time::Instant::now() < deadline {
-            mtx_tui::session::drain_notifications(&mut self.core, &mut self.app);
+            mkvtui::session::drain_notifications(&mut self.core, &mut self.app);
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        mtx_tui::session::drain_notifications(&mut self.core, &mut self.app);
+        mkvtui::session::drain_notifications(&mut self.core, &mut self.app);
 
         assert!(
             !self.app.state.muxing,
@@ -279,7 +279,7 @@ impl Harness {
 
     fn act(&mut self, action: Action) {
         if let Some(request) = self.app.act(action) {
-            mtx_tui::session::apply(
+            mkvtui::session::apply(
                 &mut self.core,
                 &mut self.encoder,
                 &mut self.app,
@@ -294,7 +294,7 @@ impl Harness {
             .app
             .key_in_encode(code, crossterm::event::KeyModifiers::NONE)
         {
-            mtx_tui::session::apply(
+            mkvtui::session::apply(
                 &mut self.core,
                 &mut self.encoder,
                 &mut self.app,
@@ -316,8 +316,8 @@ impl Harness {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
 
         while std::time::Instant::now() < deadline {
-            mtx_tui::session::drain_encoder(&mut self.core, &mut self.encoder, &mut self.app);
-            mtx_tui::session::drain_notifications(&mut self.core, &mut self.app);
+            mkvtui::session::drain_encoder(&mut self.core, &mut self.encoder, &mut self.app);
+            mkvtui::session::drain_notifications(&mut self.core, &mut self.app);
 
             if self.app.pending_encode().is_none() {
                 return;
@@ -332,7 +332,7 @@ impl Harness {
         );
     }
 
-    fn track(&self, id: &str) -> &mtx_tui::model::Track {
+    fn track(&self, id: &str) -> &mkvtui::model::Track {
         self.app
             .state
             .tracks
@@ -591,9 +591,9 @@ fn mp4_divergent_track_id_edit_reorder_encode_and_mux() {
     // and edit metadata on it before encoding.
     let moved = harness
         .core
-        .ask(mtx_tui::wire::MoveTracks {
+        .ask(mkvtui::wire::MoveTracks {
             tracks: vec![jpn_id.clone()],
-            direction: mtx_tui::wire::Direction::Up,
+            direction: mkvtui::wire::Direction::Up,
             after_move: None,
         })
         .expect("moveTracks up should succeed");
@@ -612,7 +612,7 @@ fn mp4_divergent_track_id_edit_reorder_encode_and_mux() {
     props.insert("default".to_owned(), serde_json::Value::Bool(true));
     let edited = harness
         .core
-        .ask(mtx_tui::wire::SetTrack {
+        .ask(mkvtui::wire::SetTrack {
             tracks: vec![jpn_id.clone()],
             props,
         })
@@ -736,7 +736,7 @@ fn gnarly_readonly_symlink_path_encode_and_mux() {
     let _restore = RestorePerms(ro_dir.clone());
 
     let symlink_source =
-        mtx_tui::paths::absolutize(&link.join("../ro/-odd @name #1.mkv").to_string_lossy());
+        mkvtui::paths::absolutize(&link.join("../ro/-odd @name #1.mkv").to_string_lossy());
     let Some(mut harness) = Harness::start_with_source(scratch.path(), Path::new(&symlink_source))
     else {
         return;
@@ -989,9 +989,9 @@ fn vob_mpeg_ps_encodes_requested_track_by_stream_identity_and_after_reorder() {
     // Reorder MP2 above AC-3, encode MP2 (330 Hz mono), mux, and verify 330 Hz mono in output MKV.
     let moved = harness
         .core
-        .ask(mtx_tui::wire::MoveTracks {
+        .ask(mkvtui::wire::MoveTracks {
             tracks: vec![mp2_id.clone()],
-            direction: mtx_tui::wire::Direction::Up,
+            direction: mkvtui::wire::Direction::Up,
             after_move: None,
         })
         .expect("moveTracks up");

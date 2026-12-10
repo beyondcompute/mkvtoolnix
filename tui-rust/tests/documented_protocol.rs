@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use mtx_tui::wire::{self, Method};
+use mkvtui::wire::{self, Method};
 use serde_json::Value;
 
 /// What a document promises each method takes: every name, and the required ones.

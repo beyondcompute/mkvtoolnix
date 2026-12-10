@@ -9,7 +9,7 @@
 # same corpus as the reference implementation.
 #
 #   MTXCORE_BIN=src/mkvtoolnix-core/mkvtoolnix-core ruby tests/corpus/run.rb
-#   MTXCORE_BIN=../mtx-tui/target/debug/mtxcore      ruby tests/corpus/run.rb
+#   MTXCORE_BIN=../mkvtui/target/debug/mtxcore      ruby tests/corpus/run.rb
 #
 # Options:
 #   --create           record goldens for cases that have none

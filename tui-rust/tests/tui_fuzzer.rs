@@ -32,18 +32,18 @@ use ratatui::style::Modifier;
 use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
 
-use mtx_tui::app::{
+use mkvtui::app::{
     self, Anchor, App, Editing, Encoder, Encoders, Focus, Mode, Row, Source,
 };
-use mtx_tui::command::Request;
-use mtx_tui::core::client::{CallError, Client};
-use mtx_tui::layout::Column;
-use mtx_tui::model::{Language, State};
-use mtx_tui::mouse;
-use mtx_tui::runtime::{CoreHost, FrameInfo, Host, Stage};
-use mtx_tui::session::{self, refused};
-use mtx_tui::theme::Theme;
-use mtx_tui::wire::{self, CoverCatalog, CoverImage, CoverPlan, CoverRename, CoverSource, Property};
+use mkvtui::command::Request;
+use mkvtui::core::client::{CallError, Client};
+use mkvtui::layout::Column;
+use mkvtui::model::{Language, State};
+use mkvtui::mouse;
+use mkvtui::runtime::{CoreHost, FrameInfo, Host, Stage};
+use mkvtui::session::{self, refused};
+use mkvtui::theme::Theme;
+use mkvtui::wire::{self, CoverCatalog, CoverImage, CoverPlan, CoverRename, CoverSource, Property};
 
 // ---------------------------------------------------------------------------
 // Test schemas & fixture states
@@ -327,7 +327,7 @@ impl StubHost {
         }
     }
 
-    fn cover_plan(&self, editor: &mut mtx_tui::cover_session::Editing) {
+    fn cover_plan(&self, editor: &mut mkvtui::cover_session::Editing) {
         editor.error = None;
         editor.plan = Some(CoverPlan {
             names: [
@@ -1548,7 +1548,7 @@ fn tui_stage_stub_host_invariants() {
                             // Mode::CoverArt
                             press_key(KeyCode::Char('t'), &mut stage, &mut host, &mut last_event)?;
                             if let Some(target) = stage.app.rows().iter().position(|r| {
-                                matches!(r, Row::Stream(i) if stage.app.state.track(*i).is_some_and(mtx_tui::model::Track::is_cover_image))
+                                matches!(r, Row::Stream(i) if stage.app.state.track(*i).is_some_and(mkvtui::model::Track::is_cover_image))
                             }) {
                                 move_to_row(target, &mut stage, &mut host, &mut last_event)?;
                                 if stage.app.current_track().is_some_and(|t| !t.copy) {

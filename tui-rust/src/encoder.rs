@@ -132,7 +132,7 @@ pub(crate) fn start_with_binary(
 }
 
 /// Candidate paths for the encoder sidecar, ordered by preference (`MTX_ENCODE`,
-/// sibling of the running `mtx-tui` binary, release target, debug target,
+/// sibling of the running `mkvtui` binary, release target, debug target,
 /// packaged core directory).
 pub fn candidates() -> Vec<PathBuf> {
     let exe = std::env::current_exe().ok();
@@ -272,15 +272,15 @@ mod tests {
     #[test]
     fn an_installed_symlink_prefers_its_bundled_sidecar_before_the_build_tree() {
         let root = tempfile::tempdir().expect("a temporary root");
-        let bundle = root.path().join("libexec/mtx-tui");
+        let bundle = root.path().join("libexec/mkvtui");
         let bin = root.path().join("bin");
         std::fs::create_dir_all(&bundle).expect("bundle dir");
         std::fs::create_dir_all(&bin).expect("bin dir");
 
-        let real_tui = bundle.join("mtx-tui");
+        let real_tui = bundle.join("mkvtui");
         let bundled_encode = bundle.join("mtx-encode");
-        let link = bin.join("mtx-tui");
-        std::fs::write(&real_tui, []).expect("stand-in mtx-tui");
+        let link = bin.join("mkvtui");
+        std::fs::write(&real_tui, []).expect("stand-in mkvtui");
         std::fs::write(&bundled_encode, []).expect("stand-in mtx-encode");
         std::os::unix::fs::symlink(&real_tui, &link).expect("symlink in bin");
 
@@ -303,7 +303,7 @@ mod tests {
         let override_path = PathBuf::from("/custom/mtx-encode");
         let candidates = candidates_for(
             Some(override_path.clone()),
-            Some(Path::new("/usr/local/bin/mtx-tui")),
+            Some(Path::new("/usr/local/bin/mkvtui")),
             Some(Path::new("/repo")),
             None,
             None,
@@ -316,7 +316,7 @@ mod tests {
         for empty in ["", "   ", "\t\n"] {
             let candidates = candidates_for(
                 Some(PathBuf::from(empty)),
-                Some(Path::new("/usr/local/bin/mtx-tui")),
+                Some(Path::new("/usr/local/bin/mkvtui")),
                 Some(Path::new("/repo")),
                 None,
                 None,

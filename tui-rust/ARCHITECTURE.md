@@ -1,6 +1,6 @@
 # TUI architecture and UI design
 
-`mtx-tui` is both a terminal application and the first client of
+`mkvtui` is both a terminal application and the first client of
 `mkvtoolnix-core`. A future graphical or web frontend should be able to use it
 as a behavioral reference for consuming the protocol without inheriting
 terminal concepts such as rows, panes, and key bindings.
@@ -90,7 +90,7 @@ real second consumer reveals whether the interface needs synchronous calls,
 async completion, cancellation, or streaming.
 
 See [synchronous client and event loop](../doc/frontend-decoupling/decisions.md#synchronous-client-and-event-loop)
-for why `mtx-tui` stays synchronous today, what still blocks on the UI thread,
+for why `mkvtui` stays synchronous today, what still blocks on the UI thread,
 and the incremental path off it if slow storage or cancellation later requires
 one.
 
@@ -192,14 +192,14 @@ the ones they join`, versus `un-appended` when no state was lost).
 Documented here so they are not “corrected” back to GUI behavior accidentally:
 
 - **Forced flag availability.** `merge.trackSchema` permits `forced` on audio,
-  video, and subtitles, but `mtx-tui` offers it only on subtitle tracks and on
+  video, and subtitles, but `mkvtui` offers it only on subtitle tracks and on
   rows that already carry the flag. Offering it everywhere adds an unused
   cursor stop to every audio/video row; keeping it editable when present lets
   users clear an existing flag. (A second forced audio track can be set in
   MKVToolNix GUI or via external row editing if needed.)
 - **Decimal-looking size labels (`KB`, `MB`, `GB`) over binary divisors.** Like
   the rest of MKVToolNix (`format_file_size` in
-  `src/common/strings/formatting.cpp`), `mtx-tui` divides by 1024, but displays
+  `src/common/strings/formatting.cpp`), `mkvtui` divides by 1024, but displays
   `KB`/`MB`/`GB` instead of `KiB`/`MiB`/`GiB` for readability (an understatement
   of ~2.4% at GB compared to decimal units, and identical numbers with different
   unit labels next to the GUI).

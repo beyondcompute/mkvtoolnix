@@ -27,7 +27,7 @@ just test-interop       # run core-to-Qt-GUI job handoff check
 To run the corpus directly against another implementation:
 
 ```sh
-MTXCORE_BIN=../mtx-tui/target/debug/mtxcore ./tests/corpus/run.rb
+MTXCORE_BIN=../mkvtui/target/debug/mtxcore ./tests/corpus/run.rb
 ```
 
 Useful `run.rb` flags: `--only PATTERN` (plain substring match; matching

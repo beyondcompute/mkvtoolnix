@@ -1,11 +1,11 @@
-//! Lightweight theme & icon lab sharing `mtx_tui::theme` and WCAG contrast math.
+//! Lightweight theme & icon lab sharing `mkvtui::theme` and WCAG contrast math.
 
 use clap::Parser;
-use mtx_tui::theme::{self, Mode, Theme, contrast_ratio, ground_for, indexed_rgb_u8};
+use mkvtui::theme::{self, Mode, Theme, contrast_ratio, ground_for, indexed_rgb_u8};
 use ratatui::style::{Color, Modifier, Style};
 
 #[derive(Parser)]
-#[command(about = "Preview directory icons, folder blues, and status banners using mtx-tui theme math")]
+#[command(about = "Preview directory icons, folder blues, and status banners using mkvtui theme math")]
 struct Options {
     /// Override terminal theme detection (dark, light, or plain).
     #[arg(long, value_enum)]
@@ -24,7 +24,7 @@ fn main() {
     println!(
         "{}",
         paint(
-            &format!("mtx-tui theme lab  •  mode: {mode:?}  ({reason})"),
+            &format!("mkvtui theme lab  •  mode: {mode:?}  ({reason})"),
             theme.normal().add_modifier(Modifier::BOLD),
         )
     );

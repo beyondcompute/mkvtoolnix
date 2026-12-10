@@ -26,8 +26,8 @@ use proptest::prelude::*;
 use proptest::test_runner::TestRunner;
 use serde_json::{Value, json};
 
-use mtx_tui::core::client::{CallError, Client};
-use mtx_tui::wire::{self, CoverCatalog, CoverSource, PreviewCoverArt};
+use mkvtui::core::client::{CallError, Client};
+use mkvtui::wire::{self, CoverCatalog, CoverSource, PreviewCoverArt};
 
 struct Fixtures {
     _dir: tempfile::TempDir,

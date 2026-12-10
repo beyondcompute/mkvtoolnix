@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use proptest::test_runner::{Config, FileFailurePersistence, RngSeed};
 
-use mtx_tui::core::client::{CallError, Client};
+use mkvtui::core::client::{CallError, Client};
 
 pub fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

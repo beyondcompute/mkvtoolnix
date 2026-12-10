@@ -873,7 +873,7 @@ pub fn detect() -> Mode {
 /// The environment variables that choose a theme, as read (`None` when unset).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Environment<'a> {
-    pub mtxtui_theme: Option<&'a str>,
+    pub mkvtui_theme: Option<&'a str>,
     pub no_color: Option<&'a str>,
     pub term: Option<&'a str>,
     pub colorfgbg: Option<&'a str>,
@@ -881,12 +881,12 @@ pub struct Environment<'a> {
 
 /// Same as [`detect`], returning the detection source description for `--theme-probe`.
 ///
-/// Precedence: `MTXTUI_THEME`, then `NO_COLOR` (set and non-empty, per no-color.org),
+/// Precedence: `MKVTUI_THEME`, then `NO_COLOR` (set and non-empty, per no-color.org),
 /// `TERM=dumb`, the terminal's own background (OSC 11), `COLORFGBG`, and finally dark.
 pub fn detected() -> (&'static str, Mode) {
     let read = |name: &str| std::env::var(name).ok();
     let (theme, no_color, term, colorfgbg) = (
-        read("MTXTUI_THEME"),
+        read("MKVTUI_THEME"),
         read("NO_COLOR"),
         read("TERM"),
         read("COLORFGBG"),
@@ -894,7 +894,7 @@ pub fn detected() -> (&'static str, Mode) {
 
     choose(
         Environment {
-            mtxtui_theme: theme.as_deref(),
+            mkvtui_theme: theme.as_deref(),
             no_color: no_color.as_deref(),
             term: term.as_deref(),
             colorfgbg: colorfgbg.as_deref(),
@@ -910,7 +910,7 @@ pub fn detected() -> (&'static str, Mode) {
 pub fn detected_offline() -> (&'static str, Mode) {
     let read = |name: &str| std::env::var(name).ok();
     let (theme, no_color, term, colorfgbg) = (
-        read("MTXTUI_THEME"),
+        read("MKVTUI_THEME"),
         read("NO_COLOR"),
         read("TERM"),
         read("COLORFGBG"),
@@ -918,7 +918,7 @@ pub fn detected_offline() -> (&'static str, Mode) {
 
     choose(
         Environment {
-            mtxtui_theme: theme.as_deref(),
+            mkvtui_theme: theme.as_deref(),
             no_color: no_color.as_deref(),
             term: term.as_deref(),
             colorfgbg: colorfgbg.as_deref(),
@@ -935,8 +935,8 @@ pub fn detect_offline() -> Mode {
 /// [`detected`] with the environment and the (slow, terminal-touching) OSC 11 query passed in.
 /// A colourless choice never runs `query`.
 pub fn choose(env: Environment, query: impl FnOnce() -> Option<Mode>) -> (&'static str, Mode) {
-    if let Some(mode) = env.mtxtui_theme.and_then(Mode::parse) {
-        return ("MTXTUI_THEME", mode);
+    if let Some(mode) = env.mkvtui_theme.and_then(Mode::parse) {
+        return ("MKVTUI_THEME", mode);
     }
 
     if env.no_color.is_some_and(|value| !value.is_empty()) {
@@ -1596,27 +1596,27 @@ mod tests {
     #[test]
     fn detection_follows_its_documented_precedence() {
         let everything = Environment {
-            mtxtui_theme: Some("light"),
+            mkvtui_theme: Some("light"),
             no_color: Some("1"),
             term: Some("dumb"),
             colorfgbg: Some("15;0"),
         };
         assert_eq!(
             choose(everything, no_terminal),
-            ("MTXTUI_THEME", Mode::Light)
+            ("MKVTUI_THEME", Mode::Light)
         );
 
         let plain_by_choice = Environment {
-            mtxtui_theme: Some("plain"),
+            mkvtui_theme: Some("plain"),
             ..Environment::default()
         };
         assert_eq!(
             choose(plain_by_choice, no_terminal),
-            ("MTXTUI_THEME", Mode::Plain)
+            ("MKVTUI_THEME", Mode::Plain)
         );
 
         let unusable_choice = Environment {
-            mtxtui_theme: Some("sepia"),
+            mkvtui_theme: Some("sepia"),
             no_color: Some("1"),
             ..Environment::default()
         };

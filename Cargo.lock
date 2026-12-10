@@ -423,18 +423,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "mtx-encode"
-version = "0.1.0"
-dependencies = [
- "encode-protocol",
- "proptest",
- "rpc-framing",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "mtx-tui"
+name = "mkvtui"
 version = "0.1.0"
 dependencies = [
  "clap",
@@ -449,6 +438,17 @@ dependencies = [
  "tempfile",
  "unicode-segmentation",
  "unicode-width 0.2.0",
+]
+
+[[package]]
+name = "mtx-encode"
+version = "0.1.0"
+dependencies = [
+ "encode-protocol",
+ "proptest",
+ "rpc-framing",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

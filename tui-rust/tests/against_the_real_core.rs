@@ -10,11 +10,11 @@ use std::path::Path;
 
 use serde_json::json;
 
-use mtx_tui::app::{Action, App, Direction, Focus, Pane};
-use mtx_tui::command::Request;
-use mtx_tui::document;
-use mtx_tui::layout::Layout;
-use mtx_tui::model::State;
+use mkvtui::app::{Action, App, Direction, Focus, Pane};
+use mkvtui::command::Request;
+use mkvtui::document;
+use mkvtui::layout::Layout;
+use mkvtui::model::State;
 
 macro_rules! with_core {
     ($client:ident, $scratch:ident, $body:block) => {{
@@ -73,7 +73,7 @@ fn a_blocked_first_drag_step_does_not_absorb_an_earlier_edit() {
         let mut reordering = None;
 
         // First track cannot move further up: checkpoint stays None and earlier title edit is untouched.
-        mtx_tui::session::apply(
+        mkvtui::session::apply(
             &mut client,
             &mut encoder,
             &mut app,
@@ -98,7 +98,7 @@ fn a_blocked_first_drag_step_does_not_absorb_an_earlier_edit() {
         assert_eq!(app.state.global.title, "Keep this title");
 
         // Moving down succeeds, allocates a checkpoint, and one Undo restores order without reverting title.
-        mtx_tui::session::apply(
+        mkvtui::session::apply(
             &mut client,
             &mut encoder,
             &mut app,
@@ -121,7 +121,7 @@ fn a_blocked_first_drag_step_does_not_absorb_an_earlier_edit() {
             order_before
         );
 
-        mtx_tui::session::apply(
+        mkvtui::session::apply(
             &mut client,
             &mut encoder,
             &mut app,
@@ -171,7 +171,7 @@ fn viewing_an_attachment_writes_a_file_this_side_can_open() {
 
         let into = scratch.join("viewed");
         let viewable = client
-            .ask(mtx_tui::wire::ViewAttachment {
+            .ask(mkvtui::wire::ViewAttachment {
                 track: attachment.id.clone(),
                 into: into.to_str().unwrap(),
             })
@@ -248,7 +248,7 @@ fn a_measurement_arrives_without_polling_and_reaches_the_table() {
         );
         assert_eq!(track.size_in_bytes(), Some(measured));
 
-        let frame = mtx_tui::preview::render_state(&after, &Layout::default(), 130, 12, 0);
+        let frame = mkvtui::preview::render_state(&after, &Layout::default(), 130, 12, 0);
         let human = track.human_size();
         assert!(!human.is_empty(), "the table should have a size to show");
         assert!(
@@ -269,7 +269,7 @@ fn the_requests_the_app_sends_are_the_ones_the_core_answers() {
         let mut encoder = None;
         let mut reordering = None;
         let mut send = |app: &mut App, request| {
-            mtx_tui::session::apply(&mut client, &mut encoder, app, request, &mut reordering);
+            mkvtui::session::apply(&mut client, &mut encoder, app, request, &mut reordering);
         };
 
         // StartFrom opens initial files without pushing an undo step and derives destination.
@@ -373,7 +373,7 @@ fn moving_a_file_keeps_the_cursor_on_it() {
         let mut reordering = None;
 
         let parent = app.state.files[0].id.clone();
-        mtx_tui::session::apply(
+        mkvtui::session::apply(
             &mut client,
             &mut encoder,
             &mut app,
@@ -392,7 +392,7 @@ fn moving_a_file_keeps_the_cursor_on_it() {
         let carried = app.state.files[2].id.clone();
 
         let request = app.act(Action::Reorder(Direction::Up)).expect("a move");
-        mtx_tui::session::apply(&mut client, &mut encoder, &mut app, request, &mut reordering);
+        mkvtui::session::apply(&mut client, &mut encoder, &mut app, request, &mut reordering);
 
         assert_eq!(app.state.files[0].id, carried);
         assert_eq!(
@@ -457,7 +457,7 @@ fn edited_chapters_and_tags_replace_source_metadata_and_survive_parking() {
             .clone();
         let file = chap_row.file.clone().expect("chapters file");
         let answer = client
-            .ask(mtx_tui::wire::ChaptersOf { file })
+            .ask(mkvtui::wire::ChaptersOf { file })
             .expect("chaptersOf");
         assert_eq!(answer.chapters.len(), 2);
 
@@ -468,7 +468,7 @@ fn edited_chapters_and_tags_replace_source_metadata_and_survive_parking() {
         let chap_out = scratch.join("edited.txt");
         std::fs::write(&chap_out, &clean).expect("write edited chapters");
 
-        mtx_tui::session::apply(
+        mkvtui::session::apply(
             &mut client,
             &mut encoder,
             &mut app,
@@ -511,14 +511,14 @@ fn edited_chapters_and_tags_replace_source_metadata_and_survive_parking() {
             vec![("Title".to_owned(), "The Original".to_owned())]
         );
         let written =
-            mtx_tui::session::edit_tags(&mut client, tags_row.id.clone(), scratch).expect("editTags");
+            mkvtui::session::edit_tags(&mut client, tags_row.id.clone(), scratch).expect("editTags");
         let xml_text = std::fs::read_to_string(&written.path).expect("read XML");
         assert!(xml_text.contains("The Original"));
         let tags_out = scratch.join("edited.xml");
         std::fs::write(&tags_out, xml_text.replace("The Original", "The Edited One"))
             .expect("write edited tags");
 
-        mtx_tui::session::apply(
+        mkvtui::session::apply(
             &mut client,
             &mut encoder,
             &mut app,
@@ -543,7 +543,7 @@ fn edited_chapters_and_tags_replace_source_metadata_and_survive_parking() {
             "{options:?}"
         );
         let rendered_tags_line = |app: &App| {
-            mtx_tui::preview::render_to_text(&app.state, &Layout::default(), 120, 20)
+            mkvtui::preview::render_to_text(&app.state, &Layout::default(), 120, 20)
                 .lines()
                 .find(|line| line.contains("The Edited One"))
                 .expect("edited tags should render")
@@ -552,15 +552,15 @@ fn edited_chapters_and_tags_replace_source_metadata_and_survive_parking() {
         assert!(rendered_tags_line(&app).contains('✓'));
 
         // Undo takes back only the tags replacement; Redo + SetCopy parking keeps override.
-        mtx_tui::session::apply(&mut client, &mut encoder, &mut app, Request::Undo, &mut reordering);
+        mkvtui::session::apply(&mut client, &mut encoder, &mut app, Request::Undo, &mut reordering);
         let options_undone: Vec<String> = serde_json::from_value(
             client.call("merge.buildOptions", json!({})).unwrap()["options"].clone(),
         )
         .unwrap();
         assert!(!options_undone.iter().any(|o| o == "--global-tags" || o == "--no-global-tags"));
-        mtx_tui::session::apply(&mut client, &mut encoder, &mut app, Request::Redo, &mut reordering);
+        mkvtui::session::apply(&mut client, &mut encoder, &mut app, Request::Redo, &mut reordering);
 
-        mtx_tui::session::apply(
+        mkvtui::session::apply(
             &mut client,
             &mut encoder,
             &mut app,
@@ -580,7 +580,7 @@ fn edited_chapters_and_tags_replace_source_metadata_and_survive_parking() {
         );
         assert!(!rendered_tags_line(&app).contains('✓'));
 
-        mtx_tui::session::apply(
+        mkvtui::session::apply(
             &mut client,
             &mut encoder,
             &mut app,
@@ -605,7 +605,7 @@ fn a_column_edited_elsewhere_is_one_thing_to_take_back() {
         )
         .expect("the state should deserialise");
         let schema = client
-            .ask(mtx_tui::wire::TrackSchema {})
+            .ask(mkvtui::wire::TrackSchema {})
             .expect("trackSchema")
             .properties;
 
@@ -613,11 +613,11 @@ fn a_column_edited_elsewhere_is_one_thing_to_take_back() {
         let mut encoder = None;
         let mut reordering = None;
         let mut send = |app: &mut App, request| {
-            mtx_tui::session::apply(&mut client, &mut encoder, app, request, &mut reordering);
+            mkvtui::session::apply(&mut client, &mut encoder, app, request, &mut reordering);
         };
 
         let name = schema.into_iter().find(|p| p.key == "name").expect("name prop");
-        let tracks: Vec<&mtx_tui::model::Track> = app.state.tracks.iter().collect();
+        let tracks: Vec<&mkvtui::model::Track> = app.state.tracks.iter().collect();
         assert_eq!(tracks.len(), 3);
 
         let text = document::write_column(&app.state, &name, &tracks);
@@ -667,7 +667,7 @@ fn a_file_can_be_appended_onto_the_one_above_it() {
         let mut encoder = None;
         let mut reordering = None;
         let mut send = |app: &mut App, request| {
-            mtx_tui::session::apply(&mut client, &mut encoder, app, request, &mut reordering);
+            mkvtui::session::apply(&mut client, &mut encoder, app, request, &mut reordering);
         };
 
         assert_eq!(app.state.files.len(), 2);
@@ -779,15 +779,15 @@ fn subtitle_extraction_and_unselected_add_work_end_to_end() {
             "unexpected extract request: {request:?}"
         );
 
-        mtx_tui::session::apply(&mut client, &mut encoder, &mut app, request, &mut reordering);
+        mkvtui::session::apply(&mut client, &mut encoder, &mut app, request, &mut reordering);
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while app.activity() == mtx_tui::app::Activity::Extracting {
+        while app.activity() == mkvtui::app::Activity::Extracting {
             assert!(
                 std::time::Instant::now() < deadline,
                 "timed out waiting for subtitle extraction"
             );
-            let _ = mtx_tui::session::drain_notifications(&mut client, &mut app);
+            let _ = mkvtui::session::drain_notifications(&mut client, &mut app);
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
 
@@ -802,7 +802,7 @@ fn subtitle_extraction_and_unselected_add_work_end_to_end() {
             .expect("added subtitle track");
         assert!(!added_track.copy, "added subtitle should start unselected");
 
-        mtx_tui::session::apply(&mut client, &mut encoder, &mut app, Request::Undo, &mut reordering);
+        mkvtui::session::apply(&mut client, &mut encoder, &mut app, Request::Undo, &mut reordering);
         assert_eq!(app.state.files.len(), 1, "one undo removes added subtitle");
     });
 }

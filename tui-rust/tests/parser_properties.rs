@@ -8,10 +8,10 @@ use std::io::{self, BufReader, Read};
 
 use proptest::prelude::*;
 
-use mtx_tui::document::{chapters_changed, read_chapters, write_chapters};
-use mtx_tui::editor::split_command;
-use mtx_tui::theme::{has_da1_reply, parse_background};
-use mtx_tui::wire::Chapter;
+use mkvtui::document::{chapters_changed, read_chapters, write_chapters};
+use mkvtui::editor::split_command;
+use mkvtui::theme::{has_da1_reply, parse_background};
+use mkvtui::wire::Chapter;
 use rpc_framing::{FramingError, read_frame, write_frame};
 
 struct ChaosReader {

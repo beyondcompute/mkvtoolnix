@@ -1,4 +1,4 @@
-//! Self-contained HTML gallery rendering real `mtx-tui` frames across Dark, Light, and Plain modes.
+//! Self-contained HTML gallery rendering real `mkvtui` frames across Dark, Light, and Plain modes.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -7,19 +7,19 @@ use std::process::{Command, ExitCode};
 
 use clap::Parser;
 use crossterm::event::{KeyCode, KeyModifiers};
-use mtx_tui::app::{Action, App, Pane};
-use mtx_tui::preview::{self, Preview};
-use mtx_tui::theme::{
+use mkvtui::app::{Action, App, Pane};
+use mkvtui::preview::{self, Preview};
+use mkvtui::theme::{
     self, DARK_GROUND, LIGHT_GROUND, Mode, Theme, contrast_ratio, indexed_rgb_u8,
 };
-use mtx_tui::ui::Focus;
+use mkvtui::ui::Focus;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
 use tempfile::TempDir;
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Parser)]
-#[command(about = "Generate a self-contained HTML gallery of mtx-tui frames across themes")]
+#[command(about = "Generate a self-contained HTML gallery of mkvtui frames across themes")]
 struct Options {
     /// Destination HTML file path.
     #[arg(long, default_value = "target/theme-gallery.html")]
@@ -582,7 +582,7 @@ fn render_html(scenes: &[Scene], width: u16, height: u16) -> String {
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>mtx-tui Multi-Theme Gallery ({width}×{height})</title>
+<title>mkvtui Multi-Theme Gallery ({width}×{height})</title>
 <style>
   :root {{
     color-scheme: dark light;
@@ -798,7 +798,7 @@ fn render_html(scenes: &[Scene], width: u16, height: u16) -> String {
 </head>
 <body>
 <div class="page-head">
-  <h1>mtx-tui multi-theme gallery</h1>
+  <h1>mkvtui multi-theme gallery</h1>
 </div>
 <header class="toolbar">
   <div class="controls">

@@ -255,7 +255,7 @@ with `model-harness` across all other operations.
 
 ## Synchronous client and event loop
 
-Both `mtx-tui` and `mtx-encode` stay synchronous (`std::thread` +
+Both `mkvtui` and `mtx-encode` stay synchronous (`std::thread` +
 `std::sync::mpsc` over stdio JSON-RPC pipes) rather than using Rust `async` or
 Tokio.
 
@@ -269,7 +269,7 @@ Tokio.
   ([`client.rs`](../../tui-rust/src/core/client.rs)) splits stdin writes, stdout
   frame reading/routing (separating replies from notifications), and stderr
   draining across three dedicated OS threads.
-- **Minimal runtime and clean TTY handoffs.** `mtx-tui` keeps a small
+- **Minimal runtime and clean TTY handoffs.** `mkvtui` keeps a small
   dependency footprint (9 direct Cargo dependencies in
   [`tui-rust/Cargo.toml`](../../tui-rust/Cargo.toml)), keeps `App`, `Stage`,
   unit/snapshot tests, and fuzzers deterministic without an async runtime, and
@@ -354,5 +354,5 @@ and offload slow paths incrementally using `std::thread` + `std::sync::mpsc`:
    with an explicit in-flight busy/queue policy.
 
 Adopt Tokio only if an in-process network/multi-client server demands it; even
-then, keep `mtx-tui`'s state machine synchronous and avoid
+then, keep `mkvtui`'s state machine synchronous and avoid
 `crossterm::event::EventStream` across `$EDITOR` handoffs.

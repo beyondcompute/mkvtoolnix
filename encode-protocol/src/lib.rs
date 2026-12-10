@@ -6,7 +6,7 @@
 //! shipped defects to build them (see lesson 10 in
 //! `doc/frontend-decoupling/learnings.md`). Here both ends are Rust in one
 //! workspace, so the spelling can simply be one thing. Rename a field and neither
-//! `mtx-tui` nor `mtx-encode` compiles.
+//! `mkvtui` nor `mtx-encode` compiles.
 //!
 //! The prose is in `doc/frontend-decoupling/encode-protocol.md`. This is the part
 //! a compiler can read.

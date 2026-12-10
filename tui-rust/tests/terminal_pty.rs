@@ -79,7 +79,7 @@ impl PtySession {
         let slave_err = unsafe { libc::dup(slave) };
         assert!(slave_in >= 0 && slave_out >= 0 && slave_err >= 0, "dup slave failed");
 
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mtx-tui"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mkvtui"));
         cmd.args(args)
             .current_dir(cwd)
             .stdin(unsafe { Stdio::from_raw_fd(slave_in) })
@@ -87,7 +87,7 @@ impl PtySession {
             .stderr(unsafe { Stdio::from_raw_fd(slave_err) });
 
         for var in [
-            "MTXTUI_THEME",
+            "MKVTUI_THEME",
             "NO_COLOR",
             "COLORFGBG",
             "SSH_CONNECTION",
@@ -123,7 +123,7 @@ impl PtySession {
             });
         }
 
-        let child = cmd.spawn().expect("spawn mtx-tui on PTY");
+        let child = cmd.spawn().expect("spawn mkvtui on PTY");
         unsafe {
             libc::close(slave);
         }
@@ -321,7 +321,7 @@ impl PtySession {
             }
             assert!(
                 Instant::now() < deadline,
-                "mtx-tui did not exit within {timeout:?}; plain output:\n{}",
+                "mkvtui did not exit within {timeout:?}; plain output:\n{}",
                 self.plain_output()
             );
             thread::sleep(Duration::from_millis(20));
@@ -835,7 +835,7 @@ sys.exit(3)
         let ed_pid = read_pid_file(&sigint_pid, Duration::from_secs(2));
         session.write_bytes(b"\x03");
         wait_pid_dead(ed_pid, "$EDITOR after Ctrl+C", Duration::from_secs(5));
-        assert!(session.try_wait().is_none(), "Ctrl+C in $EDITOR killed mtx-tui");
+        assert!(session.try_wait().is_none(), "Ctrl+C in $EDITOR killed mkvtui");
         session.wait_until("raw mode reclaimed after $EDITOR SIGINT", Duration::from_secs(5), PtySession::term_is_raw);
 
         // (c) Chapters edit on row 1.
@@ -901,7 +901,7 @@ sys.exit(3)
     session.wait_for_plain("Rich.mkv", Duration::from_secs(10));
     session.write_bytes(b"x");
     session.wait_for_plain("mtx-missing-editor", Duration::from_secs(5));
-    assert!(session.try_wait().is_none(), "missing editor crashed mtx-tui");
+    assert!(session.try_wait().is_none(), "missing editor crashed mkvtui");
     session.wait_until("raw mode reclaimed after missing editor", Duration::from_secs(5), PtySession::term_is_raw);
     session.write_bytes(b"q");
     assert!(session.wait_exit(Duration::from_secs(5)).success());

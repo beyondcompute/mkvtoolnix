@@ -17,7 +17,7 @@ build-core:
 build-harness:
     rake apps:harness
 
-# Build all Rust workspace binaries (mtx-tui, mtx-encode)
+# Build all Rust workspace binaries (mkvtui, mtx-encode)
 [group('build')]
 build-rust:
     cargo build
@@ -79,14 +79,14 @@ configure-mac *args:
     done
     ./configure ${configure_args[@]+"${configure_args[@]}"} "$@"
 
-# Build release bundle and install mtx-tui + sidecars into <prefix>/libexec/mtx-tui (symlink in <prefix>/bin)
+# Build release bundle and install mkvtui + sidecars into <prefix>/libexec/mkvtui (symlink in <prefix>/bin)
 [group('build')]
 install prefix="$HOME/.local": build-core
     #!/usr/bin/env bash
     set -euo pipefail
     cargo build --release
     prefix="{{prefix}}"
-    libexec="${prefix}/libexec/mtx-tui"
+    libexec="${prefix}/libexec/mkvtui"
     bindir="${prefix}/bin"
     mkdir -p "$libexec" "$bindir"
     install_atomic() {
@@ -95,24 +95,24 @@ install prefix="$HOME/.local": build-core
         install -m 755 "$src" "$tmp"
         mv -f "$tmp" "${libexec}/${name}"
     }
-    install_atomic target/release/mtx-tui mtx-tui
+    install_atomic target/release/mkvtui mkvtui
     install_atomic target/release/mtx-encode mtx-encode
     install_atomic src/mkvtoolnix-core/mkvtoolnix-core mkvtoolnix-core
     install_atomic src/mkvmerge mkvmerge
     install_atomic src/mkvextract mkvextract
-    ln -sfn "${libexec}/mtx-tui" "${bindir}/mtx-tui"
-    echo "Installed mtx-tui bundle to ${libexec}"
-    echo "Symlinked ${bindir}/mtx-tui -> ${libexec}/mtx-tui"
+    ln -sfn "${libexec}/mkvtui" "${bindir}/mkvtui"
+    echo "Installed mkvtui bundle to ${libexec}"
+    echo "Symlinked ${bindir}/mkvtui -> ${libexec}/mkvtui"
 
-# Remove installed mtx-tui symlink and <prefix>/libexec/mtx-tui bundle
+# Remove installed mkvtui symlink and <prefix>/libexec/mkvtui bundle
 [group('build')]
 uninstall prefix="$HOME/.local":
     #!/usr/bin/env bash
     set -euo pipefail
     prefix="{{prefix}}"
-    rm -f "${prefix}/bin/mtx-tui"
-    rm -rf "${prefix}/libexec/mtx-tui"
-    echo "Removed ${prefix}/bin/mtx-tui and ${prefix}/libexec/mtx-tui"
+    rm -f "${prefix}/bin/mkvtui"
+    rm -rf "${prefix}/libexec/mkvtui"
+    echo "Removed ${prefix}/bin/mkvtui and ${prefix}/libexec/mkvtui"
 
 # Remove compiled Rust artifacts (target/) without touching C++ objects
 [group('build')]
@@ -130,42 +130,42 @@ clean: clean-rust clean-cpp sanitizers-clean
 
 # ---- tui -------------------------------------------------------------------
 
-# Launch mtx-tui (pass files or flags after -- or directly)
+# Launch mkvtui (pass files or flags after -- or directly)
 [group('tui')]
 tui *args:
-    cargo run -p mtx-tui -- {{args}}
+    cargo run -p mkvtui -- {{args}}
 
 # Render a headless sample TUI frame without starting the core
 [group('tui')]
 tui-preview size="100x24" theme="dark":
-    cargo run -q -p mtx-tui -- --preview --size {{size}} --theme {{theme}}
+    cargo run -q -p mkvtui -- --preview --size {{size}} --theme {{theme}}
 
 # Print detected terminal theme mode and detection source
 [group('tui')]
 tui-theme-probe:
-    cargo run -q -p mtx-tui -- --theme-probe
+    cargo run -q -p mkvtui -- --theme-probe
 
 # Preview folder markers, palette candidates, and status banners with live WCAG contrast math
 [group('tui')]
 tui-theme-lab *args:
-    cargo run -q -p mtx-tui --example theme_lab -- {{args}}
+    cargo run -q -p mkvtui --example theme_lab -- {{args}}
 
-# Generate a self-contained HTML gallery of real mtx-tui screens across Dark, Light, and Plain themes
+# Generate a self-contained HTML gallery of real mkvtui screens across Dark, Light, and Plain themes
 [group('tui')]
 tui-gallery *args:
-    cargo run -q -p mtx-tui --example theme_gallery -- {{args}}
+    cargo run -q -p mkvtui --example theme_gallery -- {{args}}
 
 # Print raw terminal key/modifier events until 'q'
 [group('tui')]
 tui-keys:
-    cargo run -q -p mtx-tui -- --keys
+    cargo run -q -p mkvtui -- --keys
 
 # ---- test ------------------------------------------------------------------
 
 # Fast Rust TUI clippy + unit, snapshot, protocol, and parser property tests
 [group('test')]
 test-tui:
-    cd tui-rust && cargo clippy --all-targets && cargo test --lib --bin mtx-tui --test preview_snapshots --test documented_protocol --test parser_properties
+    cd tui-rust && cargo clippy --all-targets && cargo test --lib --bin mkvtui --test preview_snapshots --test documented_protocol --test parser_properties
 
 # Full Rust workspace clippy + tests (all 4 crates)
 [group('test')]
@@ -215,8 +215,8 @@ test-interop:
 # Run stateful fuzzers, property suites, and lifecycle stress tests (builds core + harness first)
 [group('test')]
 test-fuzz: build-core build-harness
-    MTX_STRICT_TESTS=1 cargo test -p mtx-tui --test tui_fuzzer --test core_fuzzer --test qt_differential_fuzzer -- --include-ignored
-    MTX_STRICT_TESTS=1 cargo test -p mtx-tui --test parser_properties
+    MTX_STRICT_TESTS=1 cargo test -p mkvtui --test tui_fuzzer --test core_fuzzer --test qt_differential_fuzzer -- --include-ignored
+    MTX_STRICT_TESTS=1 cargo test -p mkvtui --test parser_properties
     MTX_STRICT_TESTS=1 cargo test -p mtx-encode --bin mtx-encode ffmpeg::proptests
     MTX_STRICT_TESTS=1 cargo test -p mtx-encode --test server_lifecycle
 

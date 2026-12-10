@@ -1,12 +1,12 @@
 //! UI and layout rendering snapshot tests.
 
 use proptest::prelude::*;
-use mtx_tui::app::{Direction, Pane};
-use mtx_tui::layout::{HeaderStyle, Layout};
-use mtx_tui::model::State;
-use mtx_tui::preview::{Preview, row_for_track, sample_state};
-use mtx_tui::theme::{CursorState, Theme};
-use mtx_tui::ui::Focus;
+use mkvtui::app::{Direction, Pane};
+use mkvtui::layout::{HeaderStyle, Layout};
+use mkvtui::model::State;
+use mkvtui::preview::{Preview, row_for_track, sample_state};
+use mkvtui::theme::{CursorState, Theme};
+use mkvtui::ui::Focus;
 
 /// The chosen answer is highlighted, and neither is when the box opens.
 ///
@@ -21,9 +21,9 @@ fn the_reached_answer_is_the_highlighted_one() {
     let mut state = sample_state();
     state.global.destination = root.path().join("out.mkv").to_string_lossy().into_owned();
 
-    let mut app = mtx_tui::app::App::new(state.clone());
+    let mut app = mkvtui::app::App::new(state.clone());
     app.set_viewport(20, 20, 20, 20);
-    app.act(mtx_tui::app::Action::EditDestination);
+    app.act(mkvtui::app::Action::EditDestination);
     for _ in 0.."out.mkv".chars().count() {
         app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
     }
@@ -106,7 +106,7 @@ fn the_reached_answer_is_the_highlighted_one() {
 /// category of container look like a fault in one file.
 #[test]
 fn a_tags_row_that_could_not_be_read_says_why() {
-    let state: mtx_tui::model::State = serde_json::from_value(serde_json::json!({
+    let state: mkvtui::model::State = serde_json::from_value(serde_json::json!({
         "global": {},
         "files": [{"id": "f0", "fileName": "/x/film.mp4"}],
         "tracks": [{
@@ -123,9 +123,9 @@ fn a_tags_row_that_could_not_be_read_says_why() {
     // The row itself, not the captions above it: the pane describes what the
     // cursor is on, and a captions row belongs to no track.
     let layout = Layout::default();
-    let at = mtx_tui::app::rows_of(&state)
+    let at = mkvtui::app::rows_of(&state)
         .iter()
-        .position(|row| matches!(row, mtx_tui::app::Row::Tags(_)))
+        .position(|row| matches!(row, mkvtui::app::Row::Tags(_)))
         .expect("a tags row");
 
     let text = Preview::new(state).layout(layout).row(at).render(120, 24).lines();
@@ -156,9 +156,9 @@ fn the_chosen_row_is_the_same_width_wherever_it_is() {
     }
 
     let state = sample_state();
-    let mut app = mtx_tui::app::App::new(state.clone());
+    let mut app = mkvtui::app::App::new(state.clone());
     app.set_viewport(20, 20, 20, 20);
-    app.act(mtx_tui::app::Action::Open);
+    app.act(mkvtui::app::Action::Open);
     app.key_in_opening(KeyCode::Char('u'), KeyModifiers::CONTROL);
     for character in format!("{}/", directory.path().display()).chars() {
         app.key_in_opening(KeyCode::Char(character), KeyModifiers::NONE);
@@ -210,10 +210,10 @@ fn a_configuration_is_not_drawn_like_the_media_beside_it() {
 
     let theme = Theme::dark();
     let state = sample_state();
-    let mut app = mtx_tui::app::App::new(state.clone());
+    let mut app = mkvtui::app::App::new(state.clone());
     app.knows_media(["mkv"].iter().map(|e| e.to_string()).collect());
     app.set_viewport(20, 20, 20, 20);
-    app.act(mtx_tui::app::Action::Open);
+    app.act(mkvtui::app::Action::Open);
     app.key_in_opening(KeyCode::Char('u'), KeyModifiers::CONTROL);
     for character in format!("{}/", directory.path().display()).chars() {
         app.key_in_opening(KeyCode::Char(character), KeyModifiers::NONE);
@@ -279,9 +279,9 @@ fn marks_in_the_open_box_number_themselves_and_renumber() {
     }
 
     let state = sample_state();
-    let mut app = mtx_tui::app::App::new(state.clone());
+    let mut app = mkvtui::app::App::new(state.clone());
     app.set_viewport(20, 20, 20, 20);
-    app.act(mtx_tui::app::Action::Open);
+    app.act(mkvtui::app::Action::Open);
     app.key_in_opening(KeyCode::Char('u'), KeyModifiers::CONTROL);
     for character in format!("{}/", directory.path().display()).chars() {
         app.key_in_opening(KeyCode::Char(character), KeyModifiers::NONE);
@@ -367,7 +367,7 @@ fn marks_in_the_open_box_number_themselves_and_renumber() {
         .app()
         .mode()
         .opening()
-        .and_then(mtx_tui::app::Opening::chosen)
+        .and_then(mkvtui::app::Opening::chosen)
         .is_some_and(|entry| entry.name != "A.mkv")
     {
         preview
@@ -430,7 +430,7 @@ fn a_list_that_runs_past_its_pane_says_so_on_the_edge_it_runs_past() {
     // from the state rather than written down, so growing the sample does
     // not silently turn this into a test of something else.
     let rows = 6usize;
-    let total = mtx_tui::app::rows_of(&state).len();
+    let total = mkvtui::app::rows_of(&state).len();
     assert!(
         total > rows,
         "the sample needs more tracks than the pane shows"
@@ -599,16 +599,16 @@ fn the_captions_row_shows_the_cursor_on_its_one_control() {
     let layout = Layout::default();
     let theme = Theme::dark();
 
-    let rows = mtx_tui::app::rows_of(&state);
+    let rows = mkvtui::app::rows_of(&state);
     let captions = rows
         .iter()
-        .position(|row| *row == mtx_tui::app::Row::TagsCaptions)
+        .position(|row| *row == mkvtui::app::Row::TagsCaptions)
         .expect("a captions row");
 
     let buffer = Preview::new(state)
         .layout(layout)
         .row(captions)
-        .cell(mtx_tui::layout::Column::Copy)
+        .cell(mkvtui::layout::Column::Copy)
         .render(130, 30)
         .buffer;
 
@@ -721,7 +721,7 @@ fn a_chapters_row_is_not_told_about_tags() {
         .iter()
         .position(|track| track.kind == "chapters")
         .expect("the sample has one");
-    let lines = mtx_tui::ui::editor::lines_for(
+    let lines = mkvtui::ui::editor::lines_for(
         &state,
         &[],
         &layout,
@@ -758,7 +758,7 @@ fn a_chapters_row_is_not_told_about_tags() {
         .iter()
         .position(|track| track.kind == "global-tags")
         .expect("the sample has one");
-    let lines = mtx_tui::ui::editor::lines_for(
+    let lines = mkvtui::ui::editor::lines_for(
         &state,
         &[],
         &layout,
@@ -790,7 +790,7 @@ fn a_chapters_row_is_not_told_about_tags() {
         .position(|track| track.kind == "tags")
         .or_else(|| state.tracks.iter().position(|track| track.is_tags_row()))
         .expect("the sample has a tags row");
-    let tag_lines: Vec<String> = mtx_tui::ui::editor::lines_for(
+    let tag_lines: Vec<String> = mkvtui::ui::editor::lines_for(
         &state,
         &[],
         &layout,
@@ -824,7 +824,7 @@ fn a_chapters_row_is_not_told_about_tags() {
         if expected.is_empty() {
             continue;
         }
-        let lines: Vec<String> = mtx_tui::ui::editor::lines_for(
+        let lines: Vec<String> = mkvtui::ui::editor::lines_for(
             &state,
             &[],
             &layout,
@@ -861,7 +861,7 @@ fn a_row_in_the_hand_wears_a_band_of_its_own() {
     let theme = Theme::dark();
 
     // Drag marks appear only in the pane holding the drag.
-    let panes_of = |rendered: &mtx_tui::preview::Rendered| {
+    let panes_of = |rendered: &mkvtui::preview::Rendered| {
         let text = rendered.lines();
         let boundary = text
             .iter()
@@ -1004,12 +1004,12 @@ fn the_match_list_stands_above_the_cell_with_the_best_one_against_it() {
     // into the list from the cell and down comes back out of it, so the entry
     // the arrows reach first is the one they should reach first.
     let state = sample_state();
-    let matches: Vec<mtx_tui::model::Language> =
+    let matches: Vec<mkvtui::model::Language> =
         ["fin Finnish", "fij Fijian", "fil Filipino", "fra French"]
             .iter()
             .map(|entry| {
                 let (tag, name) = entry.split_once(' ').expect("a tag and a name");
-                mtx_tui::model::Language {
+                mkvtui::model::Language {
                     tag: tag.to_owned(),
                     name: name.to_owned(),
                     common: false,
@@ -1022,7 +1022,7 @@ fn the_match_list_stands_above_the_cell_with_the_best_one_against_it() {
     let mut preview = Preview::new(state.clone())
         .layout(layout.clone())
         .row(cursor)
-        .cell(mtx_tui::layout::Column::Language);
+        .cell(mkvtui::layout::Column::Language);
     assert!(preview.app_mut().type_into_cell("fi".to_owned(), matches));
     let text = preview.render(110, 22).lines();
 
@@ -1056,8 +1056,8 @@ fn the_match_list_stands_above_the_cell_with_the_best_one_against_it() {
     assert_eq!(last, first - 3);
 
     // Stepping down to item 7 keeps the chosen match visible inside the window.
-    let window_matches: Vec<mtx_tui::model::Language> = (0..10)
-        .map(|index| mtx_tui::model::Language {
+    let window_matches: Vec<mkvtui::model::Language> = (0..10)
+        .map(|index| mkvtui::model::Language {
             tag: format!("q{index}"),
             name: format!("Choice {index}"),
             common: false,
@@ -1066,7 +1066,7 @@ fn the_match_list_stands_above_the_cell_with_the_best_one_against_it() {
     let mut stepped_preview = Preview::new(state.clone())
         .layout(layout.clone())
         .row(cursor)
-        .cell(mtx_tui::layout::Column::Language);
+        .cell(mkvtui::layout::Column::Language);
     assert!(stepped_preview.app_mut().type_into_cell(String::new(), window_matches));
     for _ in 0..7 {
         stepped_preview.app_mut().step_match(true);
@@ -1090,7 +1090,7 @@ fn the_match_list_stands_above_the_cell_with_the_best_one_against_it() {
 fn the_pane_describes_the_row_the_cursor_is_on() {
     let state = sample_state();
     let layout = Layout::default();
-    let rows = mtx_tui::app::rows_of(&state);
+    let rows = mkvtui::app::rows_of(&state);
 
     for (at, row) in rows.iter().enumerate() {
         let Some(index) = row.track() else { continue };
@@ -1368,9 +1368,9 @@ fn a_held_row_is_marked_at_both_ends() {
         assert_eq!(files.matches(mark).count(), 1, "file edge feedback");
     }
 
-    let last_stream = mtx_tui::app::rows_of(&state)
+    let last_stream = mkvtui::app::rows_of(&state)
         .iter()
-        .rposition(|row| matches!(row, mtx_tui::app::Row::Stream(_)))
+        .rposition(|row| matches!(row, mkvtui::app::Row::Stream(_)))
         .expect("a stream row");
     let tracks = Preview::new(state.clone())
         .layout(layout.clone())
@@ -1409,16 +1409,16 @@ fn no_state_survives_a_cursor_cell() {
     }
 
     let layout = Layout::default();
-    let rows = mtx_tui::app::rows_of(&state);
+    let rows = mkvtui::app::rows_of(&state);
 
     // Every cell the cursor can be on, on every row, with the table focused.
     let columns = [
-        mtx_tui::layout::Column::Copy,
-        mtx_tui::layout::Column::Name,
-        mtx_tui::layout::Column::Language,
-        mtx_tui::layout::Column::Default,
-        mtx_tui::layout::Column::Forced,
-        mtx_tui::layout::Column::Enabled,
+        mkvtui::layout::Column::Copy,
+        mkvtui::layout::Column::Name,
+        mkvtui::layout::Column::Language,
+        mkvtui::layout::Column::Default,
+        mkvtui::layout::Column::Forced,
+        mkvtui::layout::Column::Enabled,
     ];
 
     let mut marked = 0usize;
@@ -1497,8 +1497,8 @@ fn encoder(
     description: &str,
     lossless: bool,
     common: bool,
-) -> mtx_tui::app::Encoder {
-    mtx_tui::app::Encoder {
+) -> mkvtui::app::Encoder {
+    mkvtui::app::Encoder {
         name: Some(name.to_owned()),
         description: description.to_owned(),
         common,
@@ -1506,8 +1506,8 @@ fn encoder(
     }
 }
 
-fn encoding_app_with(encoders: mtx_tui::app::Encoders) -> mtx_tui::app::App {
-    let mut app = mtx_tui::app::App::new(sample_state());
+fn encoding_app_with(encoders: mkvtui::app::Encoders) -> mkvtui::app::App {
+    let mut app = mkvtui::app::App::new(sample_state());
     app.learn_encoders(encoders);
     let rows = app.rows().len();
     let at = app
@@ -1520,16 +1520,16 @@ fn encoding_app_with(encoders: mtx_tui::app::Encoders) -> mtx_tui::app::App {
         })
         .expect("an audio track in the sample");
     app.tracks.move_to(at, rows, rows);
-    app.act(mtx_tui::app::Action::Encode);
-    app.open_encode(mtx_tui::app::Source {
+    app.act(mkvtui::app::Action::Encode);
+    app.open_encode(mkvtui::app::Source {
         channels: Some(6),
         bitrate_bps: Some(448_000),
     });
     app
 }
 
-fn default_encoders() -> mtx_tui::app::Encoders {
-    mtx_tui::app::Encoders::Ready {
+fn default_encoders() -> mkvtui::app::Encoders {
+    mkvtui::app::Encoders::Ready {
         encoders: vec![
             encoder("libopus", "libopus Opus (codec opus)", false, true),
             encoder("flac", "FLAC (Free Lossless Audio Codec)", true, true),
@@ -1605,7 +1605,7 @@ fn the_bitrate_ladder_holds_its_columns() {
 
 #[test]
 fn the_re_encode_box_never_changes_size_under_the_cursor() {
-    let long = mtx_tui::app::Encoders::Ready {
+    let long = mkvtui::app::Encoders::Ready {
         encoders: vec![
             encoder("libopus", "libopus Opus (codec opus)", false, true),
             encoder("flac", "FLAC (Free Lossless Audio Codec)", true, true),
@@ -1620,7 +1620,7 @@ fn the_re_encode_box_never_changes_size_under_the_cursor() {
         ],
         stream_identity: true,
     };
-    let short = mtx_tui::app::Encoders::Ready {
+    let short = mkvtui::app::Encoders::Ready {
         encoders: vec![
             encoder("opus", "Opus", false, true),
             encoder("flac", "FLAC", true, true),
@@ -1635,7 +1635,7 @@ fn the_re_encode_box_never_changes_size_under_the_cursor() {
     }
 }
 
-fn check_the_box_holds_still(encoders: mtx_tui::app::Encoders) {
+fn check_the_box_holds_still(encoders: mkvtui::app::Encoders) {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     let layout = Layout::default();
@@ -1867,7 +1867,7 @@ fn the_captions_do_not_move_when_a_scan_starts() {
         // back out is the row without it.
         let blanked: String = during
             .chars()
-            .map(|glyph| if mtx_tui::ui::spinner_frame(0).starts_with(glyph) || "\u{283f}\u{287f}\u{28bf}\u{28fb}\u{28fd}\u{28fe}\u{28f7}\u{28ef}\u{28df}\u{287f}".contains(glyph) { ' ' } else { glyph })
+            .map(|glyph| if mkvtui::ui::spinner_frame(0).starts_with(glyph) || "\u{283f}\u{287f}\u{28bf}\u{28fb}\u{28fd}\u{28fe}\u{28f7}\u{28ef}\u{28df}\u{287f}".contains(glyph) { ' ' } else { glyph })
             .collect();
 
         assert_eq!(
@@ -1891,18 +1891,18 @@ fn the_cursor_band_reaches_the_edge_of_its_pane_on_every_kind_of_row() {
     // recorded frame. Two colour regressions reached commits the same way.
     let state = sample_state();
     let layout = Layout::default();
-    let rows = mtx_tui::app::rows_of(&state);
+    let rows = mkvtui::app::rows_of(&state);
 
     let kinds = [
         (
             "a track",
             rows.iter()
-                .position(|row| matches!(row, mtx_tui::app::Row::Stream(_))),
+                .position(|row| matches!(row, mkvtui::app::Row::Stream(_))),
         ),
         (
             "a tags row",
             rows.iter()
-                .position(|row| matches!(row, mtx_tui::app::Row::Tags(_))),
+                .position(|row| matches!(row, mkvtui::app::Row::Tags(_))),
         ),
     ];
 
@@ -1973,7 +1973,7 @@ fn a_thumb_is_one_run_of_cells_and_never_touches_a_border() {
             tracks_header: header,
             ..Layout::default()
         };
-        let total = mtx_tui::app::rows_of(&state).len();
+        let total = mkvtui::app::rows_of(&state).len();
 
         for height in [10u16, 20] {
             for width in [60u16, 130] {
@@ -2035,7 +2035,7 @@ fn a_thumb_is_one_run_of_cells_and_never_touches_a_border() {
 ///
 /// It touches the filesystem because the box does: what it lists is what is
 /// there, which is also why it had no picture until it grew a bug.
-fn opened_over(directory: &std::path::Path) -> (State, mtx_tui::app::App) {
+fn opened_over(directory: &std::path::Path) -> (State, mkvtui::app::App) {
     opened_knowing(directory, std::collections::HashSet::new())
 }
 
@@ -2043,7 +2043,7 @@ fn opened_over(directory: &std::path::Path) -> (State, mtx_tui::app::App) {
 fn opened_knowing(
     directory: &std::path::Path,
     media: std::collections::HashSet<String>,
-) -> (State, mtx_tui::app::App) {
+) -> (State, mkvtui::app::App) {
     for name in [
         "A.mkv",
         "B.mka",
@@ -2061,12 +2061,12 @@ fn opened_knowing(
     ))
     .expect("the fixture should parse");
 
-    let mut application = mtx_tui::app::App::starting_from(
+    let mut application = mkvtui::app::App::starting_from(
         state.clone(),
         Some(format!("{}/", directory.display())),
     );
     application.knows_media(media);
-    application.act(mtx_tui::app::Action::Open);
+    application.act(mkvtui::app::Action::Open);
     assert!(application.mode().opening().is_some(), "the field should be open");
 
     (state, application)
@@ -2074,7 +2074,7 @@ fn opened_knowing(
 
 #[test]
 fn the_open_box_stays_in_place_during_navigation_and_filtering() {
-    use mtx_tui::app::{Action, App};
+    use mkvtui::app::{Action, App};
     use crossterm::event::{KeyCode, KeyModifiers};
     use ratatui::layout::Rect;
 
@@ -2106,7 +2106,7 @@ fn the_open_box_stays_in_place_during_navigation_and_filtering() {
         if field.matches().is_empty() {
             let message = find_row(&text, "nothing here by that name");
             assert_eq!(
-                mtx_tui::ui::open::hit(area, field, &state, 40, message as u16),
+                mkvtui::ui::open::hit(area, field, &state, 40, message as u16),
                 Some(None)
             );
         }
@@ -2172,7 +2172,7 @@ fn the_open_box_stays_in_place_during_navigation_and_filtering() {
     let filtered = preview.app().opening().expect("the filtered list");
     assert_eq!(filtered.matches().len(), 1, "only the parent entry");
     assert_eq!(
-        mtx_tui::ui::open::hit(area, filtered, &state, 40, initial[2] as u16 + 1),
+        mkvtui::ui::open::hit(area, filtered, &state, 40, initial[2] as u16 + 1),
         Some(None),
         "a click below the entries lands inside the box"
     );
@@ -2189,7 +2189,7 @@ fn the_open_box_stays_in_place_during_navigation_and_filtering() {
 
 #[test]
 fn saving_buttons_stay_in_place_as_directory_errors_appear_and_clear() {
-    use mtx_tui::app::{Action, App};
+    use mkvtui::app::{Action, App};
     use crossterm::event::{KeyCode, KeyModifiers};
     use ratatui::layout::Rect;
 
@@ -2227,7 +2227,7 @@ fn saving_buttons_stay_in_place_as_directory_errors_appear_and_clear() {
             let button_y = find_row(&text, button);
             let button_x = column_of(&text[button_y], button).expect("the button column");
             assert_eq!(
-                mtx_tui::ui::save::hit(area, field, button_x as u16, button_y as u16),
+                mkvtui::ui::save::hit(area, field, button_x as u16, button_y as u16),
                 Some(Some(field.save_at()))
             );
             assert_eq!(
@@ -2290,9 +2290,9 @@ fn the_new_directory_box_lines_its_two_values_up() {
     let mut state = sample_state();
     state.global.destination = root.path().join("out.mkv").to_string_lossy().into_owned();
 
-    let mut app = mtx_tui::app::App::new(state.clone());
+    let mut app = mkvtui::app::App::new(state.clone());
     app.set_viewport(20, 20, 20, 20);
-    app.act(mtx_tui::app::Action::EditDestination);
+    app.act(mkvtui::app::Action::EditDestination);
     app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
     for character in "finished".chars() {
         app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
@@ -2393,7 +2393,7 @@ fn a_dragged_thumb_ends_up_under_the_pointer() {
     let bar = drawn
         .bars
         .iter()
-        .find(|bar| bar.pane == mtx_tui::app::Pane::Tracks)
+        .find(|bar| bar.pane == mkvtui::app::Pane::Tracks)
         .expect("a tracks scrollbar");
 
     let thumb = bar.thumb();
@@ -2416,8 +2416,8 @@ fn a_dragged_thumb_ends_up_under_the_pointer() {
 
     let bottom = bar.area.y + bar.area.height - 1;
     let offset = bar.offset_at(bottom, 0);
-    preview.app_mut().act(mtx_tui::app::Action::ScrollTo(
-        mtx_tui::app::Pane::Tracks,
+    preview.app_mut().act(mkvtui::app::Action::ScrollTo(
+        mkvtui::app::Pane::Tracks,
         offset,
     ));
 
@@ -2426,7 +2426,7 @@ fn a_dragged_thumb_ends_up_under_the_pointer() {
     let moved = again
         .bars
         .iter()
-        .find(|bar| bar.pane == mtx_tui::app::Pane::Tracks)
+        .find(|bar| bar.pane == mkvtui::app::Pane::Tracks)
         .expect("a tracks scrollbar");
 
     assert_eq!(
@@ -2526,7 +2526,7 @@ fn a_click_in_the_open_box_lands_on_the_name_it_is_over() {
             .rposition(|line| line.contains(wanted))
             .unwrap_or_else(|| panic!("no row for {wanted}"));
         let x = column_of(&text[y], wanted).expect("the name's column") as u16;
-        let entry = mtx_tui::ui::open::hit(area, field, &state, x, y as u16)
+        let entry = mkvtui::ui::open::hit(area, field, &state, x, y as u16)
             .expect("inside box")
             .expect("entry row");
         assert_eq!(field.matches()[entry].shown(), wanted);
@@ -2542,10 +2542,10 @@ fn a_click_in_the_open_box_lands_on_the_name_it_is_over() {
         .filter(|y| *y > 2)
         .collect();
     let entries: Vec<u16> = (0..area.height)
-        .filter(|y| matches!(mtx_tui::ui::open::hit(area, field, &state, 40, *y), Some(Some(_))))
+        .filter(|y| matches!(mkvtui::ui::open::hit(area, field, &state, 40, *y), Some(Some(_))))
         .collect();
     assert_eq!(entries, names);
-    assert_eq!(mtx_tui::ui::open::hit(area, field, &state, 0, 0), None);
+    assert_eq!(mkvtui::ui::open::hit(area, field, &state, 0, 0), None);
 
     // Scrolled long list hits track relative to the visible window at varying terminal heights.
     let scrolled_dir = tempfile::tempdir().expect("a temporary directory");
@@ -2553,11 +2553,11 @@ fn a_click_in_the_open_box_lands_on_the_name_it_is_over() {
         std::fs::write(scrolled_dir.path().join(format!("take-{index:02}.mkv")), [])
             .expect("a fixture file");
     }
-    let mut application = mtx_tui::app::App::starting_from(
+    let mut application = mkvtui::app::App::starting_from(
         state.clone(),
         Some(format!("{}/", scrolled_dir.path().display())),
     );
-    application.act(mtx_tui::app::Action::Open);
+    application.act(mkvtui::app::Action::Open);
     for _ in 0..30 {
         application.step_opening(true);
     }
@@ -2570,8 +2570,8 @@ fn a_click_in_the_open_box_lands_on_the_name_it_is_over() {
         let text = preview.render(area.width, area.height).lines();
         assert_eq!(text.iter().filter(|line| line.contains("take-")).count(), visible);
         let y = text.iter().rposition(|line| line.contains(&chosen)).expect("the chosen row") as u16;
-        assert_eq!(mtx_tui::ui::open::hit(area, &field, &state, 40, y), Some(Some(field.at())));
-        assert_eq!(mtx_tui::ui::open::hit(area, &field, &state, 40, y - 1), Some(Some(field.at() - 1)));
+        assert_eq!(mkvtui::ui::open::hit(area, &field, &state, 40, y), Some(Some(field.at())));
+        assert_eq!(mkvtui::ui::open::hit(area, &field, &state, 40, y - 1), Some(Some(field.at() - 1)));
         assert!(text[y as usize + 1].contains("esc cancel"));
     }
 }
@@ -2581,16 +2581,16 @@ fn the_tick_that_sticks_to_the_top_is_where_a_click_finds_it() {
     let state = sample_state();
     let layout = Layout::default();
 
-    let rows = mtx_tui::app::rows_of(&state);
+    let rows = mkvtui::app::rows_of(&state);
     let captions = rows
         .iter()
-        .position(|row| *row == mtx_tui::app::Row::TagsCaptions)
+        .position(|row| *row == mkvtui::app::Row::TagsCaptions)
         .expect("a captions row");
 
     // Scrolled one past them, which is the least that sticks them.
     let offset = captions + 1;
     assert!(
-        mtx_tui::app::tags_captions_stuck(&rows, offset),
+        mkvtui::app::tags_captions_stuck(&rows, offset),
         "the fixture does not stick the captions"
     );
 
@@ -2605,7 +2605,7 @@ fn the_tick_that_sticks_to_the_top_is_where_a_click_finds_it() {
         .lines();
 
     // The header's caption line: the first line inside the pane's frame.
-    let body = mtx_tui::ui::inner(&layout, layout.split(area).tracks);
+    let body = mkvtui::ui::inner(&layout, layout.split(area).tracks);
     let line = &text[body.y as usize];
 
     assert!(
@@ -2617,10 +2617,10 @@ fn the_tick_that_sticks_to_the_top_is_where_a_click_finds_it() {
         .chars()
         .position(|character| character == '\u{2713}')
         .expect("a tick in the header");
-    let landed = mtx_tui::mouse::hit(
+    let landed = mkvtui::mouse::hit(
         &layout,
         area,
-        mtx_tui::mouse::Offsets::default(),
+        mkvtui::mouse::Offsets::default(),
         tick as u16,
         body.y,
     )
@@ -2633,7 +2633,7 @@ fn the_tick_that_sticks_to_the_top_is_where_a_click_finds_it() {
     assert_eq!(landed.row, None, "the header named a row of the list");
     assert_eq!(
         landed.column,
-        Some(mtx_tui::layout::Column::Copy),
+        Some(mkvtui::layout::Column::Copy),
         "the tick is not in the copy column: {line}"
     );
 }
@@ -2785,13 +2785,13 @@ fn the_cursor_row_stays_marked_when_its_pane_is_not_focused() {
         // Sampled in the type column, which is plain text. The columns to
         // its left are toggles, and a toggle paints its own lane -- so
         // reading the row's band there reads the cell's colour instead.
-        let body = mtx_tui::ui::inner(&layout, layout.split(buffer.area).tracks);
+        let body = mkvtui::ui::inner(&layout, layout.split(buffer.area).tracks);
         let shown = layout.fitted(&state).columns_for(body.width);
-        let starts = mtx_tui::layout::starts_of(&shown);
+        let starts = mkvtui::layout::starts_of(&shown);
         let x = body.x
             + starts[shown
                 .iter()
-                .position(|(column, _)| *column == mtx_tui::layout::Column::Kind)
+                .position(|(column, _)| *column == mkvtui::layout::Column::Kind)
                 .expect("a type column")];
 
         buffer[(x, y)].style()
@@ -3126,17 +3126,17 @@ fn the_grip_marks_only_rows_that_can_be_reordered() {
     }
 
     // 3. Editable lanes & '┃' dividers appear only where actions exist.
-    let body = mtx_tui::ui::inner(&layout, layout.split(buffer.area).tracks);
+    let body = mkvtui::ui::inner(&layout, layout.split(buffer.area).tracks);
     let shown = layout.fitted(&state).columns_for(body.width);
-    let starts = mtx_tui::layout::starts_of(&shown);
-    let ground = |y: u16, wanted: mtx_tui::layout::Column| {
+    let starts = mkvtui::layout::starts_of(&shown);
+    let ground = |y: u16, wanted: mkvtui::layout::Column| {
         let index = shown
             .iter()
             .position(|(column, _)| *column == wanted)
             .expect("a shown column");
         buffer[(body.x + starts[index], y)].style().bg
     };
-    use mtx_tui::layout::Column;
+    use mkvtui::layout::Column;
     let stream_y = find_row(&text, "Surround") as u16;
     assert_eq!(ground(stream_y, Column::Language), theme.editable_cell(CursorState::None).bg);
     assert_eq!(ground(stream_y, Column::Copy), theme.editable_cell(CursorState::None).bg);
@@ -3185,9 +3185,9 @@ fn a_long_type_word_spills_into_an_empty_codec_cell() {
     );
 
     let buffer = Preview::new(state.clone()).layout(layout.clone()).render(120, 20).buffer;
-    let body = mtx_tui::ui::inner(&layout, layout.split(buffer.area).tracks);
+    let body = mkvtui::ui::inner(&layout, layout.split(buffer.area).tracks);
     let shown = layout.fitted(&state).columns_for(body.width);
-    let starts = mtx_tui::layout::starts_of(&shown);
+    let starts = mkvtui::layout::starts_of(&shown);
 
     // Sliced to the table's own width, so the properties pane beside it
     // cannot answer for it.
@@ -3226,7 +3226,7 @@ fn a_long_type_word_spills_into_an_empty_codec_cell() {
     // the same column on both rows.
     let detail = starts[shown
         .iter()
-        .position(|(column, _)| *column == mtx_tui::layout::Column::Detail)
+        .position(|(column, _)| *column == mkvtui::layout::Column::Detail)
         .expect("a detail column")] as usize;
     assert_eq!(
         chapters.1.chars().skip(detail).take(10).collect::<String>(),
@@ -3240,11 +3240,11 @@ fn a_long_type_word_spills_into_an_empty_codec_cell() {
     let rendered = Preview::new(sample.clone()).layout(layout.clone()).render(130, 30);
     let stext = rendered.lines();
     let sbuf = rendered.buffer;
-    let sbody = mtx_tui::ui::inner(&layout, layout.split(sbuf.area).tracks);
+    let sbody = mkvtui::ui::inner(&layout, layout.split(sbuf.area).tracks);
     let sshown = layout.fitted(&sample).columns_for(sbody.width);
-    let sstarts = mtx_tui::layout::starts_of(&sshown);
+    let sstarts = mkvtui::layout::starts_of(&sshown);
     let sy = find_row(&stext, "12 entries") as u16;
-    let scell = |wanted: mtx_tui::layout::Column| {
+    let scell = |wanted: mkvtui::layout::Column| {
         let index = sshown
             .iter()
             .position(|(column, _)| *column == wanted)
@@ -3253,8 +3253,8 @@ fn a_long_type_word_spills_into_an_empty_codec_cell() {
             .map(|offset| sbuf[(sbody.x + sstarts[index] + offset, sy)].symbol())
             .collect::<String>()
     };
-    assert!(scell(mtx_tui::layout::Column::Detail).starts_with("12 entries"));
-    assert_eq!(scell(mtx_tui::layout::Column::Codec).trim(), "");
+    assert!(scell(mkvtui::layout::Column::Detail).starts_with("12 entries"));
+    assert_eq!(scell(mkvtui::layout::Column::Codec).trim(), "");
 }
 
 #[test]
@@ -3266,10 +3266,10 @@ fn the_tags_table_stands_in_the_same_columns_as_the_table_above() {
     let text = rendered.lines();
     let buffer = rendered.buffer;
 
-    let body = mtx_tui::ui::inner(&layout, layout.split(buffer.area).tracks);
+    let body = mkvtui::ui::inner(&layout, layout.split(buffer.area).tracks);
     let shown = layout.fitted(&state).columns_for(body.width);
-    let starts = mtx_tui::layout::starts_of(&shown);
-    let at = |wanted: mtx_tui::layout::Column| {
+    let starts = mkvtui::layout::starts_of(&shown);
+    let at = |wanted: mkvtui::layout::Column| {
         body.x as usize
             + starts[shown
                 .iter()
@@ -3279,8 +3279,8 @@ fn the_tags_table_stands_in_the_same_columns_as_the_table_above() {
 
     // 1. Glyph, type word, and captions align with the stream table above.
     let tags = &text[find_row(&text, "\u{2317}")];
-    assert_eq!(tags.chars().position(|c| c == '\u{2317}'), Some(at(mtx_tui::layout::Column::Glyph)));
-    let kind = at(mtx_tui::layout::Column::Kind);
+    assert_eq!(tags.chars().position(|c| c == '\u{2317}'), Some(at(mkvtui::layout::Column::Glyph)));
+    let kind = at(mkvtui::layout::Column::Kind);
     let kind_text: String = tags.chars().skip(kind).collect();
     assert!(kind_text.starts_with("global") || kind_text.starts_with("tags"));
     let captions = &text[find_row(&text, "for track")];
@@ -3293,7 +3293,7 @@ fn the_tags_table_stands_in_the_same_columns_as_the_table_above() {
     let tick_x = column_of(&text[tags_y as usize], "\u{2713}").expect("tick") as u16;
     assert_ne!(buffer[(tick_x, tags_y)].style().fg, theme.read_only().fg);
 
-    let copy_x = at(mtx_tui::layout::Column::Copy) as u16;
+    let copy_x = at(mkvtui::layout::Column::Copy) as u16;
     for (what, y) in [
         ("the captions", find_row(&text, "for track") as u16),
         ("a tags row", tags_y),
@@ -3339,7 +3339,7 @@ fn a_running_scan_says_so_in_the_column_it_is_filling() {
     let text = scanned.lines();
     let scanning = scanned.buffer;
 
-    let spinner = mtx_tui::ui::spinner_frame(0);
+    let spinner = mkvtui::ui::spinner_frame(0);
     let all = |buffer: &ratatui::buffer::Buffer| {
         (0..buffer.area.height)
             .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
@@ -3413,9 +3413,9 @@ fn a_caret_wears_the_colours_of_the_text_it_sits_in() {
 
     let layout = Layout::default();
 
-    let mut app = mtx_tui::app::App::new(state);
+    let mut app = mkvtui::app::App::new(state);
     app.set_viewport(20, 20, 20, 20);
-    app.act(mtx_tui::app::Action::EditDestination);
+    app.act(mkvtui::app::Action::EditDestination);
 
     // Into the middle, so the caret is on a character rather than the blank
     // past the end -- which is the case that cannot show the bug.
@@ -3466,7 +3466,7 @@ fn a_name_is_typed_in_its_own_cell_and_the_caret_stays_visible() {
     // Non-text cell cursor is REVERSED on one row (<= 8 cols), and disappears when table lacks focus.
     let cell_buf = Preview::new(state.clone())
         .layout(layout.clone())
-        .cell(mtx_tui::layout::Column::Copy)
+        .cell(mkvtui::layout::Column::Copy)
         .render(130, 30)
         .buffer;
     let reversed: Vec<u16> = (0..cell_buf.area.height)
@@ -3483,18 +3483,18 @@ fn a_name_is_typed_in_its_own_cell_and_the_caret_stays_visible() {
     let idle = Preview::new(state.clone())
         .layout(layout.clone())
         .focus(Focus::Properties)
-        .cell(mtx_tui::layout::Column::Language)
+        .cell(mkvtui::layout::Column::Language)
         .render(130, 30)
         .buffer;
     assert!(!(0..idle.area.height).any(|y| {
         (0..idle.area.width).any(|x| idle[(x, y)].style().add_modifier.contains(Modifier::REVERSED))
     }));
 
-    let mut app = mtx_tui::app::App::new(state);
+    let mut app = mkvtui::app::App::new(state);
     app.set_viewport(20, 20, 20, 20);
-    app.set_editable_columns(vec![mtx_tui::layout::Column::Name]);
+    app.set_editable_columns(vec![mkvtui::layout::Column::Name]);
 
-    let named = mtx_tui::app::rows_of(&app.state)
+    let named = mkvtui::app::rows_of(&app.state)
         .iter()
         .position(|row| {
             row.track()
@@ -3504,16 +3504,16 @@ fn a_name_is_typed_in_its_own_cell_and_the_caret_stays_visible() {
         .expect("a named track");
 
     for _ in 0..named {
-        app.act(mtx_tui::app::Action::MoveCursor(mtx_tui::app::Direction::Down));
+        app.act(mkvtui::app::Action::MoveCursor(mkvtui::app::Direction::Down));
     }
-    app.act(mtx_tui::app::Action::Edit);
+    app.act(mkvtui::app::Action::Edit);
 
     // Sliced to the table's own width: the properties pane shares these
     // rows and answers for the wrong thing otherwise.
     let mut preview = Preview::from_app(app).layout(layout.clone());
     let line = |preview: &mut Preview| {
         let buffer = preview.render(100, 24).buffer;
-        let body = mtx_tui::ui::inner(&layout, layout.split(buffer.area).tracks);
+        let body = mkvtui::ui::inner(&layout, layout.split(buffer.area).tracks);
 
         (0..buffer.area.height)
             .map(|y| {
@@ -3583,13 +3583,13 @@ fn the_language_cell_gives_up_its_leading_blank_first() {
     let layout = Layout::default();
     let buffer = Preview::new(state.clone()).layout(layout.clone()).render(130, 24).buffer;
 
-    let body = mtx_tui::ui::inner(&layout, layout.split(buffer.area).tracks);
+    let body = mkvtui::ui::inner(&layout, layout.split(buffer.area).tracks);
     let shown = layout.fitted(&state).columns_for(body.width);
     let index = shown
         .iter()
-        .position(|(column, _)| *column == mtx_tui::layout::Column::Language)
+        .position(|(column, _)| *column == mkvtui::layout::Column::Language)
         .expect("a language column");
-    let start = body.x + mtx_tui::layout::starts_of(&shown)[index];
+    let start = body.x + mkvtui::layout::starts_of(&shown)[index];
     let width = shown[index].1;
 
     assert_eq!(
@@ -3619,19 +3619,19 @@ fn the_language_cell_gives_up_its_leading_blank_first() {
 
     // A regular editable track with a three-letter tag keeps its seam bar and
     // gives up the leading blank so all three letters stay intact.
-    let three: mtx_tui::model::State = serde_json::from_str(
+    let three: mkvtui::model::State = serde_json::from_str(
         r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
             "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AAC","language":"und","name":"Track"}]}"#,
     )
     .expect("a state");
     let three_buf = Preview::new(three.clone()).layout(layout.clone()).render(130, 14).buffer;
-    let three_body = mtx_tui::ui::inner(&layout, layout.split(three_buf.area).tracks);
+    let three_body = mkvtui::ui::inner(&layout, layout.split(three_buf.area).tracks);
     let three_shown = layout.fitted(&three).columns_for(three_body.width);
     let three_idx = three_shown
         .iter()
-        .position(|(column, _)| *column == mtx_tui::layout::Column::Language)
+        .position(|(column, _)| *column == mkvtui::layout::Column::Language)
         .expect("a language column");
-    let three_start = three_body.x + mtx_tui::layout::starts_of(&three_shown)[three_idx];
+    let three_start = three_body.x + mkvtui::layout::starts_of(&three_shown)[three_idx];
     let three_content = three_shown[three_idx].1 - 1;
     let three_y = (0..three_buf.area.height)
         .find(|&y| {
@@ -3648,7 +3648,7 @@ fn the_language_cell_gives_up_its_leading_blank_first() {
 
     // And a tag that fills its content keeps every character, with the seam beside
     // it rather than on top of it.
-    let long: mtx_tui::model::State = serde_json::from_str(
+    let long: mkvtui::model::State = serde_json::from_str(
         r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
             "tracks":[{"id":"t0","type":"subtitles","file":"f0","codec":"SubRip/SRT","language":"pt-BR","name":"Legendas"}]}"#,
     )
@@ -3729,13 +3729,13 @@ fn rendered_drawn_hit_targets_match_visible_buffer_across_sizes() {
     let state = sample_state();
     let layout = Layout::default();
 
-    let mut confirm_app = mtx_tui::app::App::new(state.clone());
+    let mut confirm_app = mkvtui::app::App::new(state.clone());
     confirm_app.confirm_incomplete_mux(false, None);
     let mut confirm_preview = Preview::from_app(confirm_app).layout(layout.clone());
 
-    let mut save_app = mtx_tui::app::App::new(state.clone());
+    let mut save_app = mkvtui::app::App::new(state.clone());
     save_app.set_viewport(20, 20, 20, 20);
-    save_app.act(mtx_tui::app::Action::EditDestination);
+    save_app.act(mkvtui::app::Action::EditDestination);
     let mut save_preview = Preview::from_app(save_app).layout(layout.clone());
 
     let mut browse_preview = Preview::new(state).layout(layout);
@@ -3784,9 +3784,9 @@ fn rendered_drawn_hit_targets_match_visible_buffer_across_sizes() {
             && tracks.pane.body.width > 0
         {
             let first_y = tracks.pane.body.y + tracks.pane.header;
-            let hit = mtx_tui::mouse::hit_drawn(&drawn.panes, tracks.pane.body.x, first_y)
+            let hit = mkvtui::mouse::hit_drawn(&drawn.panes, tracks.pane.body.x, first_y)
                 .expect("first track row hit");
-            assert_eq!(hit.pane, mtx_tui::app::Pane::Tracks);
+            assert_eq!(hit.pane, mkvtui::app::Pane::Tracks);
             assert_eq!(hit.row, Some(tracks.pane.offset));
         }
     }
@@ -3794,7 +3794,7 @@ fn rendered_drawn_hit_targets_match_visible_buffer_across_sizes() {
 
 #[test]
 fn live_stage_distinguishes_disabled_global_hidden_contextual_and_handover_hints() {
-    use mtx_tui::app::{Action, Encoder, Encoders};
+    use mkvtui::app::{Action, Encoder, Encoders};
 
     let theme = Theme::dark();
     let mut state = sample_state();
@@ -3896,7 +3896,7 @@ fn live_stage_distinguishes_disabled_global_hidden_contextual_and_handover_hints
 #[test]
 fn directories_in_open_and_save_show_blue_marker_before_normal_name() {
     use crossterm::event::{KeyCode, KeyModifiers};
-    use mtx_tui::app::{Action, App};
+    use mkvtui::app::{Action, App};
 
     let root = tempfile::tempdir().expect("a temporary directory");
     std::fs::create_dir(root.path().join("episodes")).expect("a subdirectory");
@@ -3906,7 +3906,7 @@ fn directories_in_open_and_save_show_blue_marker_before_normal_name() {
     let mut state = sample_state();
     state.global.destination = root.path().join("out.mkv").to_string_lossy().into_owned();
 
-    let assert_dir_row = |rendered: &mtx_tui::preview::Rendered,
+    let assert_dir_row = |rendered: &mkvtui::preview::Rendered,
                           theme: Theme,
                           name: &str,
                           marker: &str,
@@ -3973,7 +3973,7 @@ fn directories_in_open_and_save_show_blue_marker_before_normal_name() {
 
 #[test]
 fn ok_notice_uses_mint_banner_distinct_from_warning_notice() {
-    use mtx_tui::app::App;
+    use mkvtui::app::App;
 
     let base = ratatui::buffer::Cell::EMPTY.style();
     for theme in [Theme::dark(), Theme::light(), Theme::plain()] {

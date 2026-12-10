@@ -10,7 +10,7 @@
 # One `cargo build` here now builds all three, into one `target`.
 #
 # The caveat, so nobody goes looking for it: cargo has no dependency edge from
-# one binary to another. `mtx-tui` cannot declare "and build `mtx-encode` too" --
+# one binary to another. `mkvtui` cannot declare "and build `mtx-encode` too" --
 # artifact dependencies (`-Z bindeps`) are still nightly-only. So `cargo build`
 # *inside* tui-rust still builds only the front-end. Building from here is the
 # thing that builds everything, which is why `default-members` names them all.

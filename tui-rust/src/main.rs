@@ -1,15 +1,15 @@
-//! mtx-tui — a terminal front-end for MKVToolNix.
+//! mkvtui — a terminal front-end for MKVToolNix.
 
 mod cover_preview;
 
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
-use mtx_tui::core::client::Client;
-use mtx_tui::layout::Layout;
-use mtx_tui::model::State;
-use mtx_tui::session::describe;
-use mtx_tui::{preview, runtime, theme, wire};
+use mkvtui::core::client::Client;
+use mkvtui::layout::Layout;
+use mkvtui::model::State;
+use mkvtui::session::describe;
+use mkvtui::{preview, runtime, theme, wire};
 
 #[derive(Parser)]
 #[command(about = "A terminal front-end for MKVToolNix", version)]
@@ -88,7 +88,7 @@ fn main() -> std::process::ExitCode {
         return match runtime::report_keys() {
             Ok(()) => std::process::ExitCode::SUCCESS,
             Err(message) => {
-                eprintln!("mtx-tui: {message}");
+                eprintln!("mkvtui: {message}");
                 std::process::ExitCode::FAILURE
             }
         };
@@ -106,7 +106,7 @@ fn main() -> std::process::ExitCode {
         }
         Ok(None) => std::process::ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("mtx-tui: {message}");
+            eprintln!("mkvtui: {message}");
             std::process::ExitCode::FAILURE
         }
     }
@@ -117,7 +117,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn made() -> Result<Self, String> {
-        let path = mtx_tui::paths::create_private_temp_dir("mtx-tui")
+        let path = mkvtui::paths::create_private_temp_dir("mkvtui")
             .map_err(|error| format!("{error}"))?;
 
         Ok(Self(path))
@@ -224,7 +224,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
             let Some(utf8) = abs.to_str() else {
                 return Err(format!("non-UTF-8 path is not supported: {}", p.display()));
             };
-            paths.push(mtx_tui::paths::absolutize(utf8));
+            paths.push(mkvtui::paths::absolutize(utf8));
         }
 
         // Use `merge.new` so initial CLI files establish the baseline without entering the undo stack.
@@ -252,7 +252,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
     }
 
     // Best-effort sidecar start; machines without an encoder keep `e` dimmed/informative.
-    let (encoder, encoders) = mtx_tui::encoder::start(scratch);
+    let (encoder, encoders) = mkvtui::encoder::start(scratch);
 
     let outcome = runtime::interactive(
         client,
@@ -276,7 +276,7 @@ fn initial_opening_directory(paths: &[String]) -> Option<String> {
         let shown = parent.to_str()?;
         Some(match shown {
             "" | "." => format!(".{}", std::path::MAIN_SEPARATOR),
-            _ => mtx_tui::paths::with_separator(parent),
+            _ => mkvtui::paths::with_separator(parent),
         })
     })
 }
@@ -354,7 +354,7 @@ mod tests {
 
     #[test]
     fn the_probe_reports_the_cli_override() {
-        let options = Options::try_parse_from(["mtx-tui", "--theme", "light", "--theme-probe"])
+        let options = Options::try_parse_from(["mkvtui", "--theme", "light", "--theme-probe"])
             .expect("valid theme options");
 
         assert_eq!(
@@ -365,22 +365,22 @@ mod tests {
 
     #[test]
     fn an_unknown_cli_theme_is_an_error() {
-        assert!(Options::try_parse_from(["mtx-tui", "--theme", "sepia"]).is_err());
+        assert!(Options::try_parse_from(["mkvtui", "--theme", "sepia"]).is_err());
     }
 
     #[cfg(unix)]
     #[test]
     fn default_core_path_prefers_bundled_sibling_through_symlink() {
         let root = tempfile::tempdir().expect("a temporary root");
-        let bundle = root.path().join("libexec/mtx-tui");
+        let bundle = root.path().join("libexec/mkvtui");
         let bin = root.path().join("bin");
         std::fs::create_dir_all(&bundle).expect("bundle dir");
         std::fs::create_dir_all(&bin).expect("bin dir");
 
-        let real_tui = bundle.join("mtx-tui");
+        let real_tui = bundle.join("mkvtui");
         let bundled_core = bundle.join("mkvtoolnix-core");
-        let link = bin.join("mtx-tui");
-        std::fs::write(&real_tui, []).expect("stand-in mtx-tui");
+        let link = bin.join("mkvtui");
+        std::fs::write(&real_tui, []).expect("stand-in mkvtui");
         std::fs::write(&bundled_core, []).expect("stand-in core");
         std::os::unix::fs::symlink(&real_tui, &link).expect("symlink in bin");
 

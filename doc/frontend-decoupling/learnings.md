@@ -154,13 +154,13 @@ gestures, and replay counterexamples against the real core under TSan. See
 
 ## 14. Enforce path, identity, and lifecycle invariants at boundaries
 
-A cross-layer audit of `mkvtoolnix-core`, `mtx-encode`, and `mtx-tui` exposed
+A cross-layer audit of `mkvtoolnix-core`, `mtx-encode`, and `mkvtui` exposed
 three recurring failure modes where both halves looked right locally and broke
 at the seam:
 
 - **Child-process working directory (`scratch`).** `mkvtoolnix-core` and
   `mtx-encode` run inside a disposable per-session `scratch` directory removed
-  on exit, while `mtx-tui` stays in the user's working directory. Relative paths
+  on exit, while `mkvtui` stays in the user's working directory. Relative paths
   from Open/Save/Destination prompts, cover art, encoded `.mka` outputs,
   `$TMPDIR`, or empty/relative `ToPreviousDirectory`/`ToFixedDirectory` settings
   resolved inside `scratch` and vanished on quit. Absolutize paths on the

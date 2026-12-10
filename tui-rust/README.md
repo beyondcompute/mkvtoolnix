@@ -1,24 +1,24 @@
-# `mtx-tui`
+# `mkvtui`
 
 A terminal frontend for MKVToolNix, backed by `mkvtoolnix-core` over JSON-RPC.
 `mkvtoolnix-core` handles track defaults, mux option generation, validation,
-undo history, and running `mkvmerge` (matching MKVToolNix GUI), while `mtx-tui`
+undo history, and running `mkvmerge` (matching MKVToolNix GUI), while `mkvtui`
 displays that state and sends edits to it.
 
 ## Running
 
 ```sh
 just tui [files…]                           # launch from the workspace
-cargo run -p mtx-tui -- [files…]            # equivalent Cargo command
+cargo run -p mkvtui -- [files…]            # equivalent Cargo command
 just tui-preview                            # render a sample layout without starting the core
-cargo run -p mtx-tui -- --preview-cover     # try the cover art dialog interactively
+cargo run -p mkvtui -- --preview-cover     # try the cover art dialog interactively
 just tui-theme-probe                        # print detected terminal theme and source
 just tui-keys                               # print raw key events received from this terminal
 ```
 
 Common flags:
 
-- `--theme dark|light|plain` (or `MTXTUI_THEME`) — override automatic theme
+- `--theme dark|light|plain` (or `MKVTUI_THEME`) — override automatic theme
   detection; `--theme-probe` prints the selected theme and source.
 - `--isolated` — use a disposable per-run directory for settings and the
   identification cache instead of the user’s real MKVToolNix configuration.
@@ -30,7 +30,7 @@ Common flags:
 
 ## Light and dark terminals
 
-`--theme light`, `--theme dark`, or `--theme plain` (or `MTXTUI_THEME`) sets the
+`--theme light`, `--theme dark`, or `--theme plain` (or `MKVTUI_THEME`) sets the
 color mode explicitly. Automatic detection honors non-empty `NO_COLOR` and
 `TERM=dumb` (choosing `plain`, which omits color codes and uses text modifiers),
 probes the terminal background color with a short timeout, falls back to

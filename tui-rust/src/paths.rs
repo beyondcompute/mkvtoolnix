@@ -106,7 +106,7 @@ fn cached_private_temp_dir(
 /// a fresh private `0o700` directory if the cached directory was deleted.
 pub fn viewing() -> std::io::Result<PathBuf> {
     static VIEWING_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
-    cached_private_temp_dir(&VIEWING_DIR, "mkvtoolnix-tui-viewed-attachments")
+    cached_private_temp_dir(&VIEWING_DIR, "mkvtui-viewed-attachments")
 }
 
 /// Shared private fallback directory for re-encoded `.mka` outputs when the
@@ -228,7 +228,7 @@ pub fn expand(typed: &str) -> String {
     expand_with_home(typed, home.as_deref())
 }
 
-/// Expands `~` and resolves relative paths against `mtx-tui`'s current working
+/// Expands `~` and resolves relative paths against `mkvtui`'s current working
 /// directory without dereferencing symlinks, so paths sent to child processes
 /// running in a disposable scratch directory always address the intended file.
 pub fn absolutize(typed: &str) -> String {

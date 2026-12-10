@@ -1,4 +1,4 @@
-//! Starting the real encoder sidecar (`mtx-encode`) directly from `mtx_tui`,
+//! Starting the real encoder sidecar (`mtx-encode`) directly from `mkvtui`,
 //! independent of `mkvtoolnix-core`, and verifying discovery, shortlist ordering,
 //! and progress percentage reporting with real `ffmpeg`.
 
@@ -7,7 +7,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use mtx_tui::app::Encoders;
+use mkvtui::app::Encoders;
 
 fn a_source(at: &Path) -> Option<PathBuf> {
     let path = at.join("source.mka");
@@ -38,7 +38,7 @@ fn sidecar_discovery_shortlist_and_progress_without_duration_hint() {
     }
 
     let dir = tempfile::tempdir().expect("scratch tempdir");
-    let (client, encoders) = mtx_tui::encoder::start(dir.path());
+    let (client, encoders) = mkvtui::encoder::start(dir.path());
 
     assert!(
         !matches!(encoders, Encoders::Missing(_)),
@@ -90,7 +90,7 @@ fn sidecar_discovery_shortlist_and_progress_without_duration_hint() {
 
     let target = dir.path().join("encoded.mka");
     client
-        .ask(mtx_tui::wire::Encode {
+        .ask(mkvtui::wire::Encode {
             source: source.to_string_lossy().into_owned(),
             track: 0,
             audio_index: Some(0),
@@ -112,7 +112,7 @@ fn sidecar_discovery_shortlist_and_progress_without_duration_hint() {
             match note.method.as_str() {
                 "encode.progress" => {
                     progressed = true;
-                    measured |= mtx_tui::wire::payload::<mtx_tui::wire::EncodeProgress>(&note)
+                    measured |= mkvtui::wire::payload::<mkvtui::wire::EncodeProgress>(&note)
                         .is_some_and(|progress| progress.percent.is_some());
                 }
                 "encode.finished" => finished = Some(note.params.clone()),

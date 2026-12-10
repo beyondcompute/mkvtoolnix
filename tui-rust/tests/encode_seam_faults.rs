@@ -11,13 +11,13 @@ use crossterm::event::KeyCode;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
-use mtx_tui::app::{Action, App, Direction, Encoder, Encoders, Encoding, Pane};
-use mtx_tui::command::Request;
-use mtx_tui::core::client::Client;
-use mtx_tui::model::State;
-use mtx_tui::runtime::{CoreHost, Host, Stage};
-use mtx_tui::theme::Theme;
-use mtx_tui::wire;
+use mkvtui::app::{Action, App, Direction, Encoder, Encoders, Encoding, Pane};
+use mkvtui::command::Request;
+use mkvtui::core::client::Client;
+use mkvtui::model::State;
+use mkvtui::runtime::{CoreHost, Host, Stage};
+use mkvtui::theme::Theme;
+use mkvtui::wire;
 
 struct Harness {
     dir: tempfile::TempDir,

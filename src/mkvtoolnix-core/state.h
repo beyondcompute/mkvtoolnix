@@ -6,7 +6,7 @@
    This exists because building a front-end against the core showed it could
    not be done without one. Every other command either produces a mkvmerge
    command line or writes a new .mtxcfg; none of them answers "what is in this
-   configuration", so tools/mtx-tui had to open the .mtxcfg and interpret it —
+   configuration", so the TUI had to open the .mtxcfg and interpret it —
    track type codes, the trackOrder pointer indirection, which keys are
    meaningful. That is exactly the format knowledge the seam is supposed to
    keep on this side.

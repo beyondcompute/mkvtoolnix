@@ -6,12 +6,12 @@ use std::path::PathBuf;
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
-use mtx_tui::app::{ImagePickerOutcome, Opening};
-use mtx_tui::cover_art::{Choice, CoverArt, ImageId, Slot};
-use mtx_tui::layout::Layout as TuiLayout;
-use mtx_tui::paths::{self, CoverFormat as ImageFormat};
-use mtx_tui::theme::{CursorState, Theme};
-use mtx_tui::ui::{self, cover_art};
+use mkvtui::app::{ImagePickerOutcome, Opening};
+use mkvtui::cover_art::{Choice, CoverArt, ImageId, Slot};
+use mkvtui::layout::Layout as TuiLayout;
+use mkvtui::paths::{self, CoverFormat as ImageFormat};
+use mkvtui::theme::{CursorState, Theme};
+use mkvtui::ui::{self, cover_art};
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Layout};
 use ratatui::text::Line;

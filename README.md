@@ -6,13 +6,13 @@ The [justfile](justfile) holds the fork’s common build, run, and verification
 commands. Run `just` (or `just --list`) to list every recipe:
 
 - `just build-all` — build `mkvtoolnix-core`, `mkvmerge`, `mkvextract`, and the
-  Rust workspace (`mtx-tui`, `mtx-encode`).
-- `just install` / `just uninstall` — build and install `mtx-tui` and its
-  sidecars into `~/.local/libexec/mtx-tui`, symlinked at `~/.local/bin/mtx-tui`
+  Rust workspace (`mkvtui`, `mtx-encode`).
+- `just install` / `just uninstall` — build and install `mkvtui` and its
+  sidecars into `~/.local/libexec/mkvtui`, symlinked at `~/.local/bin/mkvtui`
   (override with `prefix=…`).
 - `just clean` / `just clean-rust` / `just clean-cpp` — remove compiled Rust,
   C++, and sanitizer build artifacts (leaves `build-config` intact).
-- `just tui [args]` — launch `mtx-tui` directly from the workspace.
+- `just tui [args]` — launch `mkvtui` directly from the workspace.
 - `just test-tui` — run Rust TUI Clippy checks and fast unit, snapshot, and
   protocol tests.
 - `just test-rust` — run Clippy and tests across all four Rust crates.
@@ -26,7 +26,7 @@ third-party license notices remain in
 
 ## Documentation
 
-- [TUI user guide](tui-rust/README.md) — running and using `mtx-tui`
+- [TUI user guide](tui-rust/README.md) — running and using `mkvtui`
 - [TUI architecture and UI design](tui-rust/ARCHITECTURE.md) — frontend
   boundaries, UI design principles, and deliberate divergences from
   MKVToolNix GUI

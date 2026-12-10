@@ -29,7 +29,7 @@ use proptest::prelude::*;
 use proptest::test_runner::TestRunner;
 use serde_json::{Map, Value, json};
 
-use mtx_tui::core::client::Client;
+use mkvtui::core::client::Client;
 
 const TAB_ONLY_KEYS: &[&str] = &[
     "destination",

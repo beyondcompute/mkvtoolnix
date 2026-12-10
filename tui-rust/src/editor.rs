@@ -324,7 +324,7 @@ fn edit_status(path: &Path) -> Result<std::process::ExitStatus, String> {
     #[cfg(unix)]
     let _sigint = {
         use std::os::unix::process::CommandExt;
-        // Restore default SIGINT inside the editor child while ignoring it in mtx-tui
+        // Restore default SIGINT inside the editor child while ignoring it in mkvtui
         // so pressing Ctrl+C to cancel waiting on `$EDITOR` never kills the TUI.
         unsafe {
             command.pre_exec(|| {

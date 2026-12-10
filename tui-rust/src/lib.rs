@@ -1,6 +1,6 @@
 //! A front-end for mkvtoolnix-core.
 //!
-//! Exposed as a library so the tests can `use mtx_tui::…` like any other
+//! Exposed as a library so the tests can `use mkvtui::…` like any other
 //! consumer. They previously pulled modules in with `#[path]` include
 //! directives, which broke the moment one module referenced another through
 //! `crate::` -- and broke silently, because the failure was a compile error in
