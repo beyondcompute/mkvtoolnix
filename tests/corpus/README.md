@@ -135,11 +135,6 @@ counts around exception edges), runs the corpus, reports line and **region**
 coverage (used for gates because it tracks short-circuit sub-expressions), and
 restores an uninstrumented build on exit (including Ctrl-C).
 
-## RPC reference
-
-See the [core RPC reference](../../doc/frontend-decoupling/protocol.md) for the
-method and parameter contract exercised by `just test-rpc`.
-
 ## Negative cases
 
 Setting `"rejects": true` in `case.json` expects a non-zero exit and compares
@@ -165,18 +160,6 @@ they compare stderr, `run.rb` filters `profiling:` noise lines.
 5. Temporarily break the tested guard or behavior and verify the case fails
    (`./tests/corpus/run.rb --only <substring>`).
 
-## Differential and interoperability checks
-
-- `just test-diff` (`rake tests:differential`) compares `mkvtoolnix-core`
-  against real Qt item models on configuration edits and drop legality
-  (excluding automatic destination fields computed by `Merge::Tab` above the
-  models). Use inputs where sorting order differs from input order and
-  selections are reversed or already have appended children.
-- `just test-interop` (`rake tests:interop`) requires an offscreen-capable Qt
-  GUI build; the core queues a job, the GUI runs it, and the core checks the
-  saved status. If a launch exits without running, check for an already-running
-  GUI instance intercepting single-instance handoff.
-
 ## Seams
 
 | Cases | Input and comparison |
@@ -186,10 +169,4 @@ they compare stderr, `run.rb` filters `profiling:` noise lines.
 | B. Defaults | Canned identification and profile to `expected.mtxcfg` |
 | C. Structure | Tree operations to `expected.mtxcfg` |
 | D. Jobs | Scripted mux progress or failure to expected log and exit status |
-
-## The RPC seam
-
-`just test-rpc` (`rake tests:rpc`) checks the driver, protocol documentation
-parity, malformed requests, notifications, and error atomicity, reporting
-optional tool skips explicitly. See the
-[core RPC reference](../../doc/frontend-decoupling/protocol.md).
+| RPC & differential | Protocol contract (`just test-rpc`, [core RPC reference](../../doc/frontend-decoupling/protocol.md)), Qt model parity (`just test-diff`), and GUI handoff (`just test-interop`) |

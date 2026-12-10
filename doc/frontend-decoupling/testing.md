@@ -5,42 +5,33 @@ Choose each check based on the claim being verified. See the
 
 ## Run the checks
 
-Most checks have matching `just` recipes (run `just` to list all tasks) and
-underlying `rake` targets:
+Most checks have `just` recipes (run `just` or see [the justfile](../../justfile)
+for the full list and underlying `rake` targets):
 
-- `just test-fork` (`rake tests:fork`) — builds the native tools and harness,
-  then runs source, identification, RPC, corpus, and Qt differential checks.
-  (Building prerequisites first avoids Rake concurrency races.)
-- `just test-tui` — runs fast TUI Clippy checks and unit, snapshot, protocol, and
-  parser/framing property tests.
-- `just test-fuzz` — builds `mkvtoolnix-core` and the Qt model differential
-  harness, then runs the slow `#[ignore]`d stateful fuzzers with
-  `-- --include-ignored` and `MTX_STRICT_TESTS=1` (`tui_fuzzer`, `core_fuzzer`,
-  `qt_differential_fuzzer`), plus `parser_properties`, `ffmpeg::proptests`, and
-  `server_lifecycle`. Fuzzer seeds are printed on each run and replayable via
-  `PROPTEST_RNG_SEED`; failing inputs persist to `*.proptest-regressions`
-  (disable with `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1`). Set `PROPTEST_CASES`
-  to scale case counts for longer runs.
-- `just test-rust` (`rake tests:tui`) — runs Clippy and fast tests across all four
-  Rust crates (slow fuzzers remain `#[ignore]`d so `just test-rust` stays fast).
-- `just test-interop` (`rake tests:interop`) — exercises the real Qt GUI job
-  handoff. Run this when changing queue persistence, ownership, or output
-  publication.
-- `just asan` (`rake tests:asan`) — builds and runs `tests:fork` under ASan +
-  UBSan (with `-fno-sanitize=vptr` so headless targets do not need
-  `ProgramRunner` RTTI) in a cached detached git worktree at
-  `.cache/sanitizers/asan`, then runs the C++-driving Rust fuzzers
-  (`core_fuzzer`, `qt_differential_fuzzer`, and
-  `tui_stage_live_core_invariants`) against those sanitizer binaries with
-  `MTXCORE_BIN`, `MTXHARNESS_BIN`, `MKVMERGE_BIN`, and `MTX_STRICT_TESTS=1`.
-- `just tsan` (`rake tests:tsan`) — runs `tests:fork` and the C++-driving Rust
-  fuzzers under TSan in `.cache/sanitizers/tsan`.
-- `just sanitizers` (`rake tests:sanitizers`) — runs ASan/UBSan followed by
-  TSan; `just sanitizers-clean` (`rake tests:sanitizers:clean`) removes both
-  worktrees. Both copy `build-config` and `config.h` from the main checkout,
-  sync uncommitted edits without disturbing the main `.o` files, and accept
-  `SANITIZER_TASKS` (default `tests:fork`), `SANITIZER_JOBS`, `SANITIZER_FUZZ`
-  (`0|1`), and `SANITIZER_FUZZ_CASES` (or `PROPTEST_CASES`).
+- **Core & corpus (`just test-fork`):** Builds prerequisites first to avoid Rake
+  concurrency races, then runs source, identification, RPC, corpus, and Qt
+  differential checks.
+- **Fast Rust suites (`just test-tui`, `just test-rust`):** Runs Clippy and
+  non-ignored unit, snapshot, protocol, and property tests (keeping slow
+  fuzzers `#[ignore]`d).
+- **Fuzzers & lifecycle stress (`just test-fuzz`):** Runs the `#[ignore]`d
+  stateful fuzzers (`tui_fuzzer`, `core_fuzzer`, `qt_differential_fuzzer`) plus
+  property and worker-lifecycle suites under `MTX_STRICT_TESTS=1`. Re-run any
+  printed seed with `PROPTEST_RNG_SEED`, adjust cases with `PROPTEST_CASES`, or
+  disable regression-file writes with `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1`.
+- **GUI job handoff (`just test-interop`):** Exercises real Qt GUI queue
+  execution; requires an offscreen-capable GUI build (check for an
+  already-running GUI instance intercepting single-instance handoff if launches
+  exit immediately). Note that it terminates the GUI via timeout rather than a
+  clean close, so checks depending on `MainWindow` shutdown hooks need a
+  different procedure.
+- **Sanitizers (`just asan`, `just tsan`, `just sanitizers`):** Run in cached
+  detached worktrees under `.cache/sanitizers/` (cleaned by
+  `just sanitizers-clean`), copying `build-config` and `config.h` and syncing
+  uncommitted edits without disturbing main `.o` files. `asan` passes
+  `-fno-sanitize=vptr` so headless targets do not need `ProgramRunner` RTTI;
+  both honor `SANITIZER_TASKS` (default `tests:fork`), `SANITIZER_JOBS`,
+  `SANITIZER_FUZZ` (`0|1`), and `SANITIZER_FUZZ_CASES` / `PROPTEST_CASES`.
 
 On macOS, the RPC suite needs a writable Qt identification cache. In a
 restricted workspace, use a disposable Foundation test home (`.qttest` satisfies
@@ -62,10 +53,6 @@ CFFIXED_USER_HOME="$qt_test_home" ruby tests/corpus/rpc.rb
 | Qt job handoff | Whether the GUI can execute a job written by the core and honor its output protections |
 | Scan lifecycle schedule replays | Deterministic `MTXCORE_TEST_SCAN_PAUSE` schedule replays and rapid measure churn against the C++ core (and under TSan) |
 | Stateful fuzzers & stress suites | Randomized core RPC + `mkvmerge` invariants, lockstep Qt model parity, TUI `Stage` render/input/hit-geometry invariants, parser/framing/ffmpeg properties, and `merge.measure` + `mtx-encode` worker lifecycle concurrency |
-
-Note that `rake tests:interop` terminates the GUI via timeout rather than a
-clean close, so checks that depend on `MainWindow` shutdown hooks need a
-different procedure.
 
 ## Ensure failures are visible
 

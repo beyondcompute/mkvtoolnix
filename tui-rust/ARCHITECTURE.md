@@ -65,11 +65,10 @@ core/client <----- session -----> app        (temporary coupling)
   shape), separate from `command` so protocol spelling stays isolated at the
   wire layer. All requests leave through `Client::ask` so field names remain
   verifiable.
-- `layout`, `app` (split into flat submodules by concern: `actions`, `dialogs`,
-  `editing`, `encoding`, `log`, `navigation`, `opening`, `saving`, `surface`,
-  `text`, `viewport`), `keys`, `mouse`, `hints`, `runtime` (`dispatch`,
-  `external`, `terminal`), `theme`, and `ui` are TUI-specific; `main.rs` is a
-  thin CLI entrypoint.
+- `layout`, `app` (split into flat submodules by concern), `keys`, `mouse`,
+  `hints`, `runtime` (terminal event loop, command dispatch, and `$EDITOR`
+  handoff), `theme`, and `ui` are TUI-specific; `main.rs` is a thin CLI
+  entrypoint.
 - `core/client` owns transport mechanics, not application state.
 - `session` currently executes commands and mutates `App` directly, which is
   the main remaining coupling before a second Rust frontend can share it.

@@ -16,4 +16,4 @@ The saved configurations and generated media from that run live in
 `../gui-check-runs/` (git-ignored because they contain machine-specific paths
 and generated fixtures). `../gui-check-runs/add-path/` holds the two older
 configurations used for the
-[real GUI naming comparison](../../../doc/frontend-decoupling/README.md#the-real-gui-comparison).
+[real GUI naming comparison](../../../doc/frontend-decoupling/learnings.md#3-establish-a-known-good-reference-early).

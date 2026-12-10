@@ -39,10 +39,11 @@ probes the terminal background color with a short timeout, falls back to
 ## Reading the table
 
 ```text
- cp   type     codec        def frc lang detail       tags name
-⋮ ✓ ♪ audio    AC-3          D┃  ┃ en  5.1 48k         2  Surround
-⋮ ✓ ♪²  ↳audio AC-3           ┃  ┃ en  stereo             Commentary
-  ✓ § chapters                          34 entries
+ cp   type     codec       detail     def frc lang name
+⋮ ✓ ♪ audio    AC-3        5.1 48k      D     en ┃Surround
+⋮ ✓ ♪²  ↳audio AC-3        stereo             en
+⋮ ✓ ¶ subs     SubRip/SRT                ┃ F┃ de ┃Forced
+  ✓ § chapters             12 entries
 ```
 
 | Symbol | Meaning |

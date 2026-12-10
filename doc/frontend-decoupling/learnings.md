@@ -59,20 +59,17 @@ behavioral expectations in a form independent of any frontend.
 
 ## 5. Duplication is safe when drift is detected
 
-Deduplicating code across an ownership boundary is counterproductive: upstream
-owns the Qt item models, while this fork owns the headless mirrors. Extracting
-shared helpers into upstream files would cause merge conflicts on every rebase
-while still requiring manual porting of behavior changes. Keeping deliberate
-mirror copies — each citing the model function it mirrors and checked by
-`tests/corpus/differential.rb` — keeps merges clean and catches drift. See
+Deduplicating code across an ownership boundary is counterproductive: keeping
+deliberate mirror copies — each citing the upstream model function it mirrors
+and checked by `tests/corpus/differential.rb` — prevents merge conflicts on
+rebases while catching drift automatically. See
 [ownership decisions](README.md#ownership-and-shared-policy).
 
 ## 6. A green test is a claim that needs testing
 
-Four of six deliberate sabotages initially passed: two fixtures tested nothing
-at all, and one ID normalizer made a track reordering compare equal. Coverage
-counts show that a line ran, not that an assertion checked its effect; break
-the implementation intentionally to verify a test notices. See
+Four of six deliberate sabotages initially passed because two fixtures tested
+nothing and one normalizer erased track ordering. Break the implementation
+intentionally to confirm a test notices; see
 [ensure failures are visible](testing.md#ensure-failures-are-visible).
 
 ## 7. Ownership decides what is observable
@@ -158,14 +155,17 @@ A cross-layer audit of `mkvtoolnix-core`, `mtx-encode`, and `mkvtui` exposed
 three recurring failure modes where both halves looked right locally and broke
 at the seam:
 
-- **Child-process working directory (`scratch`).** `mkvtoolnix-core` and
-  `mtx-encode` run inside a disposable per-session `scratch` directory removed
-  on exit, while `mkvtui` stays in the user's working directory. Relative paths
-  from Open/Save/Destination prompts, cover art, encoded `.mka` outputs,
-  `$TMPDIR`, or empty/relative `ToPreviousDirectory`/`ToFixedDirectory` settings
-  resolved inside `scratch` and vanished on quit. Absolutize paths on the
-  frontend ([`paths::absolutize`](../../tui-rust/src/paths.rs)) and reject
-  non-absolute output directories in
+- **Child-process working directory (`scratch`).** `mtx-encode` still runs inside
+  a disposable per-session `scratch` directory removed on exit, while
+  `mkvtui` stays in the user’s working directory (and `mkvtoolnix-core` runs in
+  the caller’s working directory so relative paths in `.mtxcfg` files resolve,
+  falling back to `scratch` only if reading the current directory fails).
+  Relative paths passed to Open/Save/Destination prompts, cover art, encoded
+  `.mka` outputs, or empty/relative `ToPreviousDirectory`/`ToFixedDirectory`
+  settings previously resolved inside `scratch` or diverged across processes.
+  Absolutize user paths on the frontend
+  ([`paths::absolutize`](../../tui-rust/src/paths.rs)) and reject non-absolute
+  output directories in
   [`computeDestination`](../../src/mkvtoolnix-core/destination.cpp).
 - **Immutable identity over presentation order.** `merge.moveTracks` reorders
   `state.tracks` without changing source container stream indices; deriving

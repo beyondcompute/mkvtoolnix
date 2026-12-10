@@ -1,4 +1,32 @@
-<!-- TODO: Add fork overview / rewrite introduction -->
+# MKVToolNix Core & mkvtui
+
+An MKVToolNix fork that decouples merge configuration, defaults, undo, and
+muxing from the Qt GUI into a headless JSON-RPC core (`mkvtoolnix-core`, C++)
+alongside an `ffmpeg` audio re-encoding sidecar (`mtx-encode`, Rust) and
+`mkvtui` as its first terminal frontend (Rust).
+
+Key architectural choices and additions:
+
+- **Headless core (`mkvtoolnix-core`, C++):** Exposes project state, defaults,
+  Undo, validation, and muxing over JSON-RPC 2.0 while keeping upstream
+  `src/mkvtoolnix-gui/` untouched for clean rebases (currently synced to
+  upstream `v104.0`, verified against real Qt models via differential tests and
+  fuzzing).
+- **Thin terminal frontend (`mkvtui`, Rust):** Synchronous TUI client with no
+  merge logic of its own, designed to serve as a behavioral reference for future
+  graphical or web frontends (dark/light/plain themes, mouse and keyboard,
+  `$EDITOR` chapter/tag/track editing).
+- **Audio re-encoding sidecar (`mtx-encode`, Rust + `ffmpeg`):** Separate
+  process so `mkvtoolnix-core` keeps strictly upstream MKVToolNix semantics,
+  frontends share one `ffmpeg` layer, and saved `.mtxcfg` files remain
+  compatible with MKVToolNix GUI.
+- **Safety and workflow additions:** Staged mux publication with overwrite
+  protection (shared with GUI job handoff), explicit foreground recovery for
+  incomplete inputs, background per-track size measurement (skipping unnecessary
+  Adler-32 hashing), cover-art management, and text subtitle extraction.
+- **Upstream tools preserved:** `mkvmerge`, `mkvextract`, `mkvinfo`,
+  `mkvpropedit`, and the Qt GUI remain intact, with minimal additive hooks
+  (such as identification schema v21 for video bit depth and tag entries).
 
 ## Quick start (`just`)
 
@@ -28,20 +56,12 @@ third-party license notices remain in
 
 - [TUI user guide](tui-rust/README.md) — running and using `mkvtui`
 - [TUI theme gallery](https://beyondcompute.github.io/mkvtoolnix/theme-gallery/) —
-  interactive Dark, Light and Plain theme previews (or generate locally with
+  interactive Dark, Light, and Plain theme previews (or generate locally with
   `just tui-gallery --open`)
-- [TUI architecture and UI design](tui-rust/ARCHITECTURE.md) — frontend
-  boundaries, UI design principles, and deliberate divergences from
-  MKVToolNix GUI
-- [Encoder sidecar](encode-rust/README.md) — `mtx-encode` (`ffmpeg` wrapper)
-- [Frontend decoupling overview](doc/frontend-decoupling/README.md) —
-  architecture and implementation sequence
-- [Design decisions](doc/frontend-decoupling/decisions.md) — mux output
-  staging, per-track size measurement, and audio re-encoding
-- [Core RPC reference](doc/frontend-decoupling/protocol.md) and
-  [Encoder RPC reference](doc/frontend-decoupling/encode-protocol.md) —
-  JSON-RPC wire contracts
-- [Testing strategy](doc/frontend-decoupling/testing.md) and
-  [Learnings](doc/frontend-decoupling/learnings.md)
-- [Candidate upstream patches](UPSTREAM.md)
-- [Original MKVToolNix README](README.upstream.md)
+- [Frontend decoupling & engineering docs](doc/frontend-decoupling/README.md) —
+  architecture, TUI boundaries, RPC contracts, design decisions, encoder sidecar,
+  testing strategy, and learnings
+- [Candidate upstream patches](UPSTREAM.md) — self-contained upstream fixes and
+  seams
+- [Original MKVToolNix README](README.upstream.md) — upstream build
+  prerequisites and license notices
