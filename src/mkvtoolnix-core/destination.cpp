@@ -10,6 +10,7 @@
 #include "mkvtoolnix-gui/merge/track.h"
 #include "mkvtoolnix-gui/util/file.h"
 #include "mkvtoolnix-gui/util/settings.h"
+#include "mkvtoolnix-gui/util/string.h"
 
 namespace mtx::gui::Core {
 
@@ -25,6 +26,15 @@ destinationKey(QString const &path) {
 #else
   return clean;
 #endif
+}
+
+bool
+hasWebmAdditionalOption(Merge::MuxConfig const &config) {
+  if (config.m_additionalOptions.trimmed().isEmpty())
+    return false;
+
+  auto tokens = Util::unescapeSplit(config.m_additionalOptions, Util::EscapeShellUnix);
+  return tokens.contains(Q("-w")) || tokens.contains(Q("--webm"));
 }
 
 }
@@ -60,7 +70,9 @@ DestinationEnv::defaults() {
 
 bool
 effectiveWebmMode(Merge::MuxConfig const &config) {
-  return config.m_webmMode || is_webm_file_name(to_utf8(config.m_destination));
+  return config.m_webmMode
+      || hasWebmAdditionalOption(config)
+      || is_webm_file_name(to_utf8(config.m_destination));
 }
 
 QString
@@ -83,8 +95,8 @@ suggestOutputFileNameExtension(Merge::MuxConfig const &config) {
       hasAudio = true;
   }
 
-  return config.m_webmMode ? Q("webm")
-       : hasStereoscopy    ? Q("mk3d")
+  return (config.m_webmMode || hasWebmAdditionalOption(config)) ? Q("webm")
+       : hasStereoscopy                                       ? Q("mk3d")
        : hasVideo          ? Q("mkv")
        : hasAudio          ? Q("mka")
        : hasTracks         ? Q("mks")

@@ -609,11 +609,20 @@ fn assert_state_invariants(
 
     // 0. Core's own `MuxConfig::findErrorInStructure()` must NEVER fail.
     let valid_ok = validation["ok"].as_bool().unwrap_or(false);
+    let webm = snap.state["global"]["effectiveWebm"]
+        .as_bool()
+        .unwrap_or_else(|| snap.state["global"]["webm"].as_bool().unwrap_or(false));
+    let has_copied_attachment = tracks.iter().any(|t| {
+        t["type"].as_str() == Some("attachment") && t["copy"].as_bool() == Some(true)
+    });
     if !valid_ok {
         let err = validation["error"].as_str().unwrap_or("");
         prop_assert!(
-            dest.is_empty() && err.contains("destination file name"),
-            "{context}: merge.validate reported structural/unexpected error (dest={dest:?}): {err}"
+            (dest.is_empty() && err.contains("destination file name"))
+                || (webm
+                    && has_copied_attachment
+                    && err.contains("WebM does not support attachments")),
+            "{context}: merge.validate reported structural/unexpected error (dest={dest:?}, webm={webm}, has_copied_attachment={has_copied_attachment}): {err}"
         );
     }
 
@@ -1797,15 +1806,19 @@ fn apply_action(
                 json!({"kind": "copy", "track": t1["id"], "copy": copy}),
             ];
             let mut any_gen_cover = is_generated_cover(t1);
+            let mut any_webm_enable_att =
+                webm && *copy && t1["type"].as_str() == Some("attachment");
             if tracks.len() > 1 {
                 let t2 = &tracks[*b % tracks.len()];
                 if t2["id"] != t1["id"] {
                     any_gen_cover |= is_generated_cover(t2);
+                    any_webm_enable_att |=
+                        webm && !*copy && t2["type"].as_str() == Some("attachment");
                     edits.push(json!({"kind": "copy", "track": t2["id"], "copy": !copy}));
                 }
             }
             let res = client.call("merge.editTracks", json!({"edits": edits}));
-            if any_gen_cover {
+            if any_gen_cover || any_webm_enable_att {
                 prop_assert!(matches!(res, Err(CallError::Rpc(_))));
                 stats.refused_atomic += 1;
                 return Ok(EditOutcome::NoChange);
@@ -1828,7 +1841,10 @@ fn apply_action(
                 json!({"tracks": ids, "copy": copy})
             };
             let res = client.call("merge.setCopy", params);
-            if chosen.iter().any(|t| is_generated_cover(t)) {
+            if chosen.iter().any(|t| {
+                is_generated_cover(t)
+                    || (webm && *copy && t["type"].as_str() == Some("attachment"))
+            }) {
                 prop_assert!(matches!(res, Err(CallError::Rpc(_))));
                 stats.refused_atomic += 1;
                 return Ok(EditOutcome::NoChange);
@@ -2043,8 +2059,23 @@ fn apply_action(
             })
         }
         ApplyCoverArt(mode) => {
-            let catalog: CoverCatalog = client
-                .ask(wire::CoverArtContext {})
+            let catalog_res = client.ask(wire::CoverArtContext {});
+            if webm {
+                prop_assert!(
+                    matches!(catalog_res, Err(CallError::Rpc(_))),
+                    "WebM mode must refuse coverArt context, got {catalog_res:?}"
+                );
+                let preview_res = client.ask(PreviewCoverArt {
+                    choices: [None, None, None, None],
+                });
+                prop_assert!(
+                    matches!(preview_res, Err(CallError::Rpc(_))),
+                    "WebM mode must refuse previewCoverArt, got {preview_res:?}"
+                );
+                stats.refused_atomic += 1;
+                return Ok(EditOutcome::NoChange);
+            }
+            let catalog: CoverCatalog = catalog_res
                 .map_err(|e| TestCaseError::fail(format!("merge.coverArt failed: {e}")))?;
             let existing_img = catalog
                 .images
@@ -2095,18 +2126,10 @@ fn apply_action(
                 ],
                 _ => [None, None, None, None],
             };
-            let preview_res = client.ask(PreviewCoverArt {
-                choices: choices.clone(),
-            });
-            if webm {
-                prop_assert!(
-                    matches!(preview_res, Err(CallError::Rpc(_))),
-                    "WebM mode must refuse previewCoverArt, got {preview_res:?}"
-                );
-                stats.refused_atomic += 1;
-                return Ok(EditOutcome::NoChange);
-            }
-            let plan = preview_res
+            let plan = client
+                .ask(PreviewCoverArt {
+                    choices: choices.clone(),
+                })
                 .map_err(|e| TestCaseError::fail(format!("previewCoverArt failed: {e}")))?;
             client
                 .ask(wire::ApplyCoverArt {

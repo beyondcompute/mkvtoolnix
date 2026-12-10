@@ -2,6 +2,8 @@
 # Delegates to upstream Rakefile, the Rust Cargo workspace, and model checkers
 # without cluttering upstream's build definitions.
 
+default_prefix := home_directory() / ".local"
+
 _default:
     @just --list --unsorted
 
@@ -81,11 +83,16 @@ configure-mac *args:
 
 # Build release bundle and install mkvtui + sidecars into <prefix>/libexec/mkvtui (symlink in <prefix>/bin)
 [group('build')]
-install prefix="$HOME/.local": build-core
+[positional-arguments]
+install prefix=default_prefix: build-core
     #!/usr/bin/env bash
     set -euo pipefail
+    prefix="$1"
+    if [[ -z "$prefix" || "$prefix" =~ ^/+$ ]]; then
+        echo "Refusing unsafe install prefix: '${prefix}'" >&2
+        exit 1
+    fi
     cargo build --release
-    prefix="{{prefix}}"
     libexec="${prefix}/libexec/mkvtui"
     bindir="${prefix}/bin"
     mkdir -p "$libexec" "$bindir"
@@ -106,10 +113,15 @@ install prefix="$HOME/.local": build-core
 
 # Remove installed mkvtui symlink and <prefix>/libexec/mkvtui bundle
 [group('build')]
-uninstall prefix="$HOME/.local":
+[positional-arguments]
+uninstall prefix=default_prefix:
     #!/usr/bin/env bash
     set -euo pipefail
-    prefix="{{prefix}}"
+    prefix="$1"
+    if [[ -z "$prefix" || "$prefix" =~ ^/+$ ]]; then
+        echo "Refusing unsafe uninstall prefix: '${prefix}'" >&2
+        exit 1
+    fi
     rm -f "${prefix}/bin/mkvtui"
     rm -rf "${prefix}/libexec/mkvtui"
     echo "Removed ${prefix}/bin/mkvtui and ${prefix}/libexec/mkvtui"
@@ -134,12 +146,18 @@ clean: clean-rust clean-cpp sanitizers-clean
 [group('tui')]
 [positional-arguments]
 tui *args:
-    cargo run -p mkvtui -- "$@"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ "${1-}" == "--" ]]; then
+        shift
+    fi
+    exec cargo run -p mkvtui -- "$@"
 
 # Render a headless sample TUI frame without starting the core
 [group('tui')]
+[positional-arguments]
 tui-preview size="100x24" theme="dark":
-    cargo run -q -p mkvtui -- --preview --size {{size}} --theme {{theme}}
+    cargo run -q -p mkvtui -- --preview --size "$1" --theme "$2"
 
 # Print detected terminal theme mode and detection source
 [group('tui')]
@@ -257,5 +275,6 @@ coverage:
 
 # List upstream/all Rake tasks without 80-column truncation
 [group('verify')]
+[positional-arguments]
 rake-list pattern="":
-    COLUMNS=200 rake -T {{pattern}}
+    COLUMNS=200 rake -T"$1"

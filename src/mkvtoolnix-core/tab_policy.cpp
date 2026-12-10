@@ -2,6 +2,7 @@
 
 #include "common/list_utils.h"
 #include "common/qt.h"
+#include "mkvtoolnix-core/destination.h"
 #include "mkvtoolnix-core/tab_policy.h"
 #include "mkvtoolnix-gui/util/file.h"
 #include "common/strings/formatting.h"
@@ -31,6 +32,26 @@ setTitleMaybe(Merge::MuxConfig &config,
     return;
 
   config.m_title = title;
+}
+
+bool
+hasCopiedAttachments(Merge::MuxConfig const &config) {
+  for (auto const &attachment : config.m_attachments)
+    if (attachment->m_copy)
+      return true;
+
+  for (auto const &file : config.m_files) {
+    for (auto const &attached : file->m_attachedFiles)
+      if (attached->m_muxThis)
+        return true;
+
+    for (auto const &appended : file->m_appendedFiles)
+      for (auto const &attached : appended->m_attachedFiles)
+        if (attached->m_muxThis)
+          return true;
+  }
+
+  return false;
 }
 
 }
@@ -134,6 +155,9 @@ checkReadyToMux(Merge::MuxConfig const &config) {
 
   if (destination != Util::removeInvalidPathCharacters(destination))
     return QY("The destination file name is invalid and must be fixed before you can start multiplexing or add a job to the job queue.");
+
+  if (effectiveWebmMode(config) && hasCopiedAttachments(config))
+    return QY("WebM does not support attachments. Uncheck or remove all attachments before multiplexing.");
 
   return {};
 }

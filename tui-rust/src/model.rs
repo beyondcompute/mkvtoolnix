@@ -66,9 +66,74 @@ pub struct Global {
     pub split_mode: String,
     #[serde(rename = "stop-after-video-ends", default)]
     pub stop_after_video_ends: bool,
+    #[serde(rename = "additional-options", default)]
+    pub additional_options: String,
     /// External chapter file path overriding source file chapters, or empty when unset.
     #[serde(default)]
     pub chapters: String,
+}
+
+fn shell_tokens(input: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_token = false;
+    let mut quote: Option<char> = None;
+    let mut chars = input.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some('\'') => {
+                if ch == '\'' {
+                    quote = None;
+                } else {
+                    current.push(ch);
+                }
+            }
+            Some('"') => {
+                if ch == '"' {
+                    quote = None;
+                } else if ch == '\\' {
+                    if let Some(&next) = chars.peek() {
+                        if matches!(next, '"' | '\\' | '$' | '`') {
+                            current.push(chars.next().unwrap());
+                        } else {
+                            current.push(ch);
+                        }
+                    } else {
+                        current.push(ch);
+                    }
+                } else {
+                    current.push(ch);
+                }
+            }
+            Some(_) => {}
+            None => {
+                if ch.is_whitespace() {
+                    if in_token {
+                        tokens.push(std::mem::take(&mut current));
+                        in_token = false;
+                    }
+                } else if ch == '\'' || ch == '"' {
+                    quote = Some(ch);
+                    in_token = true;
+                } else if ch == '\\' {
+                    in_token = true;
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                    }
+                } else {
+                    in_token = true;
+                    current.push(ch);
+                }
+            }
+        }
+    }
+
+    if in_token {
+        tokens.push(current);
+    }
+
+    tokens
 }
 
 impl Global {
@@ -84,6 +149,9 @@ impl Global {
         self.stop_after_video_ends
             || (self.splitting
                 && matches!(self.split_mode.as_str(), "parts" | "parts-frames" | "none"))
+            || shell_tokens(&self.additional_options)
+                .iter()
+                .any(|tok| tok == "--stop-after-video-ends")
     }
 }
 
@@ -2447,5 +2515,41 @@ mod tests {
         assert_eq!(state.tracks[0].extractable_subtitle_extension(&state.files), None);
         assert_eq!(state.tracks[1].extractable_subtitle_extension(&state.files), Some("ssa"));
         assert_eq!(state.tracks[2].extractable_subtitle_extension(&state.files), Some("ass"));
+    }
+
+    #[test]
+    fn additional_options_stop_after_video_ends_suppresses_output_projection() {
+        let base_json = |additional_options: &str| {
+            format!(
+                r#"{{"global":{{"additional-options":{additional_options}}},
+                    "files":[{{"id":"f0","fileName":"/x/a.mkv"}}],
+                    "tracks":[{{"id":"t0","type":"audio","file":"f0","copy":true,"properties":{{"tag_number_of_bytes":"1920000"}}}}]}}"#
+            )
+        };
+
+        for discarding in [
+            r#""--stop-after-video-ends""#,
+            r#""--clusters-in-meta-seek \"--stop-after-video-ends\"""#,
+            r#""'--stop-after-video-ends'""#,
+        ] {
+            let s: State = serde_json::from_str(&base_json(discarding)).unwrap();
+            assert!(
+                s.global.discards_footage(),
+                "expected discards_footage for {discarding}"
+            );
+            assert_eq!(s.projection(), Projection::Unknown);
+        }
+
+        for non_discarding in [
+            r#""--clusters-in-meta-seek""#,
+            r#""--title --stop-after-video-ends-not""#,
+        ] {
+            let s: State = serde_json::from_str(&base_json(non_discarding)).unwrap();
+            assert!(
+                !s.global.discards_footage(),
+                "did not expect discards_footage for {non_discarding}"
+            );
+            assert!(matches!(s.projection(), Projection::Whole { .. }));
+        }
     }
 }

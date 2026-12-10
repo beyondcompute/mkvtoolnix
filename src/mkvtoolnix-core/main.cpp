@@ -425,6 +425,17 @@ main(int argc,
         return 2;
       }
 
+      if (Core::effectiveWebmMode(*config)) {
+        std::fprintf(stderr, "error: WebM does not support attachments\n");
+        return 1;
+      }
+
+      QFileInfo info{args[4]};
+      if (!info.isFile() || !info.isReadable() || (info.size() <= 0)) {
+        std::fprintf(stderr, "error: cannot attach %s\n", to_utf8(args[4]).c_str());
+        return 1;
+      }
+
       auto alwaysAdd  = (args.size() >= 6) && (args[5] == Q("force"));
       auto admission  = Core::prepareAttachment(*config, args[4], alwaysAdd);
 
@@ -463,6 +474,11 @@ main(int argc,
     if (command == Q("muxthis")) {
       if (args.size() < 6) {
         std::fprintf(stderr, "error: muxthis needs an output file, a track and yes|no\n");
+        return 2;
+      }
+
+      if ((args[5] != Q("yes")) && (args[5] != Q("no"))) {
+        std::fprintf(stderr, "error: muxthis value must be yes or no\n");
         return 2;
       }
 

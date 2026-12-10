@@ -12,6 +12,7 @@
 #include "common/qt.h"
 #include "mkvtoolnix-core/file_extent.h"
 #include "mkvtoolnix-core/mux_runner.h"
+#include "mkvtoolnix-core/tab_policy.h"
 #include "mkvtoolnix-gui/merge/mux_output.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/util/command_line_options.h"
@@ -174,6 +175,11 @@ runMux(Merge::MuxConfig const &config,
     if (callbacks.line)
       callbacks.line(message, warning ? 'w' : 'e');
   };
+
+  if (auto readinessError = checkReadyToMux(config); readinessError) {
+    report(*readinessError, false);
+    return outcome;
+  }
 
   auto inputs = incompleteInputs(config);
   if (!allowIncomplete && !inputs.isEmpty()) {

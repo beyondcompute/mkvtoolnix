@@ -619,12 +619,15 @@ stateObject(Session const &session,
   }
   for (auto const &attachment : config.m_attachments) {
     auto id = attachmentId(*attachment);
-    tracks << QJsonObject{{Q("id"), id},
-                          {Q("type"), Q("attachment")}, {Q("codec"), attachment->m_MIMEType},
-                          {Q("name"), attachment->outputName()}, {Q("originalName"), attachment->m_name},
-                          {Q("copy"), attachment->m_copy},
-                          {Q("bytes"), QFileInfo{attachment->m_fileName}.size()},
-                          {Q("path"), attachment->m_fileName}};
+    QJsonObject entry{{Q("id"), id},
+                      {Q("type"), Q("attachment")}, {Q("codec"), attachment->m_MIMEType},
+                      {Q("name"), attachment->outputName()}, {Q("originalName"), attachment->m_name},
+                      {Q("copy"), attachment->m_copy},
+                      {Q("path"), attachment->m_fileName}};
+    QFileInfo info{attachment->m_fileName};
+    if (info.isFile())
+      entry[Q("bytes")] = info.size();
+    tracks << entry;
     if (!attachment->m_smallCoverData.isEmpty())
       tracks << smallAttachment(id, attachment->outputName(), attachment->m_MIMEType,
                                 attachment->m_smallCoverData, attachment->m_copy);
@@ -669,6 +672,14 @@ errorObject(RpcError code,
   error[Q("code")]    = static_cast<int>(code);
   error[Q("message")] = message;
   return error;
+}
+
+bool
+isAttachmentRow(EditableRow const &row) {
+  if (std::holds_alternative<qsizetype>(row))
+    return true;
+  auto const *track = std::get<Merge::Track *>(row);
+  return track && track->isAttachment();
 }
 
 void
@@ -1704,8 +1715,11 @@ Server::dispatch(Rpc::Request const &request) {
     return DispatchResult::ok(result);
   }
 
-  if (std::holds_alternative<Rpc::CoverArtContext>(request))
+  if (std::holds_alternative<Rpc::CoverArtContext>(request)) {
+    if (effectiveWebmMode(*m_session.config))
+      return DispatchResult::error(RpcError::InvalidParams, Q("Cover art requires a Matroska project"));
     return DispatchResult::ok(coverArtContext(m_session));
+  }
 
   if (auto const *command = std::get_if<Rpc::AddAttachments>(&request)) {
     if (effectiveWebmMode(*m_session.config))
@@ -1995,11 +2009,14 @@ Server::dispatch(Rpc::Request const &request) {
   }
 
   if (auto const *command = std::get_if<Rpc::SetCopy>(&request)) {
+    auto const webm = effectiveWebmMode(*m_session.config);
     QList<EditableRow> tracks;
     for (auto const &id : command->tracks) {
       auto row = findEditableRow(m_session, id);
       if (!row)
         return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
+      if (command->copy && webm && isAttachmentRow(*row))
+        return DispatchResult::error(RpcError::InvalidParams, Q("WebM does not support attachments"));
       tracks << *row;
     }
 
@@ -2099,7 +2116,7 @@ Server::dispatch(Rpc::Request const &request) {
     if (!applied)
       return DispatchResult::error(RpcError::InvalidParams, error);
 
-    if ((key == Q("webm")) || (key == Q("title")))
+    if ((key == Q("webm")) || (key == Q("title")) || (key == Q("additional-options")))
       refreshDestination(*m_session.config);
 
     // Recorded, which globals were not originally. `continues` for the same
@@ -2223,13 +2240,17 @@ Server::dispatch(Rpc::Request const &request) {
   }
 
   if (auto const *command = std::get_if<Rpc::EditTracks>(&request)) {
-    auto &config = *m_session.config;
+    auto &config    = *m_session.config;
+    auto const webm = effectiveWebmMode(config);
     QList<TrackPropertyEdit> properties;
     QList<EditableRow> rows;
     for (auto const &edit : command->edits) {
       auto row = findEditableRow(m_session, edit.track);
       if (!row)
         return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(edit.track));
+
+      if (auto copy = std::get_if<Rpc::TrackEdit::Copy>(&edit.change); copy && copy->copy && webm && isAttachmentRow(*row))
+        return DispatchResult::error(RpcError::InvalidParams, Q("WebM does not support attachments"));
 
       rows << *row;
       if (auto property = std::get_if<Rpc::TrackEdit::Property>(&edit.change))
@@ -2342,6 +2363,8 @@ Server::dispatch(Rpc::Request const &request) {
   }
 
   if (auto const *command = std::get_if<Rpc::Run>(&request)) {
+    if (auto readinessError = checkReadyToMux(*m_session.config); readinessError)
+      return DispatchResult::error(RpcError::InvalidParams, *readinessError);
     auto overwrite = command->overwrite;
     auto allowIncomplete = command->allowIncomplete;
     auto inputCheck = inspectMuxInputs(*m_session.config);

@@ -5753,6 +5753,114 @@ scenario "merge.extractSubtitle handles legacy S_ASS codec id" do |c, tmp_dir|
   expect(File.read(out_ass).include?("Legacy ASS"), "extracted ASS missing dialogue")
 end
 
+scenario "additional-options -w/--webm, WebM attachment/coverArt/run guards, missing attachment bytes, and CLI validation" do |c, tmp_dir|
+  wav = write_wav(File.join(tmp_dir, "tone.wav"), 4_800)
+  emb_png = write_png(File.join(tmp_dir, "emb.png"), 2, 2, [ 10, 20, 30 ])
+  ext_png = write_png(File.join(tmp_dir, "ext.png"), 2, 2, [ 40, 50, 60 ])
+  src_mkv = File.join(tmp_dir, "with_att.mkv")
+  expect(system(MKVMERGE, "-q", "-o", src_mkv, "--attach-file", emb_png, wav), "failed to build src_mkv with attachment")
+
+  # 1. -w / --webm in additional-options drives effectiveWebm and auto-destination extension (and reverts cleanly).
+  st = c.result("merge.new", "paths" => [ wav ])
+  expect(st["global"]["effectiveWebm"] == false, "expected non-WebM initially")
+  expect(st["global"]["destination"].end_with?(".mka"), "expected .mka auto destination, got #{st['global']['destination'].inspect}")
+
+  st_long = c.result("merge.set", "key" => "additional-options", "value" => "--webm")["state"]
+  expect(st_long["global"]["effectiveWebm"] == true, "expected --webm to enable effectiveWebm")
+  expect(st_long["global"]["destination"].end_with?(".webm"), "expected .webm auto destination for --webm, got #{st_long['global']['destination'].inspect}")
+
+  st_cleared = c.result("merge.set", "key" => "additional-options", "value" => "")["state"]
+  expect(st_cleared["global"]["effectiveWebm"] == false, "expected clearing --webm to disable effectiveWebm")
+  expect(st_cleared["global"]["destination"].end_with?(".mka"), "clearing --webm must revert auto destination from .webm, got #{st_cleared['global']['destination'].inspect}")
+
+  st_short = c.result("merge.set", "key" => "additional-options", "value" => "-w")["state"]
+  expect(st_short["global"]["effectiveWebm"] == true, "expected -w to enable effectiveWebm")
+  expect(st_short["global"]["destination"].end_with?(".webm"), "expected .webm auto destination for -w, got #{st_short['global']['destination'].inspect}")
+
+  # 2. Pre-existing embedded + external attachments blocked in WebM mode until unchecked; coverArt and re-enabling refused.
+  st = c.result("merge.new", "paths" => [ src_mkv ])
+  st = c.result("merge.addAttachments", "paths" => [ ext_png ])
+  audio = st["tracks"].find { |t| t["type"] == "audio" }
+  emb_att = st["tracks"].find { |t| t["type"] == "attachment" && t["file"] }
+  ext_att = st["tracks"].find { |t| t["type"] == "attachment" && t["file"].nil? }
+  expect(audio && emb_att && ext_att, "expected audio, embedded attachment, and external attachment: #{st['tracks'].inspect}")
+  expect(ext_att["bytes"] == File.size(ext_png), "expected external attachment bytes=#{File.size(ext_png)}, got #{ext_att.inspect}")
+  expect(c.result("merge.validate")["ok"] == true, "Matroska project with attachments should validate")
+
+  c.result("merge.set", "key" => "additional-options", "value" => "--webm")
+  val_webm = c.result("merge.validate")
+  expect(val_webm["ok"] == false && val_webm["error"].to_s.include?("WebM does not support attachments"),
+         "expected WebM validate failure for attachments, got #{val_webm.inspect}")
+
+  run_err = c.call("merge.run")["error"]
+  expect(run_err && run_err["code"] == -32602 && run_err["message"].include?("WebM does not support attachments"),
+         "expected WebM merge.run RPC refusal, got #{run_err.inspect}")
+
+  cover_err = c.call("merge.coverArt")["error"]
+  expect(cover_err && cover_err["code"] == -32602 && cover_err["message"].include?("Matroska"),
+         "expected WebM merge.coverArt RPC refusal, got #{cover_err.inspect}")
+
+  # Unchecking attachments is allowed in WebM mode and restores merge.validate ok: true.
+  c.result("merge.setCopy", "tracks" => [ emb_att["id"], ext_att["id"] ], "copy" => false)
+  expect(c.result("merge.validate")["ok"] == true, "WebM project with all attachments unchecked should validate")
+
+  # Re-enabling an attachment in WebM mode via setCopy or editTracks is atomically refused.
+  [ emb_att["id"], ext_att["id"] ].each do |att_id|
+    err = c.call("merge.setCopy", "track" => att_id, "copy" => true)["error"]
+    expect(err && err["code"] == -32602 && err["message"].include?("WebM does not support attachments"),
+           "expected setCopy(true) refusal on #{att_id} in WebM mode, got #{err.inspect}")
+  end
+
+  batch_err = c.call("merge.editTracks", "edits" => [
+    { "kind" => "property", "track" => audio["id"], "key" => "name", "value" => "MustNotCommit" },
+    { "kind" => "copy", "track" => ext_att["id"], "copy" => true }
+  ])["error"]
+  expect(batch_err && batch_err["code"] == -32602 && batch_err["message"].include?("WebM does not support attachments"),
+         "expected atomic editTracks refusal in WebM mode, got #{batch_err.inspect}")
+  after_batch = c.result("merge.state")["tracks"].find { |t| t["id"] == audio["id"] }
+  expect(after_batch["name"] != "MustNotCommit", "editTracks partially committed track name before WebM refusal")
+
+  # Destination-inferred WebM (.webm extension) also refuses coverArt and setCopy(true) on attachments.
+  c.result("merge.set", "key" => "additional-options", "value" => "")
+  c.result("merge.set", "key" => "destination", "value" => File.join(tmp_dir, "by_ext.webm"))
+  expect(c.call("merge.coverArt")["error"]["code"] == -32602, "expected .webm destination to refuse coverArt")
+  expect(c.call("merge.setCopy", "track" => ext_att["id"], "copy" => true)["error"]["code"] == -32602,
+         "expected .webm destination to refuse setCopy(true) on attachment")
+
+  # 3. Missing external attachment omits `bytes` instead of reporting 0.
+  c.result("merge.set", "key" => "destination", "value" => File.join(tmp_dir, "plain.mkv"))
+  c.result("merge.setCopy", "track" => ext_att["id"], "copy" => true)
+  proj = File.join(tmp_dir, "missing_att.mtxcfg")
+  c.result("merge.save", "path" => proj)
+  File.delete(ext_png)
+  reopened = c.result("merge.open", "path" => proj)
+  missing_row = reopened["tracks"].find { |t| t["type"] == "attachment" && t["file"].nil? }
+  expect(missing_row && !missing_row.key?("bytes"), "missing external attachment must omit bytes, got #{missing_row.inspect}")
+
+  # 4. CLI attach and muxthis validation.
+  webm_proj = File.join(tmp_dir, "cli_webm.mtxcfg")
+  c.result("merge.set", "key" => "webm", "value" => true)
+  c.result("merge.save", "path" => webm_proj)
+  _, err_w, status_w = Open3.capture3(CORE, "attach", webm_proj, File.join(tmp_dir, "out_w.mtxcfg"), emb_png)
+  expect(!status_w.success? && err_w.include?("WebM"), "CLI attach should refuse WebM config: #{status_w.inspect} #{err_w.inspect}")
+
+  mkv_proj = File.join(tmp_dir, "cli_mkv.mtxcfg")
+  c.result("merge.set", "key" => "webm", "value" => false)
+  c.result("merge.set", "key" => "destination", "value" => File.join(tmp_dir, "cli_out.mkv"))
+  c.result("merge.save", "path" => mkv_proj)
+
+  _, err_m, status_m = Open3.capture3(CORE, "attach", mkv_proj, File.join(tmp_dir, "out_m.mtxcfg"), File.join(tmp_dir, "no_such_file.png"))
+  expect(!status_m.success? && err_m.include?("cannot attach"), "CLI attach should refuse missing file: #{status_m.inspect} #{err_m.inspect}")
+
+  empty_file = File.join(tmp_dir, "empty.png")
+  File.write(empty_file, "")
+  _, err_e, status_e = Open3.capture3(CORE, "attach", mkv_proj, File.join(tmp_dir, "out_e.mtxcfg"), empty_file)
+  expect(!status_e.success? && err_e.include?("cannot attach"), "CLI attach should refuse empty file: #{status_e.inspect} #{err_e.inspect}")
+
+  _, err_mt, status_mt = Open3.capture3(CORE, "muxthis", mkv_proj, File.join(tmp_dir, "out_mt.mtxcfg"), "0", "maybe")
+  expect(status_mt.exitstatus == 2 && err_mt.include?("yes or no"), "CLI muxthis should reject invalid value with exit 2: #{status_mt.inspect} #{err_mt.inspect}")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

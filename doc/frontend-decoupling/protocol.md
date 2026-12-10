@@ -118,7 +118,8 @@ appended to it).
 tags, and attachments — distinguished by `type`. Frontends should tolerate
 unknown `type` values so they stay compatible with newer cores.
 
-Attachments carry `bytes` (size), whereas chapters and tags carry `entries`
+Attachments carry `bytes` (size, omitted when a separately added attachment
+file is missing on disk), whereas chapters and tags carry `entries`
 (count). Attachment bytes are included in projected output size when `copy` is
 enabled (`--attachments`). Attachments appear after streams because they have
 no position in mux track order.
@@ -251,9 +252,13 @@ from `doc/man/mkvmerge.xml`; `hint` is omitted when no syntax guidance applies.
 `merge.set`. While `mkvmerge` writes Matroska regardless of `.mkv`/`.mka`/`.mks`
 labeling, naming the destination `.webm`/`.webma`/`.webmv` automatically enables
 WebM compliance mode (`mkvmerge.cpp:2307`) and rejects codecs disallowed in
-WebM; `state.global.effectiveWebm` reports this derived mode (keeping
+WebM; passing `-w` or `--webm` in `additional-options` has the same effect.
+`state.global.effectiveWebm` reports this derived mode (keeping
 `state.global.webm` for the explicit `webm` flag) and governs attachment and
-cover-art admission.
+cover-art admission (`merge.addAttachments`, `merge.coverArt`,
+`merge.previewCoverArt`, `merge.applyCoverArt`, enabling attachments via
+`merge.setCopy`/`merge.editTracks`, and `merge.validate`/`merge.run`
+readiness).
 
 `setCopy` accepts either `track` or `tracks` (not both), allowing batch
 operations such as toggling all tag rows as a single Undo step. `setTrack`
