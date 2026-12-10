@@ -484,12 +484,12 @@ fn swatch_rows() -> String {
                 _ => bg_fallback.to_owned(),
             };
             format!(
-                r#"<span class="chip" style="color:{fg};background:{bg};">Sample</span>"#
+                r#"<span class="chip" aria-hidden="true" style="color:{fg};background:{bg};">Sample</span>"#
             )
         };
 
         format!(
-            "<tr><td>{name}</td><td>{} <code>{}</code> {}</td><td>{} <code>{}</code> {}</td></tr>",
+            r#"<tr><th scope="row">{name}</th><td>{} <code>{}</code> {}</td><td>{} <code>{}</code> {}</td></tr>"#,
             chip(ds, "#1c1c1c"),
             hex_of(ds.fg),
             ratio_str(ds, DARK_GROUND),
@@ -545,6 +545,16 @@ fn swatch_rows() -> String {
 fn render_html(scenes: &[Scene], width: u16, height: u16) -> String {
     let mut nav = String::new();
     let mut body = String::new();
+    let mut explained_no_color = false;
+    let no_color_tip = concat!(
+        r#"<span class="tip-wrap">"#,
+        r#"<button type="button" class="tip" aria-label="What is NO_COLOR?" aria-describedby="no-color-tip">?</button>"#,
+        r#"<span class="tip-box" id="no-color-tip" role="tooltip">"#,
+        r#"<code>NO_COLOR</code> is a convention (no-color.org) asking CLI/TUI tools to emit no ANSI colors. "#,
+        r#"In Plain mode (<code>--theme plain</code>, <code>NO_COLOR</code>, or <code>TERM=dumb</code>), "#,
+        r#"<code>mkvtui</code> relies solely on terminal attributes (bold, dim, underline, reverse) and glyphs."#,
+        r#"</span></span>"#,
+    );
 
     for scene in scenes {
         let _ = write!(
@@ -554,21 +564,30 @@ fn render_html(scenes: &[Scene], width: u16, height: u16) -> String {
         );
         let _ = write!(
             body,
-            r#"<section class="scene" id="{}">
+            r#"<section class="scene" id="{}" aria-labelledby="heading-{}">
   <div class="scene-head">
-    <h2>{}</h2>
+    <h2 id="heading-{}">{}</h2>
     <p>{}</p>
   </div>
   <div class="grid">"#,
-            scene.id, scene.title, scene.summary
+            scene.id, scene.id, scene.id, scene.title, scene.summary
         );
         for (class_name, label, pre_html) in &scene.frames {
+            let extra = if !explained_no_color && label.contains("NO_COLOR") {
+                explained_no_color = true;
+                no_color_tip
+            } else {
+                ""
+            };
             let _ = write!(
                 body,
                 r#"<article class="card theme-{class_name}">
-  <header><span class="badge">{label}</span><span class="meta">{width}×{height}</span></header>
-  <pre class="term">{pre_html}</pre>
-</article>"#
+  <header><h3 class="badge">{label}{extra}</h3><span class="meta" aria-hidden="true">{width}×{height}</span></header>
+  <div class="term-frame" role="img" aria-label="{label} preview: {} ({width} by {height} terminal cells)">
+    <pre class="term" aria-hidden="true">{pre_html}</pre>
+  </div>
+</article>"#,
+                scene.title
             );
         }
         body.push_str("  </div>\n</section>\n");
@@ -582,6 +601,7 @@ fn render_html(scenes: &[Scene], width: u16, height: u16) -> String {
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>mkvtui Multi-Theme Gallery ({width}×{height})</title>
 <style>
   :root {{
@@ -645,10 +665,41 @@ fn render_html(scenes: &[Scene], width: u16, height: u16) -> String {
     align-items: center;
     gap: 6px;
   }}
+  .sr-only {{
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }}
+  .skip-link {{
+    position: absolute;
+    left: -9999px;
+    top: 8px;
+    z-index: 50;
+    padding: 6px 12px;
+    background: #111317;
+    color: var(--ui-fg);
+    border: 2px solid #5fafff;
+    border-radius: 6px;
+    text-decoration: none;
+    font-size: 13px;
+  }}
+  .skip-link:focus-visible {{
+    left: 12px;
+  }}
+  a:focus-visible, select:focus-visible, button:focus-visible {{
+    outline: 2px solid #5fafff;
+    outline-offset: 2px;
+  }}
   select, button {{
     background: var(--card-bg);
     color: var(--ui-fg);
-    border: 1px solid var(--card-border);
+    border: 1px solid #586375;
     border-radius: 6px;
     padding: 4px 8px;
     font-size: 12px;
@@ -671,11 +722,11 @@ fn render_html(scenes: &[Scene], width: u16, height: u16) -> String {
     color: var(--ui-dim);
     text-decoration: none;
     background: var(--card-bg);
-    border: 1px solid var(--card-border);
+    border: 1px solid #586375;
     border-radius: 999px;
     padding: 3px 10px;
   }}
-  .nav a:hover {{ color: var(--ui-fg); border-color: #5f87af; }}
+  .nav a:hover {{ color: var(--ui-fg); border-color: #7ea6d2; }}
   main {{
     padding: 18px;
     display: flex;
@@ -700,22 +751,85 @@ fn render_html(scenes: &[Scene], width: u16, height: u16) -> String {
     background: var(--card-bg);
     border: 1px solid var(--card-border);
     border-radius: 10px;
-    overflow: hidden;
     width: fit-content;
     max-width: 100%;
   }}
   .card header {{
+    position: relative;
+    z-index: 2;
     display: flex;
     justify-content: space-between;
     align-items: center;
     padding: 6px 12px;
     border-bottom: 1px solid var(--card-border);
+    border-radius: 9px 9px 0 0;
     font-size: 12px;
     color: var(--ui-dim);
   }}
   .badge {{
+    margin: 0;
+    font-size: 12px;
     font-weight: 600;
     color: var(--ui-fg);
+  }}
+  .tip-wrap {{
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    margin-left: 6px;
+    vertical-align: middle;
+  }}
+  .tip {{
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    background: transparent;
+    border: 1px solid var(--ui-dim);
+    border-radius: 50%;
+    font-size: 11px;
+    line-height: 1;
+    color: var(--ui-dim);
+    font-weight: 600;
+    cursor: help;
+  }}
+  .tip:hover, .tip:focus-visible {{
+    border-color: var(--ui-fg);
+    color: var(--ui-fg);
+  }}
+  .tip-box {{
+    display: none;
+    position: absolute;
+    left: 0;
+    top: calc(100% + 6px);
+    width: 320px;
+    max-width: 80vw;
+    padding: 8px 10px;
+    background: #111317;
+    color: var(--ui-fg);
+    border: 1px solid #586375;
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 1.45;
+    text-align: left;
+    white-space: normal;
+    z-index: 20;
+  }}
+  .tip-box::before {{
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: -8px;
+    height: 8px;
+  }}
+  .tip-wrap:not(.dismissed):hover .tip-box,
+  .tip-wrap:not(.dismissed):focus-within .tip-box {{
+    display: block;
   }}
   .theme-dark {{
     --term-bg: var(--dark-bg);
@@ -738,6 +852,7 @@ fn render_html(scenes: &[Scene], width: u16, height: u16) -> String {
     font-size: var(--font-size);
     line-height: 1.18;
     text-underline-offset: 2px;
+    border-radius: 0 0 9px 9px;
     overflow-x: auto;
     font-variant-ligatures: none;
   }}
@@ -786,6 +901,7 @@ fn render_html(scenes: &[Scene], width: u16, height: u16) -> String {
     border-bottom: 1px solid var(--card-border);
   }}
   th {{ color: var(--ui-dim); font-weight: 600; }}
+  tbody th {{ color: var(--ui-fg); font-weight: 500; }}
   .chip {{
     display: inline-block;
     padding: 1px 6px;
@@ -797,10 +913,11 @@ fn render_html(scenes: &[Scene], width: u16, height: u16) -> String {
 </style>
 </head>
 <body>
-<div class="page-head">
+<a class="skip-link" href="#main">Skip to gallery</a>
+<header class="page-head">
   <h1>mkvtui multi-theme gallery</h1>
-</div>
-<header class="toolbar">
+</header>
+<div class="toolbar" role="region" aria-label="Gallery controls">
   <div class="controls">
     <label>Dark surface
       <select id="darkGround">
@@ -833,33 +950,52 @@ fn render_html(scenes: &[Scene], width: u16, height: u16) -> String {
       </select>
     </label>
   </div>
-  <nav class="nav">{nav}</nav>
-</header>
-<main>
+  <nav class="nav" aria-label="Scenes">{nav}</nav>
+</div>
+<div id="liveStatus" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+<main id="main" tabindex="-1">
 {body}
-<section class="palette" id="palette">
-  <h2>Semantic Palette &amp; WCAG Contrast</h2>
+<section class="palette" id="palette" aria-labelledby="heading-palette">
+  <h2 id="heading-palette">Semantic Palette &amp; WCAG Contrast</h2>
   <p>Computed directly from <code>Theme::dark()</code> and <code>Theme::light()</code> using <code>contrast_ratio</code> and conservative grounds (Dark <code>Indexed(234)</code>, Light <code>Indexed(255)</code>). Fixed xterm-256 colors remain exact across terminals; only <code>Color::Reset</code> shifts with the terminal surface selectors above.</p>
   <table>
-    <thead><tr><th>Token</th><th>Dark</th><th>Light</th></tr></thead>
+    <thead><tr><th scope="col">Token</th><th scope="col">Dark</th><th scope="col">Light</th></tr></thead>
     <tbody>{swatches}</tbody>
   </table>
 </section>
 </main>
 <script>
   const root = document.documentElement;
-  function bindPair(id, bgVar, fgVar) {{
-    document.getElementById(id).addEventListener('change', (e) => {{
+  const liveStatus = document.getElementById('liveStatus');
+  function announce(msg) {{
+    liveStatus.textContent = msg;
+  }}
+  function bindPair(id, label, bgVar, fgVar) {{
+    const el = document.getElementById(id);
+    el.addEventListener('change', (e) => {{
       const [bg, fg] = e.target.value.split('|');
       root.style.setProperty(bgVar, bg);
       root.style.setProperty(fgVar, fg);
+      announce(label + ': ' + el.options[el.selectedIndex].text);
     }});
   }}
-  bindPair('darkGround', '--dark-bg', '--dark-fg');
-  bindPair('lightGround', '--light-bg', '--light-fg');
-  bindPair('plainGround', '--plain-bg', '--plain-fg');
+  bindPair('darkGround', 'Dark surface', '--dark-bg', '--dark-fg');
+  bindPair('lightGround', 'Light surface', '--light-bg', '--light-fg');
+  bindPair('plainGround', 'Plain surface', '--plain-bg', '--plain-fg');
   document.getElementById('fontSize').addEventListener('change', (e) => {{
     root.style.setProperty('--font-size', e.target.value);
+    announce('Font size: ' + e.target.value);
+  }});
+  document.querySelectorAll('.tip-wrap').forEach((wrap) => {{
+    const trigger = wrap.querySelector('.tip');
+    wrap.addEventListener('mouseleave', () => wrap.classList.remove('dismissed'));
+    wrap.addEventListener('focusout', () => wrap.classList.remove('dismissed'));
+    trigger.addEventListener('keydown', (e) => {{
+      if (e.key === 'Escape') {{
+        wrap.classList.add('dismissed');
+        trigger.blur();
+      }}
+    }});
   }});
 </script>
 </body>
