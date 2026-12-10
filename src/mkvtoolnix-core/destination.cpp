@@ -4,7 +4,9 @@
 #include <QFileInfo>
 
 #include "common/qt.h"
+#include "common/webm.h"
 #include "mkvtoolnix-core/destination.h"
+#include "mkvtoolnix-core/job_queue.h"
 #include "mkvtoolnix-gui/merge/track.h"
 #include "mkvtoolnix-gui/util/file.h"
 #include "mkvtoolnix-gui/util/settings.h"
@@ -18,8 +20,32 @@ DestinationEnv::defaults() {
       QFileInfo info{fileName};
       return info.exists() || info.isSymLink();
     },
-    []() { return QSet<QString>{}; },   // no job queue in the core yet
+    []() {
+      QSet<QString> destinations;
+      JobQueue queue;
+      if (!QDir{queue.directory()}.exists())
+        return destinations;
+
+      queue.load();
+      for (auto const &job : queue.jobs()) {
+        if (!job->config || job->config->m_destination.isEmpty())
+          continue;
+        if (   (job->status != QueuedJob::Status::PendingManual)
+            && (job->status != QueuedJob::Status::PendingAuto)
+            && (job->status != QueuedJob::Status::Running))
+          continue;
+
+        destinations.insert(QDir::toNativeSeparators(QFileInfo{job->config->m_destination}.absoluteFilePath()));
+        destinations.insert(QDir::toNativeSeparators(job->config->m_destination));
+      }
+      return destinations;
+    },
   };
+}
+
+bool
+effectiveWebmMode(Merge::MuxConfig const &config) {
+  return config.m_webmMode || is_webm_file_name(to_utf8(config.m_destination));
 }
 
 QString
@@ -91,7 +117,7 @@ generateUniqueName(Merge::MuxConfig const &config,
                    QString &uniquenessSuffix) {
   auto &settings = Util::Settings::get();
   auto suffix    = suggestOutputFileNameExtension(config);
-  auto pending   = env.pendingJobDestinations();
+  auto pending   = settings.m_uniqueOutputFileNames ? env.pendingJobDestinations() : QSet<QString>{};
 
   for (auto idx = 0; ; ++idx) {
     auto candidateSuffix = idx ? Q(" (%1)").arg(idx) : QString{};

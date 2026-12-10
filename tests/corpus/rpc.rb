@@ -5483,6 +5483,122 @@ scenario "installEncodedTrack compensates residual Matroska start offset and com
          "expected final audio minimum_timestamp near 2.5s, got #{min_ts.inspect}")
 end
 
+scenario "installEncodedTrack preserves unchecked and overridden track tags and verifies final muxed tags" do |c, tmp_dir|
+  wav = tag_test_audio(tmp_dir)
+  orig_tags_xml = File.join(tmp_dir, "orig.xml")
+  repl_tags_xml = File.join(tmp_dir, "repl.xml")
+  edited_tags_xml = File.join(tmp_dir, "edited.xml")
+  File.write(orig_tags_xml, "<Tags><Tag><Targets/><Simple><Name>ARTIST</Name><String>OriginalArtist</String></Simple></Tag></Tags>")
+  File.write(repl_tags_xml, "<Tags><Tag><Targets/><Simple><Name>ARTIST</Name><String>OriginalArtist</String></Simple></Tag></Tags>")
+  File.write(edited_tags_xml, "<Tags><Tag><Targets/><Simple><Name>ARTIST</Name><String>EditedArtist</String></Simple></Tag></Tags>")
+
+  src_mka = File.join(tmp_dir, "src_tagged.mka")
+  repl_mka = File.join(tmp_dir, "repl_tagged.mka")
+  expect(system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", src_mka, "--tags", "0:#{orig_tags_xml}", wav), "could not build src_tagged.mka")
+  expect(system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", repl_mka, "--tags", "0:#{repl_tags_xml}", wav), "could not build repl_tagged.mka")
+
+  # Sub-case A: unchecked original Tags row keeps replacement Tags row unchecked and omits ARTIST from mux.
+  state = c.result("merge.new", "paths" => [ src_mka ])
+  orig_audio = state["tracks"].find { |t| t["type"] == "audio" }.fetch("id")
+  orig_tags = state["tracks"].find { |t| t["type"] == "tags" }.fetch("id")
+  c.result("merge.setCopy", "track" => orig_tags, "copy" => false)
+
+  installed = c.result("merge.installEncodedTrack", "track" => orig_audio, "path" => repl_mka)
+  repl_audio = installed["track"]
+  repl_file = installed["state"]["tracks"].find { |t| t["id"] == repl_audio }.fetch("file")
+  repl_tags_row = installed["state"]["tracks"].find { |t| t["type"] == "tags" && t["file"] == repl_file }
+  expect(repl_tags_row && repl_tags_row["copy"] == false,
+         "replacement tags row should inherit unchecked state, got #{repl_tags_row.inspect}")
+
+  xml_unchecked = mux_and_extract_tags(c, File.join(tmp_dir, "muxed_unchecked.mka"))
+  expect(!xml_unchecked.include?("ARTIST") && !xml_unchecked.include?("OriginalArtist"),
+         "unchecked track tags leaked ARTIST into final mux:\n#{xml_unchecked}")
+
+  # Undo `mux_and_extract_tags`'s destination edit, then undo `installEncodedTrack`.
+  c.result("merge.undo")
+  undone = c.result("merge.undo")
+  expect(undone["tracks"].none? { |t| t["id"] == repl_audio }, "undo did not remove replacement track")
+  expect(undone["tracks"].find { |t| t["id"] == orig_tags }["copy"] == false, "undo lost original unchecked tags")
+
+  # Sub-case B: replaced XML tags on original track carry over to replacement tags row and final mux.
+  c.result("merge.replaceMetadata", "track" => orig_tags, "path" => edited_tags_xml)
+  installed_edited = c.result("merge.installEncodedTrack", "track" => orig_audio, "path" => repl_mka)
+  repl_file_b = installed_edited["state"]["tracks"].find { |t| t["id"] == installed_edited["track"] }.fetch("file")
+  repl_tags_b = installed_edited["state"]["tracks"].find { |t| t["type"] == "tags" && t["file"] == repl_file_b }
+  expect(repl_tags_b && repl_tags_b["overridden"] == true && repl_tags_b["copy"] == true && repl_tags_b["replacement"] == edited_tags_xml,
+         "replacement tags row lost edited replacement: #{repl_tags_b.inspect}")
+
+  xml_edited = mux_and_extract_tags(c, File.join(tmp_dir, "muxed_edited.mka"))
+  expect(xml_edited.include?("EditedArtist") && !xml_edited.include?("OriginalArtist"),
+         "expected EditedArtist and no OriginalArtist in final mux:\n#{xml_edited}")
+
+  # Undo `mux_and_extract_tags`'s destination edit, then undo/redo `installEncodedTrack`.
+  c.result("merge.undo")
+  c.result("merge.undo")
+  redone = c.result("merge.redo")
+  repl_tags_redo = redone["tracks"].find { |t| t["type"] == "tags" && t["file"] == repl_file_b }
+  expect(repl_tags_redo && repl_tags_redo["overridden"] == true && repl_tags_redo["copy"] == true,
+         "redo lost replacement tags override: #{repl_tags_redo.inspect}")
+end
+
+scenario "pending jobs in the queue reserve unique destination file names" do |c, tmp_dir|
+  media_dir = File.join(tmp_dir, "media")
+  FileUtils.mkdir_p(media_dir)
+  src = bare_mkv(media_dir, "picture.mka", 1)
+
+  # Queue job 1 before any output file exists on disk.
+  state1 = c.result("merge.new", "paths" => [ src ])
+  dest1 = state1["global"]["destination"]
+  expect(!dest1.empty? && !File.exist?(dest1), "unexpected initial destination: #{dest1.inspect}")
+  c.result("jobs.add", "description" => "first job", "startNow" => true)
+
+  # A second project from the same source must avoid job 1's queued destination.
+  state2 = c.result("merge.new", "paths" => [ src ])
+  dest2 = state2["global"]["destination"]
+  expect(!dest2.empty? && dest2 != dest1 && !File.exist?(dest2),
+         "expected unique queued destination distinct from #{dest1.inspect}, got #{dest2.inspect}")
+  c.result("jobs.add", "description" => "second job", "startNow" => true)
+
+  ran = c.result("jobs.runPending")
+  expect(ran["ran"] == 2, "expected both queued jobs to run, got #{ran.inspect}")
+
+  jobs = c.result("jobs.list")["jobs"]
+  expect(jobs.size == 2 && jobs.all? { |job| job["status"] == "ok" },
+         "expected both jobs ok, got #{jobs.inspect}")
+  expect(File.file?(dest1) && File.file?(dest2),
+         "expected both output files on disk: #{dest1}, #{dest2}")
+end
+
+scenario "destination ending in .webm activates effectiveWebm and rejects attachments and cover art" do |c, tmp_dir|
+  wav = write_wav(File.join(tmp_dir, "audio.wav"), 4_800, channels: 1)
+  poster = write_png(File.join(tmp_dir, "cover.png"), 64, 64, [ 20, 140, 200 ])
+  note = File.join(tmp_dir, "notes.txt")
+  File.write(note, "hello")
+
+  c.result("merge.new", "paths" => [ wav ])
+  webm_dest = File.join(tmp_dir, "out.webm")
+  webm_state = c.result("merge.set", "key" => "destination", "value" => webm_dest).fetch("state")
+  expect(webm_state["global"]["webm"] == false && webm_state["global"]["effectiveWebm"] == true,
+         "expected webm=false and effectiveWebm=true for out.webm: #{webm_state['global'].inspect}")
+
+  rejected_att = c.call("merge.addAttachments", "paths" => [ note ])
+  expect(rejected_att.dig("error", "message").to_s.include?("WebM"),
+         "expected WebM rejection on addAttachments for out.webm: #{rejected_att.inspect}")
+
+  rejected_cover = c.call("merge.previewCoverArt", "choices" => [{ "path" => poster }, nil, nil, nil])
+  expect(rejected_cover.dig("error", "message").to_s.include?("Matroska"),
+         "expected Matroska requirement rejection on previewCoverArt for out.webm: #{rejected_cover.inspect}")
+
+  # Renaming destination back to .mkv must clear effectiveWebm and allow attachments again.
+  mkv_dest = File.join(tmp_dir, "out.mkv")
+  mkv_state = c.result("merge.set", "key" => "destination", "value" => mkv_dest).fetch("state")
+  expect(mkv_state["global"]["webm"] == false && mkv_state["global"]["effectiveWebm"] == false,
+         "expected effectiveWebm=false after renaming to out.mkv: #{mkv_state['global'].inspect}")
+  ok_att = c.result("merge.addAttachments", "paths" => [ note ])
+  expect(ok_att["tracks"].any? { |t| t["type"] == "attachment" && t["name"] == "notes.txt" },
+         "expected attachment addition to succeed after renaming to .mkv: #{ok_att['tracks'].inspect}")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

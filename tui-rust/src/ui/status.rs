@@ -712,6 +712,26 @@ mod tests {
     }
 
     #[test]
+    fn range_cuts_hide_output_size_estimate_in_status_bar() {
+        let mut parts = bound_for("/media/out.mkv", true, &[(true, Some(1_920_000))]);
+        parts.global.split_mode = "parts".to_owned();
+        let shown = bar(&parts, 200);
+        assert!(
+            shown.ends_with("out.mkv"),
+            "parts range cut must suppress size estimate:\n{shown}"
+        );
+
+        let mut parts_unmeasured =
+            bound_for("/media/out.mkv", true, &[(true, Some(1_920_000)), (true, None)]);
+        parts_unmeasured.global.split_mode = "parts-frames".to_owned();
+        let shown_unmeasured = bar(&parts_unmeasured, 200);
+        assert!(
+            shown_unmeasured.ends_with("out.mkv"),
+            "parts-frames with unmeasured streams must suppress >= bound:\n{shown_unmeasured}"
+        );
+    }
+
+    #[test]
     fn a_session_key_leaves_when_there_is_no_session() {
         let keys =
             |shown: &[&Hint]| -> Vec<&'static str> { shown.iter().map(|hint| hint.key).collect() };

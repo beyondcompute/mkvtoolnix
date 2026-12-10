@@ -567,6 +567,7 @@ stateObject(Session const &session,
   if (existingDestination)
     global[Q("existingDestination")] = *existingDestination;
   global[Q("splitting")]         = config.isSplittingEnabled();
+  global[Q("effectiveWebm")]     = effectiveWebmMode(config);
   root[Q("global")]              = global;
 
   QJsonArray files;
@@ -1498,6 +1499,24 @@ Server::dispatch(Rpc::Request const &request) {
     replacement->m_tags                 = original->m_tags;
     replacement->m_additionalOptions    = original->m_additionalOptions;
 
+    auto findTrackTagsRow = [](Merge::Track const &owner) -> Merge::Track * {
+      if (!owner.m_file)
+        return nullptr;
+      for (auto const &candidate : owner.m_file->m_tracks)
+        if (candidate->isTags() && (candidate->m_id == owner.m_id))
+          return candidate.get();
+      return nullptr;
+    };
+    if (auto *origTags = findTrackTagsRow(*original), *replTags = findTrackTagsRow(*replacement);
+        origTags && replTags) {
+      if (!metadataReplacementPath(*origTags).isEmpty()) {
+        replTags->m_tags = origTags->m_tags;
+        setMuxThis(*replTags, false);
+      } else {
+        setMuxThis(*replTags, origTags->m_muxThis);
+      }
+    }
+
     setMuxThis(*original, false);
     setMuxThis(*replacement, true);
     refreshDestination(config);
@@ -1675,7 +1694,7 @@ Server::dispatch(Rpc::Request const &request) {
     return DispatchResult::ok(coverArtContext(m_session));
 
   if (auto const *command = std::get_if<Rpc::AddAttachments>(&request)) {
-    if (m_session.config->m_webmMode)
+    if (effectiveWebmMode(*m_session.config))
       return DispatchResult::error(RpcError::InvalidParams, Q("WebM does not support attachments"));
     QList<Merge::AttachmentPtr> additions;
     for (auto const &path : command->paths) {

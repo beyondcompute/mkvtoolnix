@@ -48,6 +48,10 @@ struct DestinationResult {
 // webm > mk3d (any stereoscopic video) > mkv > mka > mks.
 QString suggestOutputFileNameExtension(Merge::MuxConfig const &config);
 
+// True when explicit WebM mode is enabled or the destination filename selects
+// WebM compliance mode (matching mkvmerge's `.webm`/`.webma`/`.webmv` rule).
+bool effectiveWebmMode(Merge::MuxConfig const &config);
+
 // Computes what Tab::setOutputFileNameMaybe() would put in the destination
 // field. currentDestination is what the front-end is currently showing, used
 // for the "don't override a manual edit" rule; pass an empty string when there

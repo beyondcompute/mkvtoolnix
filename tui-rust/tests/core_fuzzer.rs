@@ -1356,7 +1356,10 @@ fn verify_core_merge_run(
 ) -> Result<(), TestCaseError> {
     let files = snap.state["files"].as_array().unwrap();
     let tracks = snap.state["tracks"].as_array().unwrap();
-    let webm = snap.state["global"]["webm"].as_bool().unwrap_or(false);
+    let webm = snap.state["global"]["effectiveWebm"]
+        .as_bool()
+        .or_else(|| snap.state["global"]["webm"].as_bool())
+        .unwrap_or(false);
     let has_copied_regular = tracks.iter().any(|t| {
         t["copy"].as_bool().unwrap_or(false)
             && t["type"].as_str().is_some_and(is_regular_kind)
@@ -1493,7 +1496,10 @@ fn apply_action(
     use CoreAction::*;
     let files = current.state["files"].as_array().unwrap();
     let tracks = current.state["tracks"].as_array().unwrap();
-    let webm = current.state["global"]["webm"].as_bool().unwrap_or(false);
+    let webm = current.state["global"]["effectiveWebm"]
+        .as_bool()
+        .or_else(|| current.state["global"]["webm"].as_bool())
+        .unwrap_or(false);
     let dir_str = |up| if up { "up" } else { "down" };
 
     match action {

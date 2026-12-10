@@ -12,6 +12,7 @@
 #include "common/qt.h"
 #include "mkvtoolnix-core/attachments.h"
 #include "mkvtoolnix-core/cover_art.h"
+#include "mkvtoolnix-core/destination.h"
 #include "mkvtoolnix-core/session.h"
 #include "mkvtoolnix-gui/merge/attachment.h"
 #include "mkvtoolnix-gui/util/settings.h"
@@ -199,7 +200,7 @@ coverArtContext(Session const &session) {
 
 std::optional<QJsonObject>
 coverArtPlan(Session &session, QJsonArray const &choices, QJsonObject const *approved, QString &error) {
-  if (session.config->m_webmMode || (choices.size() != 4)) {
+  if (effectiveWebmMode(*session.config) || (choices.size() != 4)) {
     error = Q("Cover art requires a Matroska project and four cover slots");
     return {};
   }

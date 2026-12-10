@@ -728,7 +728,7 @@ impl App {
                 .then_some(Transition::ScrollTo(pane, offset)),
 
             Action::Open => Some(Transition::BeginOpening(Opens::Beside)),
-            Action::OpenAttachments => (self.facts.open() && self.supports_cover_art && !self.state.global.webm)
+            Action::OpenAttachments => (self.facts.open() && self.supports_cover_art && !self.state.global.is_webm_output())
                 .then_some(Transition::BeginOpening(Opens::Attachments)),
             Action::Save => self.facts.open().then_some(Transition::BeginSaving),
             Action::Append => self
@@ -839,7 +839,7 @@ impl App {
                 .filter(|track| {
                     self.supports_cover_art
                         && self.focus() == Focus::Tracks
-                        && !self.state.global.webm
+                        && !self.state.global.is_webm_output()
                         && track.copy
                         && track.is_cover_image()
                 })

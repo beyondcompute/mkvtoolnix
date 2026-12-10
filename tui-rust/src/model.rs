@@ -58,11 +58,33 @@ pub struct Global {
     pub title: String,
     #[serde(default)]
     pub webm: bool,
+    #[serde(rename = "effectiveWebm", default)]
+    pub effective_webm: bool,
     #[serde(default)]
     pub splitting: bool,
+    #[serde(rename = "split-mode", default)]
+    pub split_mode: String,
+    #[serde(rename = "stop-after-video-ends", default)]
+    pub stop_after_video_ends: bool,
     /// External chapter file path overriding source file chapters, or empty when unset.
     #[serde(default)]
     pub chapters: String,
+}
+
+impl Global {
+    /// True when the project outputs WebM, either explicitly or via destination extension.
+    pub fn is_webm_output(&self) -> bool {
+        self.effective_webm || self.webm
+    }
+
+    /// True when global mux settings can discard parts of the selected inputs
+    /// (`parts` / `parts-frames` range cuts, raw `--split` via additional options
+    /// where `split-mode` is `"none"`, or `stop-after-video-ends`).
+    pub fn discards_footage(&self) -> bool {
+        self.stop_after_video_ends
+            || (self.splitting
+                && matches!(self.split_mode.as_str(), "parts" | "parts-frames" | "none"))
+    }
 }
 
 #[allow(dead_code)]
@@ -234,7 +256,15 @@ impl State {
     }
 
     /// Estimates output size by summing `size_in_bytes()` across copied streams and attachments.
+    ///
+    /// Returns [`Projection::Unknown`] when global mux settings can discard selected footage
+    /// (such as `parts` / `parts-frames` range cuts, `stop-after-video-ends`, or manual `--split`
+    /// additional options), so the bar never displays an inflated `~` estimate or `≥` lower bound.
     pub fn projection(&self) -> Projection {
+        if self.global.discards_footage() {
+            return Projection::Unknown;
+        }
+
         let mut bytes = 0u64;
         let mut missing = 0usize;
 
@@ -2347,5 +2377,49 @@ mod tests {
 
         assert_eq!(state.tracks[5].extractable_subtitle_extension(&state.files), Some("srt"));
         assert_eq!(state.tracks[5].default_subtitle_filename(&state.files, "srt"), "Clip.ja.srt");
+    }
+
+    #[test]
+    fn discarding_split_or_stop_modes_suppress_output_projection() {
+        let base_json = |extra_global: &str, measured: bool| {
+            let prop = if measured { r#"{"tag_number_of_bytes":"1920000"}"# } else { "{}" };
+            format!(
+                r#"{{"global":{{{extra_global}}},
+                    "files":[{{"id":"f0","fileName":"/x/a.mkv"}}],
+                    "tracks":[{{"id":"t0","type":"audio","file":"f0","copy":true,"properties":{prop}}}]}}"#
+            )
+        };
+
+        for whole_global in [
+            r#""splitting":false"#,
+            r#""splitting":true,"split-mode":"size""#,
+            r#""splitting":true,"split-mode":"duration""#,
+            r#""splitting":true,"split-mode":"timestamps""#,
+            r#""splitting":true,"split-mode":"frames""#,
+            r#""splitting":true,"split-mode":"chapters""#,
+        ] {
+            let s: State = serde_json::from_str(&base_json(whole_global, true)).unwrap();
+            assert!(
+                matches!(s.projection(), Projection::Whole { .. }),
+                "expected Whole projection for {whole_global}, got {:?}",
+                s.projection()
+            );
+        }
+
+        for cut_global in [
+            r#""splitting":true,"split-mode":"parts""#,
+            r#""splitting":true,"split-mode":"parts-frames""#,
+            r#""splitting":true,"split-mode":"none""#,
+            r#""splitting":false,"stop-after-video-ends":true"#,
+        ] {
+            for measured in [true, false] {
+                let s: State = serde_json::from_str(&base_json(cut_global, measured)).unwrap();
+                assert_eq!(
+                    s.projection(),
+                    Projection::Unknown,
+                    "discarding mode {cut_global} (measured={measured}) must suppress projection"
+                );
+            }
+        }
     }
 }

@@ -249,8 +249,11 @@ from `doc/man/mkvmerge.xml`; `hint` is omitted when no syntax guidance applies.
 `.mka` without video, `.mks` for subtitles only, `.mk3d` for stereoscopy,
 `.webm` in WebM mode) unless the destination was set explicitly with
 `merge.set`. While `mkvmerge` writes Matroska regardless of `.mkv`/`.mka`/`.mks`
-labeling, naming the destination `.webm` automatically enables WebM compliance
-mode (`mkvmerge.cpp:2301`) and rejects codecs disallowed in WebM.
+labeling, naming the destination `.webm`/`.webma`/`.webmv` automatically enables
+WebM compliance mode (`mkvmerge.cpp:2307`) and rejects codecs disallowed in
+WebM; `state.global.effectiveWebm` reports this derived mode (keeping
+`state.global.webm` for the explicit `webm` flag) and governs attachment and
+cover-art admission.
 
 `setCopy` accepts either `track` or `tracks` (not both), allowing batch
 operations such as toggling all tag rows as a single Undo step. `setTrack`

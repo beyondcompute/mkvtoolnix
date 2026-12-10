@@ -3404,6 +3404,43 @@ use unicode_segmentation::UnicodeSegmentation;
             None,
             "and webm mode performs no transition"
         );
+
+        // Filename-selected WebM (`effectiveWebm: true` even with `webm: false`) also blocks attachments and cover art.
+        let mkv_state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "global": { "destination": "/tmp/out.mkv", "webm": false, "effectiveWebm": false },
+            "files": [{ "id": "f0", "fileName": "/tmp/movie.mkv" }],
+            "tracks": [{ "id": "a0", "type": "attachment", "file": "f0", "codec": "image/jpeg", "name": "cover.jpg", "copy": true }]
+        }))
+        .expect("mkv cover state");
+        let mut eff_webm = App::new(mkv_state);
+        eff_webm.supports_cover_art = true;
+        eff_webm.focus = Focus::Tracks;
+        assert!(
+            eff_webm.is_available(Action::OpenAttachments),
+            "open attachments should be available for .mkv output"
+        );
+        assert!(
+            eff_webm.is_available(Action::CoverArt),
+            "cover art should be available for .mkv output with embedded cover image"
+        );
+
+        let webm_state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "global": { "destination": "/tmp/out.webm", "webm": false, "effectiveWebm": true },
+            "files": [{ "id": "f0", "fileName": "/tmp/movie.mkv" }],
+            "tracks": [{ "id": "a0", "type": "attachment", "file": "f0", "codec": "image/jpeg", "name": "cover.jpg", "copy": true }]
+        }))
+        .expect("effective webm cover state");
+        eff_webm.adopt(webm_state);
+        assert!(
+            !eff_webm.is_available(Action::OpenAttachments),
+            "open attachments offered when effectiveWebm is true"
+        );
+        assert!(
+            !eff_webm.is_available(Action::CoverArt),
+            "cover art offered when effectiveWebm is true"
+        );
+        assert_eq!(eff_webm.act(Action::OpenAttachments), None);
+        assert_eq!(eff_webm.act(Action::CoverArt), None);
     }
 
     #[test]
