@@ -1,0 +1,176 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (e.g. 0.1.0; creates tag mkvtui-v<version> when dry_run is false)
+        required: true
+        default: 0.1.0-dev
+        type: string
+      arch:
+        description: Target Linux architecture(s)
+        required: true
+        default: x86_64
+        type: choice
+        options:
+          - x86_64
+          - arm64
+          - all
+      dry_run:
+        description: Build and verify bundles without creating a draft GitHub Release
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - id: set-matrix
+        shell: bash
+        run: |
+          case "${{ inputs.arch }}" in
+            x86_64)
+              matrix='[{"arch":"x86_64","runner":"ubuntu-24.04"}]'
+              ;;
+            arm64)
+              matrix='[{"arch":"arm64","runner":"ubuntu-24.04-arm"}]'
+              ;;
+            all)
+              matrix='[{"arch":"x86_64","runner":"ubuntu-24.04"},{"arch":"arm64","runner":"ubuntu-24.04-arm"}]'
+              ;;
+            *)
+              echo "Unexpected arch: ${{ inputs.arch }}" >&2
+              exit 1
+              ;;
+          esac
+          echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
+
+  build-linux:
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            autoconf automake pkg-config rake ruby g++ patchelf ccache \
+            zlib1g-dev libflac-dev libogg-dev libvorbis-dev libgmp-dev libcmark-dev \
+            libboost-dev libboost-filesystem-dev libboost-system-dev \
+            docbook-xsl xsltproc \
+            qt6-base-dev qt6-base-dev-tools qt6-multimedia-dev libqt6svg6-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ccache-linux-${{ matrix.arch }}
+          max-size: 500M
+
+      - name: Configure and build C++ core and tools
+        env:
+          CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime
+        run: |
+          ./autogen.sh
+          CC="ccache gcc" CXX="ccache g++" ./configure --disable-update-check --without-dvdread
+          rake -j"$(nproc)" apps:mkvmerge apps:mkvextract apps:core
+
+      - name: Build Rust workspace binaries
+        run: cargo build --release --bins
+
+      - name: Package Linux tarball
+        run: |
+          ./tools/release/package-linux.sh \
+            --version "${{ inputs.version }}" \
+            --arch "${{ matrix.arch }}" \
+            --out-dir dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mkvtui-linux-${{ matrix.arch }}
+          path: dist/*
+          retention-days: 7
+
+  verify-linux:
+    needs: [plan, build-linux]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            tools/release/smoke-test-bundle.sh
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: mkvtui-linux-${{ matrix.arch }}
+          path: dist
+
+      - name: Verify tarball checksum
+        run: (cd dist && sha256sum -c "mkvtui-${{ inputs.version }}-linux-${{ matrix.arch }}.tar.gz.sha256")
+
+      - name: Smoke-test in bare Ubuntu 24.04 container
+        run: |
+          docker run --rm \
+            -v "${PWD}/dist:/dist:ro" \
+            -v "${PWD}/tools/release/smoke-test-bundle.sh:/smoke-test-bundle.sh:ro" \
+            ubuntu:24.04 \
+            bash -lc "apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 tar gzip >/dev/null && /smoke-test-bundle.sh /dist/mkvtui-${{ inputs.version }}-linux-${{ matrix.arch }}.tar.gz"
+
+      - name: Smoke-test in bare Debian Trixie container
+        run: |
+          docker run --rm \
+            -v "${PWD}/dist:/dist:ro" \
+            -v "${PWD}/tools/release/smoke-test-bundle.sh:/smoke-test-bundle.sh:ro" \
+            debian:trixie-slim \
+            bash -lc "apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 tar gzip >/dev/null && /smoke-test-bundle.sh /dist/mkvtui-${{ inputs.version }}-linux-${{ matrix.arch }}.tar.gz"
+
+      - name: Smoke-test in bare Fedora 41 container
+        run: |
+          docker run --rm \
+            -v "${PWD}/dist:/dist:ro" \
+            -v "${PWD}/tools/release/smoke-test-bundle.sh:/smoke-test-bundle.sh:ro" \
+            fedora:41 \
+            bash -lc "dnf install -y -q python3 tar gzip >/dev/null && /smoke-test-bundle.sh /dist/mkvtui-${{ inputs.version }}-linux-${{ matrix.arch }}.tar.gz"
+
+  release:
+    needs: [build-linux, verify-linux]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Combine checksums and create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat artifacts/*.sha256 > artifacts/SHA256SUMS.txt
+          rm -f artifacts/*.sha256
+          gh release create "mkvtui-v${{ inputs.version }}" artifacts/* \
+            --draft \
+            --title "mkvtui v${{ inputs.version }}" \
+            --notes "Prebuilt Linux release bundles for mkvtui, mkvtoolnix-core, mtx-encode, mkvmerge, and mkvextract."

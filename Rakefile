@@ -207,7 +207,8 @@ def setup_globals
   ldflags                 += " -fsanitize=undefined"                       if c?(:USE_UBSAN)
   ldflags                 += " -fsanitize=address -fno-omit-frame-pointer" if c?(:USE_ADDRSAN)
   ldflags                 += " -fsanitize=thread -fno-omit-frame-pointer"  if c?(:USE_TSAN)
-  ldflags                 += " -headerpad_max_install_names"               if $building_for[:macos]
+  ldflags                 += " -headerpad_max_install_names -Wl,-dead_strip_dylibs" if $building_for[:macos]
+  ldflags                 += " -Wl,--as-needed"                                     if $building_for[:linux]
 
   windres                  = ""
   windres                 += " -DMINGW_PROCESSOR_ARCH_AMD64=1" if c(:MINGW_PROCESSOR_ARCH) == 'amd64'
@@ -1495,9 +1496,8 @@ if $build_mkvtoolnix_gui
     qt_dependencies_and_sources("mkvtoolnix-core").
     sources($mtxcore_gui_sources).
     sources($mtxcore_gui_mocs).
-    libraries($common_libs - [ :qt_non_gui ], :qt, :vorbis, :ogg).
+    libraries($common_libs - [ :qt_non_gui ], :qt).
     libraries(:ole32, :powrprof, :uuid, :if => $building_for[:windows]).
-    libraries("-framework IOKit", "-framework AppKit", :if => $building_for[:macos]).
     libraries($custom_libs).
     create
 end
