@@ -5933,6 +5933,72 @@ scenario "global.discardsFootage and tracks[].extractableExtension cover split/s
   expect(exts == ["ssa", "vtt"], "expected ['ssa', 'vtt'], got #{exts.inspect}")
 end
 
+scenario "merge.extractSubtitle matches full-mux MP4 timestamps with edit lists" do |c, tmp_dir|
+  ffmpeg = `which ffmpeg`.strip
+  raise SkipScenario, "ffmpeg not found on PATH" if ffmpeg.empty?
+
+  srt_in = File.join(tmp_dir, "elst_sub.srt")
+  File.write(srt_in, "1\n00:00:00,000 --> 00:00:02,000\nDelayed via edit list\n\n")
+  mp4_in = File.join(tmp_dir, "AudioEditList.mp4")
+  _o, err, st = Open3.capture3(
+    ffmpeg, "-v", "error", "-y",
+    "-f", "lavfi", "-i", "color=c=black:s=16x16:d=8",
+    "-f", "lavfi", "-i", "sine=f=440:d=8",
+    "-itsoffset", "5", "-i", srt_in,
+    "-c:v", "mpeg4", "-c:a", "aac", "-c:s", "mov_text", "-use_editlist", "1",
+    mp4_in
+  )
+  raise SkipScenario, "ffmpeg AAC+mov_text MP4 build failed: #{err}" unless st.success? && File.file?(mp4_in)
+
+  full_mkv = File.join(tmp_dir, "full.mkv")
+  expect(system(MKVMERGE, "-q", "-o", full_mkv, mp4_in), "full MP4->MKV mux failed")
+  full_srt = File.join(tmp_dir, "full.srt")
+  expect(system(MKVEXTRACT, "-q", full_mkv, "tracks", "2:#{full_srt}"), "mkvextract full.mkv failed")
+
+  state = c.result("merge.new", "paths" => [mp4_in])
+  sub = state["tracks"].find { |t| t["type"] == "subtitles" }
+  expect(sub && sub["extractableExtension"] == "srt", "expected extractable MP4 subtitle track: #{sub.inspect}")
+
+  bridge_srt = File.join(tmp_dir, "bridge.srt")
+  c.result("merge.extractSubtitle", "track" => sub["id"], "path" => bridge_srt)
+  finished = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(finished["status"] == "ok", "expected MP4 subtitle extraction ok, got #{finished.inspect}")
+
+  expect(File.read(bridge_srt) == File.read(full_srt),
+         "MP4 bridge timestamps diverged from full mux:\nfull:\n#{File.read(full_srt)}\nbridge:\n#{File.read(bridge_srt)}")
+end
+
+scenario "malformed CUE chapter replacement returns RPC error / metadataUnread without killing serve" do |c, tmp_dir|
+  wav = write_wav(File.join(tmp_dir, "a.wav"), 4_800, channels: 1)
+  chap = write_chapters_xml(File.join(tmp_dir, "base.xml"))
+  src_mkv = bare_mkv(tmp_dir, "WithChapters.mkv", 1, ["--chapters", chap])
+
+  st = c.result("merge.new", "paths" => [src_mkv])
+  chap_row = st["tracks"].find { |t| t["type"] == "chapters" }
+  expect(chap_row, "expected chapters track row: #{st['tracks'].inspect}")
+
+  bad_cue = File.join(tmp_dir, "bad.cue")
+  File.write(bad_cue, "TITLE \"Test\"\nFILE \"a.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"Missing index\"\n  TRACK 02 AUDIO\n    INDEX 01 00:01:00\n")
+  err = c.call("merge.replaceMetadata", "track" => chap_row["id"], "path" => bad_cue)["error"]
+  expect(err && err["code"] == -32602 && err["message"].include?("INDEX"),
+         "expected RPC error for malformed CUE without crashing serve, got #{err.inspect}")
+  expect(c.result("merge.state")["files"].length == 1, "server session must remain alive after malformed CUE rejection")
+
+  good_cue = File.join(tmp_dir, "good.cue")
+  valid_cue = "TITLE \"Test\"\nFILE \"a.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"Intro\"\n    INDEX 01 00:00:00\n"
+  File.write(good_cue, valid_cue)
+  c.result("merge.replaceMetadata", "track" => chap_row["id"], "path" => good_cue)
+  proj = File.join(tmp_dir, "cue_proj.mtxcfg")
+  c.result("merge.save", "path" => proj, "persistMetadata" => false)
+
+  # Corrupt CUE on disk before reopening project: serve must survive and surface metadataUnread.
+  File.write(good_cue, File.read(bad_cue))
+  reopened = c.result("merge.open", "path" => proj)
+  reopened_chap = reopened["tracks"].find { |t| t["type"] == "chapters" }
+  expect(reopened_chap && reopened_chap["metadataUnread"].to_s.include?("INDEX"),
+         "expected metadataUnread for corrupted saved CUE, got #{reopened_chap.inspect}")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

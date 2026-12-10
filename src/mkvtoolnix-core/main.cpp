@@ -24,6 +24,7 @@
 #include <QStringList>
 
 #include <cstdio>
+#include <stdexcept>
 #if defined(SYS_WINDOWS)
 # include <fcntl.h>
 # include <io.h>
@@ -32,6 +33,7 @@
 #endif
 
 #include "common/list_utils.h"
+#include "common/output.h"
 #include "common/qt.h"
 #include "mkvtoolnix-core/destination.h"
 #include "mkvtoolnix-core/drop_rules.h"
@@ -188,6 +190,17 @@ main(int argc,
     // stderr, where a client already expects it and where the corpus client
     // already filters it.
     g_mm_stdio = std::shared_ptr<mm_io_c>(new StderrIo);
+
+    // Library parsers (such as cue_parser and mm_text_io on UTF-32 BOMs) can
+    // call mxerror() directly even when callers ask for exception_on_error.
+    // Leaving default_mxerror in place would exit(2) and drop the user's open
+    // session; throwing keeps failures inside Server/metadataEntries try/catch.
+    set_mxmsg_handler(MXMSG_ERROR, [](unsigned int, std::string const &error) {
+      auto message = error;
+      while (!message.empty() && ((message.back() == '\n') || (message.back() == '\r')))
+        message.pop_back();
+      throw std::runtime_error{message};
+    });
 
     Core::Session session;
     Core::Server server{session};

@@ -331,6 +331,10 @@ qtmp4_reader_c::parse_headers() {
 
   if (!g_identifying) {
     calculate_timestamps();
+    if (mtx::hacks::is_engaged(mtx::hacks::KEEP_MP4_GLOBAL_MIN_TIMESTAMP))
+      m_demuxers.erase(std::remove_if(m_demuxers.begin(), m_demuxers.end(), [this](qtmp4_demuxer_cptr const &dmx) {
+        return !demuxing_requested(dmx->type, dmx->id, dmx->language);
+      }), m_demuxers.end());
     calculate_num_bytes_to_process();
   }
 
@@ -341,11 +345,12 @@ qtmp4_reader_c::parse_headers() {
 
 void
 qtmp4_reader_c::verify_track_parameters_and_update_indexes() {
+  auto const keep_min_timestamp = mtx::hacks::is_engaged(mtx::hacks::KEEP_MP4_GLOBAL_MIN_TIMESTAMP);
   for (auto &dmx : m_demuxers) {
     if (m_chapter_track_ids[dmx->container_id])
       dmx->type = 'C';
 
-    else if (!demuxing_requested(dmx->type, dmx->id, dmx->language))
+    else if (!keep_min_timestamp && !demuxing_requested(dmx->type, dmx->id, dmx->language))
       continue;
 
     else if (dmx->is_audio() && !dmx->verify_audio_parameters())
