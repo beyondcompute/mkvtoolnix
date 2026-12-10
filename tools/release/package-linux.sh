@@ -58,7 +58,7 @@ if [[ "$(uname -s)" != "Linux" ]]; then
   exit 1
 fi
 
-for tool in patchelf ldd tar sha256sum; do
+for tool in patchelf ldd tar sha256sum readlink; do
   if ! command -v "${tool}" >/dev/null 2>&1; then
     echo "package-linux: required tool missing on PATH: ${tool}" >&2
     exit 1
@@ -232,8 +232,8 @@ while [[ ${idx} -lt ${#queue[@]} ]]; do
   done <<< "${ldd_out}"
 done
 
-# Force DT_RUNPATH (not RPATH) and $ORIGIN-relative lookup so bundled libs win
-# without needing LD_LIBRARY_PATH.
+# Force DT_RPATH with $ORIGIN-relative lookup so bundled libs win even when
+# LD_LIBRARY_PATH is set.
 patchelf --force-rpath --set-rpath "\$ORIGIN/lib" \
   "${libexec}/mkvtoolnix-core" \
   "${libexec}/mkvmerge" \
@@ -251,6 +251,7 @@ shopt -u nullglob
 
 # Self-audit with LD_LIBRARY_PATH cleared to confirm every non-base dep
 # resolves inside libexec/mkvtui/lib/.
+libdir_real="$(readlink -f "${libdir}")"
 audit_targets=(
   "${libexec}/mkvtoolnix-core"
   "${libexec}/mkvmerge"
@@ -267,8 +268,9 @@ for target in "${audit_targets[@]}"; do
     if [[ "${line}" =~ ^[[:space:]]*([^[:space:]]+)[[:space:]]*=\>[[:space:]]*(/[^[:space:]]+) ]]; then
       soname="${BASH_REMATCH[1]}"
       resolved="${BASH_REMATCH[2]}"
-      if [[ ! "${soname}" =~ ${exclude_re} && "${resolved}" != "${libdir}/"* ]]; then
-        echo "package-linux: audit failed: ${target} resolves ${soname} outside bundle (${resolved})" >&2
+      resolved_real="$(readlink -f "${resolved}")"
+      if [[ ! "${soname}" =~ ${exclude_re} && "${resolved_real}" != "${libdir_real}/"* ]]; then
+        echo "package-linux: audit failed: ${target} resolves ${soname} outside bundle (${resolved} -> ${resolved_real})" >&2
         exit 1
       fi
     fi

@@ -68,6 +68,7 @@ if [[ "$(uname -s)" == "Linux" ]]; then
 
   exclude_re='^(linux-vdso\.so|ld-linux.*\.so|libc\.so|libm\.so|libdl\.so|librt\.so|libpthread\.so|libresolv\.so|libutil\.so|libnsl\.so|libanl\.so|libcrypt\.so|libnss_.*\.so|libgcc_s\.so|libstdc\+\+\.so)(\.|$)'
   libdir="${libexec}/lib"
+  libdir_real="$(readlink -f "${libdir}")"
 
   for elf in \
     "${libexec}/mkvtui" \
@@ -88,8 +89,9 @@ if [[ "$(uname -s)" == "Linux" ]]; then
       if [[ "${line}" =~ ^[[:space:]]*([^[:space:]]+)[[:space:]]*=\>[[:space:]]*(/[^[:space:]]+) ]]; then
         soname="${BASH_REMATCH[1]}"
         resolved="${BASH_REMATCH[2]}"
-        if [[ ! "${soname}" =~ ${exclude_re} && "${resolved}" != "${libdir}/"* ]]; then
-          echo "smoke-test: ${elf} resolves ${soname} outside bundle: ${resolved}" >&2
+        resolved_real="$(readlink -f "${resolved}")"
+        if [[ ! "${soname}" =~ ${exclude_re} && "${resolved_real}" != "${libdir_real}/"* ]]; then
+          echo "smoke-test: ${elf} resolves ${soname} outside bundle: ${resolved} -> ${resolved_real}" >&2
           exit 1
         fi
       fi
