@@ -66,6 +66,10 @@ pub struct Theme {
     accent: Color,
     /// Destination path colour.
     destination: Color,
+    /// Directory gutter markers (`■` / `↑`, non-text UI graphics).
+    directory: Color,
+    /// Distinct highlight for `.mtxcfg` configuration files in Open.
+    configuration: Color,
     /// Cursor row background in an unfocused pane.
     cursor_idle: Color,
     /// Background band for a row currently being dragged.
@@ -79,6 +83,9 @@ pub struct Theme {
     cursor_text: Color,
     /// Softer foreground text on an excluded row's cursor band or lane.
     excluded_cursor_text: Color,
+    /// Transient completion banner foreground and background.
+    ok_notice_text: Color,
+    ok_notice_background: Color,
     /// Transient status notice foreground and background.
     notice_text: Color,
     notice_background: Color,
@@ -90,7 +97,7 @@ pub struct Theme {
     accent_text: Color,
     /// Background stops easing a newly available `handover` band in (empty: no fade).
     arrival_ramp: &'static [Color],
-    /// Track-kind glyph colours on the theme's own ground (`kind_meta` also colours directories).
+    /// Track-kind glyph colours on the theme's own ground.
     kind_video: Color,
     kind_audio: Color,
     kind_subtitles: Color,
@@ -115,6 +122,8 @@ impl Theme {
             heading: Color::Indexed(245),
             accent: Color::Indexed(45),
             destination: Color::Indexed(34),
+            directory: Color::Indexed(31),
+            configuration: Color::Indexed(68),
             cursor_idle: Color::Indexed(238),
             held: Color::Indexed(24),
             cursor_idle_lane: Color::Indexed(241),
@@ -122,6 +131,8 @@ impl Theme {
             cursor_focused_lane: Color::Indexed(243),
             cursor_text: Color::Indexed(231),
             excluded_cursor_text: Color::Indexed(252),
+            ok_notice_text: Color::Indexed(194),
+            ok_notice_background: Color::Indexed(22),
             notice_text: Color::Indexed(232),
             notice_background: Color::Indexed(220),
             alert: Color::Indexed(167),
@@ -158,6 +169,8 @@ impl Theme {
             heading: Color::Indexed(241),
             accent: Color::Indexed(23),
             destination: Color::Indexed(22),
+            directory: Color::Indexed(31),
+            configuration: Color::Indexed(25),
             cursor_idle: Color::Indexed(254),
             held: Color::Indexed(153),
             cursor_idle_lane: Color::Indexed(252),
@@ -165,6 +178,8 @@ impl Theme {
             cursor_focused_lane: Color::Indexed(250),
             cursor_text: Color::Indexed(232),
             excluded_cursor_text: Color::Indexed(238),
+            ok_notice_text: Color::Indexed(22),
+            ok_notice_background: Color::Indexed(194),
             notice_text: Color::Indexed(232),
             notice_background: Color::Indexed(220),
             alert: Color::Indexed(160),
@@ -200,6 +215,8 @@ impl Theme {
             heading: reset,
             accent: reset,
             destination: reset,
+            directory: reset,
+            configuration: reset,
             cursor_idle: reset,
             held: reset,
             cursor_idle_lane: reset,
@@ -207,6 +224,8 @@ impl Theme {
             cursor_focused_lane: reset,
             cursor_text: reset,
             excluded_cursor_text: reset,
+            ok_notice_text: reset,
+            ok_notice_background: reset,
             notice_text: reset,
             notice_background: reset,
             alert: reset,
@@ -273,9 +292,15 @@ impl Theme {
         self.plain_only(style, Modifier::ITALIC)
     }
 
-    /// Directory entries in a file browser (shares `kind_meta` with chapters and tags).
+    /// Non-text directory markers (`■` / `↑`) in file browsers (≥ 3.0:1 UI graphic).
     pub fn directory(&self) -> Style {
-        let style = Style::default().fg(self.kind_meta);
+        let style = Style::default().fg(self.directory);
+        self.plain_only(style, Modifier::BOLD)
+    }
+
+    /// Distinct text highlight for `.mtxcfg` configuration files in Open (≥ 4.5:1 AA).
+    pub fn configuration(&self) -> Style {
+        let style = Style::default().fg(self.configuration);
         self.plain_only(style, Modifier::BOLD)
     }
 
@@ -337,7 +362,7 @@ impl Theme {
     /// Markers that stand in for a cursor band when there is no colour to draw one with.
     fn cursor_marker(&self, cursor: CursorState) -> Modifier {
         match (self.mode, cursor) {
-            (Mode::Plain, CursorState::Idle) => Modifier::UNDERLINED,
+            (Mode::Plain, CursorState::Idle) => Modifier::BOLD | Modifier::UNDERLINED,
             (Mode::Plain, CursorState::Focused) => Modifier::REVERSED,
             _ => Modifier::empty(),
         }
@@ -431,9 +456,10 @@ impl Theme {
     pub fn editable_cell(&self, cursor: CursorState) -> Style {
         let lane = match cursor {
             CursorState::None => {
-                return Style::default()
+                let style = Style::default()
                     .fg(self.editable_text)
                     .bg(self.editable_ground);
+                return self.plain_only(style, Modifier::UNDERLINED);
             }
             CursorState::Idle => self.cursor_idle_lane,
             CursorState::Focused => self.cursor_focused_lane,
@@ -540,6 +566,7 @@ impl Theme {
         Style::default()
             .fg(self.divider)
             .add_modifier(Modifier::BOLD)
+            .remove_modifier(Modifier::UNDERLINED)
     }
 
     /// Column caption style over editable columns.
@@ -547,6 +574,14 @@ impl Theme {
         Style::default()
             .fg(self.heading)
             .add_modifier(Modifier::BOLD)
+    }
+
+    /// Clean completion banner (e.g., muxing, extraction, re-encoding, or save succeeded).
+    pub fn ok_notice(&self) -> Style {
+        let style = Style::default()
+            .fg(self.ok_notice_text)
+            .bg(self.ok_notice_background);
+        self.plain_only(style, Modifier::BOLD)
     }
 
     pub fn notice(&self) -> Style {
@@ -961,10 +996,23 @@ fn is_light(background: u8) -> bool {
     }
 }
 
-/// Converts an xterm 256-colour index to sRGB bytes `(0..=255)`.
-fn indexed_rgb(index: u8) -> (f64, f64, f64) {
-    let value = |v: u8| f64::from(v);
+/// Conservative dark terminal background colour used for contrast checks.
+pub const DARK_GROUND: Color = Color::Indexed(234);
 
+/// Conservative light terminal background colour used for contrast checks.
+pub const LIGHT_GROUND: Color = Color::Indexed(255);
+
+/// Conservative contrast reference background for a theme [`Mode`], or `None` for [`Mode::Plain`].
+pub fn ground_for(mode: Mode) -> Option<Color> {
+    match mode {
+        Mode::Dark => Some(DARK_GROUND),
+        Mode::Light => Some(LIGHT_GROUND),
+        Mode::Plain => None,
+    }
+}
+
+/// Converts an xterm 256-colour index to `(red, green, blue)` bytes `(0..=255)`.
+pub fn indexed_rgb_u8(index: u8) -> (u8, u8, u8) {
     match index {
         0..=15 => {
             let base: [(u8, u8, u8); 16] = [
@@ -985,47 +1033,52 @@ fn indexed_rgb(index: u8) -> (f64, f64, f64) {
                 (0, 255, 255),
                 (255, 255, 255),
             ];
-            let (red, green, blue) = base[index as usize];
-            (value(red), value(green), value(blue))
+            base[index as usize]
         }
         16..=231 => {
             let steps = [0u8, 95, 135, 175, 215, 255];
             let at = index - 16;
             (
-                value(steps[(at / 36) as usize]),
-                value(steps[((at / 6) % 6) as usize]),
-                value(steps[(at % 6) as usize]),
+                steps[(at / 36) as usize],
+                steps[((at / 6) % 6) as usize],
+                steps[(at % 6) as usize],
             )
         }
         _ => {
-            let grey = value(8 + (index - 232) * 10);
+            let grey = 8 + (index - 232) * 10;
             (grey, grey, grey)
         }
     }
 }
 
-#[cfg(test)]
-mod contrast {
-    use super::*;
+/// Converts an xterm 256-colour index to sRGB channels `(0.0..=255.0)`.
+fn indexed_rgb(index: u8) -> (f64, f64, f64) {
+    let (red, green, blue) = indexed_rgb_u8(index);
+    (f64::from(red), f64::from(green), f64::from(blue))
+}
 
-    fn luminance(colour: Color) -> Option<f64> {
+/// Computes the WCAG 2.1 contrast ratio between two indexed terminal colours.
+///
+/// Returns `None` if either colour is not `Color::Indexed(_)`.
+pub fn contrast_ratio(a: Color, b: Color) -> Option<f64> {
+    let luminance = |colour: Color| -> Option<f64> {
         let Color::Indexed(index) = colour else {
             return None;
         };
         let (red, green, blue) = indexed_rgb(index);
-
         Some(relative_luminance(red / 255.0, green / 255.0, blue / 255.0))
-    }
+    };
 
-    fn ratio(a: Color, b: Color) -> Option<f64> {
-        let (a, b) = (luminance(a)?, luminance(b)?);
-        let (hi, lo) = if a > b { (a, b) } else { (b, a) };
+    let (a, b) = (luminance(a)?, luminance(b)?);
+    let (hi, lo) = if a > b { (a, b) } else { (b, a) };
 
-        Some((hi + 0.05) / (lo + 0.05))
-    }
+    Some((hi + 0.05) / (lo + 0.05))
+}
 
-    const DARK_GROUND: Color = Color::Indexed(234);
-    const LIGHT_GROUND: Color = Color::Indexed(255);
+#[cfg(test)]
+mod contrast {
+    use super::contrast_ratio as ratio;
+    use super::*;
 
     fn assert_contrast(which: &str, name: &str, foreground: Color, background: Color, floor: f64) {
         let got = ratio(foreground, background).unwrap_or_else(|| {
@@ -1069,6 +1122,7 @@ mod contrast {
                 ("heading", theme.heading),
                 ("accent", theme.accent),
                 ("destination", theme.destination),
+                ("configuration", theme.configuration),
                 ("alert", theme.alert),
                 ("video kind", theme.kind_video),
                 ("audio kind", theme.kind_audio),
@@ -1082,6 +1136,9 @@ mod contrast {
             ] {
                 assert_contrast(which, name, colour, ground, 4.5);
             }
+
+            // Non-text UI graphics (directory `■`/`↑` markers) follow WCAG 1.4.11 ≥ 3.0:1.
+            assert_contrast(which, "directory marker", theme.directory, ground, 3.0);
 
             for (name, style) in [
                 ("editable cell", theme.editable_cell(CursorState::None)),
@@ -1110,6 +1167,7 @@ mod contrast {
                     "handover arriving, late",
                     theme.handover_arriving(Theme::ARRIVAL_MS * 3 / 4),
                 ),
+                ("ok notice", theme.ok_notice()),
                 ("notice", theme.notice()),
                 ("alert notice", theme.alert_notice()),
                 ("idle excluded row", theme.excluded_row(CursorState::Idle)),
@@ -1600,6 +1658,7 @@ mod tests {
             ("accent".into(), theme.accent()),
             ("destination".into(), theme.destination()),
             ("directory".into(), theme.directory()),
+            ("configuration".into(), theme.configuration()),
             ("border(true)".into(), theme.border(true)),
             ("border(false)".into(), theme.border(false)),
             ("progress_fill".into(), theme.progress_fill()),
@@ -1619,6 +1678,7 @@ mod tests {
             ("handover".into(), theme.handover()),
             ("divider".into(), theme.divider()),
             ("heading".into(), theme.heading()),
+            ("ok_notice".into(), theme.ok_notice()),
             ("notice".into(), theme.notice()),
             ("alert_notice".into(), theme.alert_notice()),
             ("footer".into(), theme.footer()),
@@ -1731,6 +1791,26 @@ mod tests {
         assert_ne!(none, idle, "an idle cursor row looks like no cursor");
         assert_ne!(idle, focused, "focus is not visible on the cursor row");
         assert!(focused.contains(Modifier::REVERSED));
+        let editable = theme.editable_cell(CursorState::None);
+        assert!(
+            editable.add_modifier.contains(Modifier::UNDERLINED),
+            "plain editable fields should show an underline"
+        );
+        assert_ne!(
+            modifiers(editable),
+            modifiers(theme.normal()),
+            "plain editable fields must differ from normal text"
+        );
+        assert_ne!(
+            modifiers(editable),
+            modifiers(theme.read_only_cell(CursorState::None)),
+            "plain editable fields must differ from read-only text"
+        );
+        assert_ne!(
+            modifiers(editable),
+            idle,
+            "plain off-cursor editable fields must differ from idle cursor row"
+        );
         assert_eq!(
             modifiers(theme.editable_cell(CursorState::Focused)),
             focused,
@@ -1760,6 +1840,21 @@ mod tests {
             theme.handover_arriving(0),
             theme.handover(),
             "there is no fade without colour"
+        );
+        assert_ne!(
+            modifiers(theme.ok_notice()),
+            modifiers(theme.normal()),
+            "an ok banner is plain text"
+        );
+        assert_ne!(
+            modifiers(theme.ok_notice()),
+            modifiers(theme.notice()),
+            "an ok banner is styled like a warning"
+        );
+        assert_ne!(
+            modifiers(theme.ok_notice()),
+            modifiers(theme.alert_notice()),
+            "an ok banner is styled like an alert"
         );
         assert_ne!(
             modifiers(theme.notice()),

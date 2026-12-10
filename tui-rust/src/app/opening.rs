@@ -124,7 +124,7 @@ impl Opening {
     }
 
     pub fn dims(&self, entry: &crate::paths::Entry) -> bool {
-        entry.directory || !entry.media
+        !entry.directory && !entry.media
     }
 
     pub fn chosen(&self) -> Option<&crate::paths::Entry> {

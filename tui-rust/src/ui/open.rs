@@ -97,7 +97,16 @@ fn listing(field: &Opening, title: String, error: Option<&str>) -> path_box::Sur
                 shown: entry.shown(),
                 chosen: field.is_chosen(at),
                 marked: field.is_marked(entry),
-                apart: crate::paths::is_configuration(&entry.name),
+                apart: !entry.directory && crate::paths::is_configuration(&entry.name),
+                kind: if entry.directory {
+                    if entry.name == ".." {
+                        path_box::RowKind::Parent
+                    } else {
+                        path_box::RowKind::Directory
+                    }
+                } else {
+                    path_box::RowKind::File
+                },
                 order: order_of(field, entry),
                 dim: field.dims(entry),
             })

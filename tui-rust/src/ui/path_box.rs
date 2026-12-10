@@ -14,12 +14,21 @@ use super::fit;
 const LIST_ROWS: usize = 14;
 const MAX_LIST_ROWS: usize = 18;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowKind {
+    File,
+    Directory,
+    Parent,
+}
+
 pub struct Row {
     pub shown: String,
     pub chosen: bool,
     pub marked: bool,
     /// Highlighted in a distinct hue (e.g. `.mtxcfg` configuration files in Open).
     pub apart: bool,
+    /// File row, child directory (`■`), or parent directory (`↑`).
+    pub kind: RowKind,
     /// Superscript position in an ordered multi-file selection.
     pub order: Option<&'static str>,
     pub dim: bool,
@@ -260,14 +269,28 @@ fn build_body(
             } else if row.dim {
                 theme.dim()
             } else if row.apart {
-                theme.directory()
+                theme.configuration()
             } else {
                 theme.normal()
             };
-            let tick = if row.marked { "\u{2713}" } else { " " };
-            let marks = match row.order {
-                Some(order) => format!("{order}{tick} "),
-                None => format!(" {tick} "),
+            let is_dir = matches!(row.kind, RowKind::Directory | RowKind::Parent);
+            let mark_style = if row.chosen {
+                theme.text_entry()
+            } else if is_dir {
+                theme.directory()
+            } else {
+                style
+            };
+            let marks = match row.kind {
+                RowKind::Parent => " \u{2191} ".to_owned(),
+                RowKind::Directory => " \u{25a0} ".to_owned(),
+                RowKind::File => {
+                    let tick = if row.marked { "\u{2713}" } else { " " };
+                    match row.order {
+                        Some(order) => format!("{order}{tick} "),
+                        None => format!(" {tick} "),
+                    }
+                }
             };
 
             let marks_width = super::display_width(&marks);
@@ -275,7 +298,7 @@ fn build_body(
             let shown = super::elide_middle(&row.shown, entry_room);
             let used = marks_width + super::display_width(&shown);
             lines.push(Line::from(vec![
-                Span::styled(marks, style),
+                Span::styled(marks, mark_style),
                 Span::styled(shown, style),
                 Span::styled(" ".repeat((width as usize).saturating_sub(used)), style),
             ]));
@@ -526,6 +549,7 @@ mod tests {
                 chosen: true,
                 dim: false,
                 apart: false,
+                kind: RowKind::File,
                 shown: "file.mkv".into(),
             }],
             at: 0,
@@ -555,6 +579,7 @@ mod tests {
                 chosen: false,
                 dim: false,
                 apart: false,
+                kind: RowKind::File,
                 shown: "12345".into(),
             }],
             at: 0,

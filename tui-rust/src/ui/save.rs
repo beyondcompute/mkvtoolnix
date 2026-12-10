@@ -146,8 +146,9 @@ fn surface(field: &Saving) -> path_box::Surface {
             chosen: field.is_chosen(0),
             marked: false,
             apart: false,
+            kind: path_box::RowKind::Parent,
             order: None,
-            dim: true,
+            dim: false,
         })
         .into_iter()
         .chain(
@@ -160,8 +161,13 @@ fn surface(field: &Saving) -> path_box::Surface {
                     chosen: field.is_chosen(at + parent_offset),
                     marked: false,
                     apart: false,
+                    kind: if entry.directory {
+                        path_box::RowKind::Directory
+                    } else {
+                        path_box::RowKind::File
+                    },
                     order: None,
-                    dim: entry.directory,
+                    dim: false,
                 }),
         )
         .collect();

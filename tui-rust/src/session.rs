@@ -303,7 +303,7 @@ pub fn apply(
                     persist_metadata: true,
                 })
                 .map(|_| {
-                    note = Some(app::Notice::Info(format!("saved {shown}")));
+                    note = Some(app::Notice::Ok(format!("saved {shown}")));
                     None
                 })
         }
@@ -497,6 +497,7 @@ pub fn apply(
 
     if let Some(notice) = note {
         match notice {
+            app::Notice::Ok(text) => application.set_ok(text),
             app::Notice::Alert(text) => application.set_error(text),
             app::Notice::Info(text) => application.set_notice(text),
         }
@@ -638,10 +639,10 @@ pub fn drain_encoder(
                 match finished.status {
                     wire::EncodeOutcome::Ok => match job {
                         Some(job) => match substitute(client, application, &job) {
-                            Ok(message) => application.set_notice(message),
+                            Ok(message) => application.set_ok(message),
                             Err(message) => application.set_error(message),
                         },
-                        None => application.set_notice("re-encoding finished".to_owned()),
+                        None => application.set_ok("re-encoding finished".to_owned()),
                     },
                     wire::EncodeOutcome::Aborted => {
                         application.set_notice("re-encoding stopped".to_owned());
@@ -677,7 +678,7 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
 
     let (refresh, add_extracted) = apply_notifications_with_extract(&notes, application);
 
-    if let Some(path) = add_extracted {
+    if let Some((path, clean)) = add_extracted {
         match client.ask(wire::AddFiles {
             paths: vec![path.clone()],
             select: Some(false),
@@ -686,7 +687,12 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
                 application.adopt(state);
                 measure(client, application);
                 let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
-                application.set_notice(format!("extracted & added {name} (unselected)"));
+                let text = format!("extracted & added {name} (unselected)");
+                if clean {
+                    application.set_ok(text);
+                } else {
+                    application.set_notice(text);
+                }
                 return true;
             }
             Err(error) => application.set_error(format!(
@@ -719,7 +725,7 @@ fn apply_notifications(
 fn apply_notifications_with_extract(
     notes: &[crate::core::client::Notification],
     application: &mut app::App,
-) -> (bool, Option<String>) {
+) -> (bool, Option<(String, bool)>) {
     let mut refresh = false;
     let mut add_extracted = None;
     let now = app::Message::now();
@@ -759,10 +765,12 @@ fn apply_notifications_with_extract(
                 if finished.status == wire::Outcome::Failed && finished.error.is_some() {
                     application.post(app::Severity::Failed, summary.clone(), now);
                 }
-                if finished.status == wire::Outcome::Failed {
-                    application.set_error(summary);
-                } else {
-                    application.set_notice(summary);
+                match finished.status {
+                    wire::Outcome::Ok => application.set_ok(summary),
+                    wire::Outcome::Warnings | wire::Outcome::Aborted => {
+                        application.set_notice(summary);
+                    }
+                    wire::Outcome::Failed => application.set_error(summary),
                 }
             }
 
@@ -837,13 +845,13 @@ fn apply_notifications_with_extract(
                 let summary = match finished.status {
                     wire::Outcome::Ok => {
                         if add_after && !target_path.is_empty() {
-                            add_extracted = Some(target_path.clone());
+                            add_extracted = Some((target_path.clone(), true));
                         }
                         format!("extracted {name}")
                     }
                     wire::Outcome::Warnings => {
                         if add_after && !target_path.is_empty() {
-                            add_extracted = Some(target_path.clone());
+                            add_extracted = Some((target_path.clone(), false));
                         }
                         let unit = if finished.warnings == 1 {
                             "warning"
@@ -861,10 +869,12 @@ fn apply_notifications_with_extract(
                 if finished.status == wire::Outcome::Failed && finished.error.is_some() {
                     application.post(app::Severity::Failed, summary.clone(), now);
                 }
-                if finished.status == wire::Outcome::Failed {
-                    application.set_error(summary);
-                } else {
-                    application.set_notice(summary);
+                match finished.status {
+                    wire::Outcome::Ok => application.set_ok(summary),
+                    wire::Outcome::Warnings | wire::Outcome::Aborted => {
+                        application.set_notice(summary);
+                    }
+                    wire::Outcome::Failed => application.set_error(summary),
                 }
             }
 
@@ -1258,8 +1268,8 @@ mod tests {
         ));
         assert_eq!(application.log(), app::Log::Viewer { position: None });
         assert_eq!(
-            application.message(),
-            Some("muxing finished with 3069 warnings"),
+            application.notice(),
+            Some(&app::Notice::Info("muxing finished with 3069 warnings".to_owned())),
         );
         let last = application.messages().last().unwrap();
         assert_eq!(last.text, "warning 3069");
@@ -1278,7 +1288,10 @@ mod tests {
             )],
             &mut application,
         ));
-        assert_eq!(application.message(), Some("muxing stopped"));
+        assert_eq!(
+            application.notice(),
+            Some(&app::Notice::Info("muxing stopped".to_owned())),
+        );
     }
 
     #[test]
@@ -1315,6 +1328,10 @@ mod tests {
             serde_json::json!({ "status": "ok", "warnings": 0 }),
         );
         assert!(apply_notifications(&[finished_note], &mut application));
+        assert_eq!(
+            application.notice(),
+            Some(&app::Notice::Ok("muxing finished".to_owned())),
+        );
     }
 
     #[test]

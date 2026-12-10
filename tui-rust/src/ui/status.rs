@@ -54,6 +54,7 @@ fn posted(view: &View, message: &crate::app::Message, width: u16) -> Line<'stati
 
 enum Banner<'a> {
     Alert(&'a str),
+    Ok(&'a str),
     Notice(&'a str),
     Muxing,
     Extracting,
@@ -76,6 +77,8 @@ impl<'a> Banner<'a> {
             Self::Extracting
         } else if view.encoding.running() {
             Self::Encoding
+        } else if let Some(crate::app::Notice::Ok(text)) = &view.notice {
+            Self::Ok(text)
         } else if let Some(crate::app::Notice::Info(text)) = &view.notice {
             Self::Notice(text)
         } else if view.log == crate::app::Log::Line
@@ -108,6 +111,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
 
     let message = match Banner::from_view(view) {
         Banner::Alert(text) => Some(banner_line(text, area.width, view.theme.alert_notice())),
+        Banner::Ok(text) => Some(banner_line(text, area.width, view.theme.ok_notice())),
         Banner::Notice(text) => Some(banner_line(text, area.width, view.theme.notice())),
         Banner::Muxing => Some(progress_row(view, area.width, rows == 1)),
         Banner::Extracting => Some(extracting_row(view, area.width, rows == 1)),
@@ -1118,6 +1122,9 @@ mod tests {
         };
         assert!(matches!(Banner::from_view(&view), Banner::Alert("notice")));
 
+        view.notice = Some(crate::app::Notice::Ok("done".to_owned()));
+        assert!(matches!(Banner::from_view(&view), Banner::Muxing));
+
         view.notice = Some(crate::app::Notice::Info("notice".to_owned()));
         assert!(matches!(Banner::from_view(&view), Banner::Muxing));
 
@@ -1127,6 +1134,9 @@ mod tests {
         };
         view.state = &idle;
         assert!(matches!(Banner::from_view(&view), Banner::Notice("notice")));
+
+        view.notice = Some(crate::app::Notice::Ok("done".to_owned()));
+        assert!(matches!(Banner::from_view(&view), Banner::Ok("done")));
 
         view.notice = None;
         assert!(matches!(Banner::from_view(&view), Banner::LastPosted(_)));

@@ -3892,3 +3892,122 @@ fn live_stage_distinguishes_disabled_global_hidden_contextual_and_handover_hints
     let enc_x = column_of(&stext[enc_y as usize], "encode").expect("encode label") as u16;
     assert_eq!(Some(settled.buffer[(enc_x, enc_y)].bg), theme.handover().bg);
 }
+
+#[test]
+fn directories_in_open_and_save_show_blue_marker_before_normal_name() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    use mtx_tui::app::{Action, App};
+
+    let root = tempfile::tempdir().expect("a temporary directory");
+    std::fs::create_dir(root.path().join("episodes")).expect("a subdirectory");
+    std::fs::write(root.path().join("movie.mkv"), []).expect("a media file");
+    std::fs::write(root.path().join("settings.mtxcfg"), []).expect("a configuration file");
+
+    let mut state = sample_state();
+    state.global.destination = root.path().join("out.mkv").to_string_lossy().into_owned();
+
+    let assert_dir_row = |rendered: &mtx_tui::preview::Rendered,
+                          theme: Theme,
+                          name: &str,
+                          marker: &str,
+                          sibling: Option<&str>| {
+        let lines = rendered.lines();
+        let y = find_row(&lines, name) as u16;
+        let name_x = column_of(&lines[y as usize], name).expect("directory name column");
+        assert!(name_x >= 3, "expected 3-cell left gutter before {name}");
+        let cells: Vec<char> = lines[y as usize].chars().collect();
+        let prefix: String = cells[name_x - 3..name_x].iter().collect();
+        assert_eq!(
+            prefix,
+            format!(" {marker} "),
+            "prefix before {name} in {}",
+            lines[y as usize]
+        );
+
+        let base = ratatui::buffer::Cell::EMPTY.style();
+        let marker_cell = &rendered.buffer[((name_x - 2) as u16, y)];
+        assert_eq!(marker_cell.symbol(), marker);
+        assert_eq!(marker_cell.style(), base.patch(theme.directory()));
+
+        let name_cell = &rendered.buffer[(name_x as u16, y)];
+        assert_eq!(name_cell.style(), base.patch(theme.normal()));
+
+        if let Some(file_name) = sibling {
+            let file_y = find_row(&lines, file_name);
+            let file_x = column_of(&lines[file_y], file_name).expect("sibling file column");
+            assert_eq!(name_x, file_x, "folder and file names should align");
+        }
+    };
+
+    for theme in [Theme::dark(), Theme::light(), Theme::plain()] {
+        let mut open_app =
+            App::starting_from(state.clone(), Some(format!("{}/", root.path().display())));
+        open_app.knows_media(std::collections::HashSet::from(["mkv".to_owned()]));
+        open_app.act(Action::Open);
+        open_app.key_in_opening(KeyCode::Down, KeyModifiers::NONE);
+        open_app.key_in_opening(KeyCode::Down, KeyModifiers::NONE);
+        let open_rendered = Preview::from_app(open_app).theme(theme).render(80, 24);
+        assert_dir_row(&open_rendered, theme, "../", "\u{2191}", Some("movie.mkv"));
+        assert_dir_row(
+            &open_rendered,
+            theme,
+            "episodes/",
+            "\u{25a0}",
+            Some("movie.mkv"),
+        );
+
+        let mut save_app =
+            App::starting_from(state.clone(), Some(format!("{}/", root.path().display())));
+        save_app.act(Action::Save);
+        let save_rendered = Preview::from_app(save_app).theme(theme).render(80, 24);
+        assert_dir_row(&save_rendered, theme, "../", "\u{2191}", None);
+        assert_dir_row(
+            &save_rendered,
+            theme,
+            "episodes/",
+            "\u{25a0}",
+            Some("settings.mtxcfg"),
+        );
+    }
+}
+
+#[test]
+fn ok_notice_uses_mint_banner_distinct_from_warning_notice() {
+    use mtx_tui::app::App;
+
+    let base = ratatui::buffer::Cell::EMPTY.style();
+    for theme in [Theme::dark(), Theme::light(), Theme::plain()] {
+        let mut ok_app = App::new(sample_state());
+        ok_app.set_ok("muxing finished".to_owned());
+        let ok_rendered = Preview::from_app(ok_app).theme(theme).render(80, 24);
+        let ok_lines = ok_rendered.lines();
+        let ok_y = find_row(&ok_lines, "muxing finished") as u16;
+        let ok_x = column_of(&ok_lines[ok_y as usize], "muxing finished").expect("ok text") as u16;
+        assert_eq!(
+            ok_rendered.buffer[(ok_x, ok_y)].style(),
+            base.patch(theme.ok_notice()),
+            "{:?} ok banner style",
+            theme.mode(),
+        );
+
+        let mut warn_app = App::new(sample_state());
+        warn_app.set_notice("muxing finished with 7569 warnings".to_owned());
+        let warn_rendered = Preview::from_app(warn_app).theme(theme).render(80, 24);
+        let warn_lines = warn_rendered.lines();
+        let warn_y = find_row(&warn_lines, "muxing finished with 7569 warnings") as u16;
+        let warn_x = column_of(&warn_lines[warn_y as usize], "muxing finished with 7569 warnings")
+            .expect("warn text") as u16;
+        assert_eq!(
+            warn_rendered.buffer[(warn_x, warn_y)].style(),
+            base.patch(theme.notice()),
+            "{:?} warning banner style",
+            theme.mode(),
+        );
+        assert_ne!(
+            ok_rendered.buffer[(ok_x, ok_y)].style(),
+            warn_rendered.buffer[(warn_x, warn_y)].style(),
+            "{:?} ok and warn banners should look distinct",
+            theme.mode(),
+        );
+    }
+}

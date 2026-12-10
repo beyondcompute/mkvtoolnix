@@ -183,6 +183,7 @@ impl Activity {
 /// Transient single-line status banner shown above the key hints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Notice {
+    Ok(String),
     Info(String),
     Alert(String),
 }
@@ -190,7 +191,7 @@ pub enum Notice {
 impl Notice {
     pub fn text(&self) -> &str {
         match self {
-            Self::Info(text) | Self::Alert(text) => text,
+            Self::Ok(text) | Self::Info(text) | Self::Alert(text) => text,
         }
     }
 
@@ -1147,6 +1148,10 @@ impl App {
 
     pub fn set_error(&mut self, text: String) {
         self.notice = Some(Notice::Alert(text));
+    }
+
+    pub fn set_ok(&mut self, text: String) {
+        self.notice = Some(Notice::Ok(text));
     }
 
     pub fn set_notice(&mut self, text: String) {
