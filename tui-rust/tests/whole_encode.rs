@@ -935,9 +935,17 @@ fn vob_mpeg_ps_encodes_requested_track_by_stream_identity_and_after_reorder() {
         return;
     };
 
+    assert_eq!(
+        harness.app.state.files[0].container_id,
+        "MPEG program stream",
+        "expected stable containerId for MPEG-PS"
+    );
+    // Simulate a non-English display catalog (e.g. German) to prove stream identity
+    // does not rely on `container` remaining English.
+    harness.app.state.files[0].container = "MPEG-Programmdatenstrom".to_owned();
     assert!(
         harness.app.state.files[0].requires_stream_identity(),
-        "expected MPEG program stream container, got {:?}",
+        "expected MPEG program stream identity even with localized container {:?}",
         harness.app.state.files[0].container
     );
 

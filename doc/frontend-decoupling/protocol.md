@@ -107,7 +107,10 @@ input changes during the run. The CLI equivalent is `run --allow-incomplete`.
 
 Files report `completeness` as `"complete"`, `"missing"`, `"short"`, `"sparse"`,
 or `"unknown"`, along with optional `multiPart` and `playlist` booleans when
-a source spans linked parts or a playlist. Files and tracks report both `appended` (whether they are appended) and
+a source spans linked parts or a playlist. Files also carry both display
+`container` (localized) and stable untranslated `containerId` (also returned
+by `identify.file`) so frontends never branch on translated container names.
+Files and tracks report both `appended` (whether they are appended) and
 `appendedTo` (the parent ID, since removing a parent file removes everything
 appended to it).
 

@@ -478,12 +478,18 @@ scenario "identify.file inspects without adding" do |c, tmp_dir|
   probed = c.result("identify.file", "path" => File.join(tmp_dir, "Probe.mkv"))
 
   expect(probed["container"] == "Matroska", "expected the container, got #{probed['container'].inspect}")
+  expect(probed["containerId"] == "Matroska", "expected stable containerId, got #{probed['containerId'].inspect}")
   expect(probed["tracks"].size == 1, "expected one track, got #{probed['tracks'].size}")
   expect(probed["tracks"].first["language"] == "en", "expected BCP 47 normalisation, got #{probed['tracks'].first['language'].inspect}")
 
   # Inspecting must not commit: addFiles applies defaults, sorts by type and
   # recomputes the destination, and a file picker should be able to look first.
   expect(c.result("merge.state") == before, "identify.file changed the configuration")
+  expect(before["files"].empty?, "precondition: unexpected files before add")
+
+  added = c.result("merge.addFiles", "paths" => [ File.join(tmp_dir, "Probe.mkv") ])
+  expect(added["files"].first["containerId"] == "Matroska",
+         "state file missing stable containerId: #{added['files'].first.inspect}")
 end
 
 scenario "the track schema describes what applies where" do |c|

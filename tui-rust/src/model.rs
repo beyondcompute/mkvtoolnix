@@ -73,6 +73,8 @@ pub struct File {
     pub file_name: String,
     #[serde(default)]
     pub container: String,
+    #[serde(rename = "containerId", default)]
+    pub container_id: String,
     #[serde(default)]
     pub appended: bool,
     #[serde(rename = "appendedTo", default)]
@@ -100,7 +102,12 @@ pub struct File {
 
 impl File {
     pub fn requires_stream_identity(&self) -> bool {
-        self.container.eq_ignore_ascii_case("MPEG program stream")
+        let id = if self.container_id.is_empty() {
+            self.container.as_str()
+        } else {
+            self.container_id.as_str()
+        };
+        id.eq_ignore_ascii_case("MPEG program stream")
     }
 }
 

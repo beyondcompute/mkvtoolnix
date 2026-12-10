@@ -1498,10 +1498,19 @@ mod tests {
         };
 
         let vob_state: crate::model::State = serde_json::from_value(serde_json::json!({
-            "files": [{ "id": "f0", "fileName": "/tmp/two.vob", "container": "MPEG program stream" }],
+            "files": [{
+                "id": "f0",
+                "fileName": "/tmp/two.vob",
+                "container": "MPEG-Programmdatenstrom",
+                "containerId": "MPEG program stream"
+            }],
             "tracks": [{ "id": "t0", "type": "audio", "file": "f0", "trackId": 0, "copy": true }]
         }))
         .expect("vob state");
+        assert!(
+            vob_state.files[0].requires_stream_identity(),
+            "translated container must still require stream identity via containerId"
+        );
         let mut vob_app = App::new(vob_state);
         vob_app.learn_encoders(older_sidecar.clone());
         assert_eq!(vob_app.effect_of(Action::Encode), Effect::Local);

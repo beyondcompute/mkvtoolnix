@@ -403,10 +403,11 @@ describeFile(Session const &session,
   QJsonObject object;
 
   auto id            = session.idFor(&file);
-  object[Q("id")]        = id;
-  object[Q("fileName")]  = file.m_fileName;
-  object[Q("container")] = file.container();
-  object[Q("appended")]  = appended;
+  object[Q("id")]          = id;
+  object[Q("fileName")]    = file.m_fileName;
+  object[Q("container")]   = file.container();
+  object[Q("containerId")] = Q(mtx::file_type_t::get_name(file.m_type).get_untranslated());
+  object[Q("appended")]    = appended;
 
   // *Which* file it is appended to, as a track already reports. Without it a
   // front-end can see that a file is appended and not whose child it is, so
@@ -1309,8 +1310,9 @@ Server::dispatch(Rpc::Request const &request) {
 
     // Described from the file itself rather than through the session, since
     // nothing here is added to it and so nothing has an id.
-    result[Q("fileName")]  = file->m_fileName;
-    result[Q("container")] = file->container();
+    result[Q("fileName")]    = file->m_fileName;
+    result[Q("container")]   = file->container();
+    result[Q("containerId")] = Q(mtx::file_type_t::get_name(file->m_type).get_untranslated());
 
     QJsonArray tracks;
     for (auto const &track : file->m_tracks) {
