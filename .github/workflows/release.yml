@@ -88,11 +88,11 @@ jobs:
           CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime
         run: |
           ./autogen.sh
-          CC="ccache gcc" CXX="ccache g++" ./configure --disable-update-check --without-dvdread
+          CC="ccache gcc" CXX="ccache g++" ./configure --disable-update-check --without-dvdread --disable-dbus
           rake -j"$(nproc)" apps:mkvmerge apps:mkvextract apps:core
 
       - name: Build Rust workspace binaries
-        run: cargo build --release --bins
+        run: cargo build --release --locked --bins
 
       - name: Package Linux tarball
         run: |
