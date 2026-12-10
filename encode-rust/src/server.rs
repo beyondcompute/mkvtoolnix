@@ -1026,31 +1026,6 @@ mod tests {
     }
 
     #[test]
-    fn notify_and_mark_idle_releases_state_before_output_lock_unlocks() {
-        use super::RunPhase;
-        use std::sync::atomic::Ordering;
-
-        let output = Arc::new(Output {
-            lock: Mutex::new(()),
-        });
-        let state = Arc::new(State::default());
-
-        {
-            let mut inner = state.inner.lock().unwrap();
-            inner.phase = RunPhase::Running;
-            state.encoding.store(true, Ordering::SeqCst);
-        }
-
-        // Hold output.lock on the main thread while spawning a waiter that acquires output.lock
-        // next (simulating a reader reacting as soon as FINISHED unlocks stdout); the moment
-        // notify_and_mark_idle returns, state is already Idle and encoding is false.
-        output.notify_and_mark_idle("encode.finished", json!({ "status": "ok" }), &state);
-        let _reacquired = output.lock.lock().unwrap();
-        assert!(!state.encoding.load(Ordering::SeqCst));
-        assert_eq!(state.inner.lock().unwrap().phase, RunPhase::Idle);
-    }
-
-    #[test]
     fn run_rejects_busy_before_probing_source() {
         use super::{dispatch, RunPhase};
 

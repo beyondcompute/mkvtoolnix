@@ -132,8 +132,9 @@ clean: clean-rust clean-cpp sanitizers-clean
 
 # Launch mkvtui (pass files or flags after -- or directly)
 [group('tui')]
+[positional-arguments]
 tui *args:
-    cargo run -p mkvtui -- {{args}}
+    cargo run -p mkvtui -- "$@"
 
 # Render a headless sample TUI frame without starting the core
 [group('tui')]
@@ -147,13 +148,15 @@ tui-theme-probe:
 
 # Preview folder markers, palette candidates, and status banners with live WCAG contrast math
 [group('tui')]
+[positional-arguments]
 tui-theme-lab *args:
-    cargo run -q -p mkvtui --example theme_lab -- {{args}}
+    cargo run -q -p mkvtui --example theme_lab -- "$@"
 
 # Generate a self-contained HTML gallery of real mkvtui screens across Dark, Light, and Plain themes
 [group('tui')]
+[positional-arguments]
 tui-gallery *args:
-    cargo run -q -p mkvtui --example theme_gallery -- {{args}}
+    cargo run -q -p mkvtui --example theme_gallery -- "$@"
 
 # Print raw terminal key/modifier events until 'q'
 [group('tui')]

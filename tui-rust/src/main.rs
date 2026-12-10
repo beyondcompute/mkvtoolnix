@@ -227,11 +227,19 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
             paths.push(mkvtui::paths::absolutize(utf8));
         }
 
-        // Use `merge.new` so initial CLI files establish the baseline without entering the undo stack.
+        // Use `merge.open` for a single `.mtxcfg` argument (matching the interactive Open dialog);
+        // otherwise `merge.new` establishes initial media files without entering the undo stack.
         let opening_directory = initial_opening_directory(&paths);
-        let state = client
-            .ask(wire::NewConfig { paths })
-            .map_err(|e| describe(&client, e))?;
+        let state = if paths.len() == 1 && mkvtui::paths::is_configuration(&paths[0]) {
+            let path = paths.into_iter().next().expect("checked len == 1");
+            client
+                .ask(wire::OpenConfig { path })
+                .map_err(|e| describe(&client, e))?
+        } else {
+            client
+                .ask(wire::NewConfig { paths })
+                .map_err(|e| describe(&client, e))?
+        };
         (state, opening_directory)
     };
 

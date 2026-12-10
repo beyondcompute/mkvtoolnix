@@ -777,6 +777,18 @@ mod tests {
 
         let mut stage = Stage::new(app::App::new(State::default()), theme::Theme::dark());
         let mut host = NoopHost;
+
+        // When idle (where pressed `q` would exit), a released `q` must keep the app running.
+        stage.step_event(
+            Event::Key(KeyEvent::new_with_kind(
+                KeyCode::Char('q'),
+                KeyModifiers::NONE,
+                KeyEventKind::Release,
+            )),
+            &mut host,
+        );
+        assert!(stage.app.running);
+
         stage.app.state.muxing = true;
 
         stage.step_event(
@@ -796,7 +808,7 @@ mod tests {
         );
         assert!(stage.app.running && stage.app.quit_armed());
 
-        // Same for `q` repeat when armed.
+        // Same for `q` repeat and release when armed.
         stage.app.disarm_quit();
         stage.step_event(
             Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)),
@@ -808,6 +820,15 @@ mod tests {
                 KeyCode::Char('q'),
                 KeyModifiers::NONE,
                 KeyEventKind::Repeat,
+            )),
+            &mut host,
+        );
+        assert!(stage.app.running && stage.app.quit_armed());
+        stage.step_event(
+            Event::Key(KeyEvent::new_with_kind(
+                KeyCode::Char('q'),
+                KeyModifiers::NONE,
+                KeyEventKind::Release,
             )),
             &mut host,
         );

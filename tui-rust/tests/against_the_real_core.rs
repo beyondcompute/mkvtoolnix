@@ -806,3 +806,42 @@ fn subtitle_extraction_and_unselected_add_work_end_to_end() {
         assert_eq!(app.state.files.len(), 1, "one undo removes added subtitle");
     });
 }
+
+#[test]
+fn cli_once_opens_saved_mtxcfg_project() {
+    let Some(core_bin) = common::core_binary() else {
+        return;
+    };
+
+    with_core!(client, scratch, {
+        let paths = generate_inputs(scratch, &["Alpha.srt", "Beta.srt"]);
+        client.call("merge.new", json!({"paths": paths})).unwrap();
+        let project = scratch.join("Saved Project.mtxcfg");
+        client
+            .call(
+                "merge.save",
+                json!({"path": project.to_str().unwrap(), "persistMetadata": false}),
+            )
+            .unwrap();
+
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_mkvtui"))
+            .arg("--core")
+            .arg(&core_bin)
+            .arg("--once")
+            .arg(&project)
+            .output()
+            .expect("run mkvtui --once on .mtxcfg");
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "mkvtui --once failed on .mtxcfg: status={:?}\nstderr:\n{stderr}\nstdout:\n{stdout}",
+            output.status.code()
+        );
+        assert!(
+            stdout.contains("Alpha.srt") && stdout.contains("Beta.srt"),
+            "rendered frame missing saved project files:\n{stdout}"
+        );
+    });
+}

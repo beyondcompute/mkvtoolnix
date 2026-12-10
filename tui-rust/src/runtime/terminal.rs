@@ -391,28 +391,3 @@ pub fn interactive(
 
     outcome.and(cleanup)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn repeat_key_events_are_preserved_and_release_is_dropped() {
-        use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-
-        let key_press =
-            KeyEvent::new_with_kind(KeyCode::Char('q'), KeyModifiers::NONE, KeyEventKind::Press);
-        let key_repeat =
-            KeyEvent::new_with_kind(KeyCode::Char('q'), KeyModifiers::NONE, KeyEventKind::Repeat);
-        let key_release =
-            KeyEvent::new_with_kind(KeyCode::Char('q'), KeyModifiers::NONE, KeyEventKind::Release);
-
-        assert_ne!(key_press.kind, KeyEventKind::Release);
-        assert_ne!(key_repeat.kind, KeyEventKind::Release);
-        assert_eq!(key_release.kind, KeyEventKind::Release);
-
-        let keymap = keys::default_keymap();
-        assert_eq!(keys::action_for(&keymap, key_press), Some(app::Action::Quit));
-        assert_eq!(keys::action_for(&keymap, key_repeat), Some(app::Action::Quit));
-    }
-}
