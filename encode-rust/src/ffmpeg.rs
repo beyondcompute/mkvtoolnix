@@ -1137,32 +1137,39 @@ pub fn resolve_source_in(
                     stream.kind.eq_ignore_ascii_case("audio") && stream.stream_id == Some(*stream_id)
                 })
                 .collect();
-            match matches.as_slice() {
-                [only] => (only.global_index, only.line),
-                [] => {
-                    return Err(format!(
-                        "no audio stream matches MPEG-TS stream identity 0x{stream_id:x}"
-                    ));
+            if matches.is_empty() {
+                return Err(format!(
+                    "no audio stream matches MPEG-TS stream identity 0x{stream_id:x}"
+                ));
+            }
+            if let Some(expected_codec) = codec.as_deref() {
+                let narrowed: Vec<&ParsedStream<'_>> = matches
+                    .iter()
+                    .copied()
+                    .filter(|stream| {
+                        audio_codec_in(stream.line)
+                            .is_some_and(|c| c.eq_ignore_ascii_case(expected_codec))
+                    })
+                    .collect();
+                match narrowed.as_slice() {
+                    [only] => (only.global_index, only.line),
+                    [] => {
+                        return Err(format!(
+                            "no audio stream matches MPEG-TS stream identity 0x{stream_id:x} ({expected_codec})"
+                        ));
+                    }
+                    many => {
+                        return Err(format!(
+                            "ambiguous MPEG-TS stream identity 0x{stream_id:x} ({expected_codec}): matched {} audio streams",
+                            many.len()
+                        ));
+                    }
                 }
-                many => {
-                    if let Some(expected_codec) = codec.as_deref() {
-                        let narrowed: Vec<&ParsedStream<'_>> = many
-                            .iter()
-                            .copied()
-                            .filter(|stream| {
-                                audio_codec_in(stream.line)
-                                    .is_some_and(|c| c.eq_ignore_ascii_case(expected_codec))
-                            })
-                            .collect();
-                        if let [only] = narrowed.as_slice() {
-                            (only.global_index, only.line)
-                        } else {
-                            return Err(format!(
-                                "ambiguous MPEG-TS stream identity 0x{stream_id:x} ({expected_codec}): matched {} audio streams",
-                                many.len()
-                            ));
-                        }
-                    } else {
+            } else {
+                match matches.as_slice() {
+                    [only] => (only.global_index, only.line),
+                    [] => unreachable!("checked matches.is_empty() above"),
+                    many => {
                         return Err(format!(
                             "ambiguous MPEG-TS stream identity 0x{stream_id:x}: matched {} audio streams",
                             many.len()
@@ -2533,6 +2540,35 @@ Input #0, mpegts, from 'bluray.m2ts':
         )
         .unwrap_err();
         assert!(missing.contains("0x999"), "{missing}");
+
+        // A requested codec must match even when FFmpeg sees only one stream on that PID.
+        let mismatch = super::resolve_source_in(
+            ts,
+            0,
+            Some(0),
+            Some(&StreamIdentity::MpegTs {
+                stream_id: 0x101,
+                codec: Some("truehd".to_owned()),
+            }),
+        )
+        .unwrap_err();
+        assert!(
+            mismatch.contains("0x101") && mismatch.contains("truehd"),
+            "{mismatch}"
+        );
+
+        let (matched_with_codec, matched_idx) = super::resolve_source_in(
+            ts,
+            0,
+            Some(0),
+            Some(&StreamIdentity::MpegTs {
+                stream_id: 0x101,
+                codec: Some("ac3".to_owned()),
+            }),
+        )
+        .expect("AC-3 by PID+codec on single-stream PID");
+        assert_eq!(matched_idx, 1);
+        assert_eq!(matched_with_codec.bitrate_bps, Some(96_000));
     }
 }
 

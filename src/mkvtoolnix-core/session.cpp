@@ -164,6 +164,7 @@ Session::reset() {
   m_globalTagValues.clear();
   m_globalTagErrors.clear();
   m_tagReadErrors.clear();
+  m_scratchTagsDir.reset();
   {
     std::lock_guard<std::mutex> lock{m_measurementsMutex};
     m_measurements.clear();
@@ -595,6 +596,24 @@ Session::measurementFor(QString const &fileId,
 
   auto track = file->constFind(trackNumber);
   return track == file->constEnd() ? std::optional<Measurement>{} : *track;
+}
+
+QString
+Session::ensureScratchTagsDir(QString &error) {
+  if (!m_scratchTagsDir) {
+    auto dir = std::make_unique<QTemporaryDir>();
+    if (!dir->isValid()) {
+      error = Q("could not create a temporary directory for exported tags: %1").arg(dir->errorString());
+      return {};
+    }
+    m_scratchTagsDir = std::move(dir);
+  }
+  return m_scratchTagsDir->path();
+}
+
+unsigned int
+Session::nextTagExportId() {
+  return ++m_nextTagExportId;
 }
 
 }

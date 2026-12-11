@@ -27,6 +27,8 @@ private:
   QStringList m_inputs;
 };
 
+QStringList activeAdditionalOptionTokens(MuxConfig const &config);
+bool splitOutputMatches(QString const &splitDestination, QString const &candidatePath);
 QStringList existingMuxOutputs(MuxConfig const &config);
 QVariantList identifyMuxOutputs(QStringList const &paths);
 QStringList collectInputPaths(MuxConfig const &config, QStringList const &options = {});

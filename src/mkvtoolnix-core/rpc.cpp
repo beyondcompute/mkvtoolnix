@@ -1534,7 +1534,30 @@ Server::dispatch(Rpc::Request const &request) {
         if (sameMetadataPath(original->m_tags, origTags->m_tags))
           original->m_tags.clear();
       } else {
-        if (replTags)
+        auto exported = false;
+        if (origTags->m_muxThis
+            && original->m_tags.isEmpty()
+            && original->m_file
+            && (original->m_file->m_type == mtx::file_type_e::matroska)
+            && original->m_properties.contains(Q("uid"))) {
+          bool ok{};
+          auto uid = original->m_properties.value(Q("uid")).toULongLong(&ok);
+          QString scratchError;
+          auto scratchDir = ok ? m_session.ensureScratchTagsDir(scratchError) : QString{};
+          if (!scratchDir.isEmpty()) {
+            QString tagError;
+            auto leaf = Q("encoded-tags-%1-%2").arg(original->m_id).arg(m_session.nextTagExportId());
+            if (auto written = writeTagsXml(original->m_file->m_fileName, uid, scratchDir, leaf, tagError); written) {
+              replacement->m_tags = written->path;
+              if (replTags) {
+                replTags->m_tags = written->path;
+                setMuxThis(*replTags, false);
+              }
+              exported = true;
+            }
+          }
+        }
+        if (!exported && replTags)
           setMuxThis(*replTags, origTags->m_muxThis);
         setMuxThis(*origTags, false);
       }

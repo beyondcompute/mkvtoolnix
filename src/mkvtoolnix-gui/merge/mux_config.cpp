@@ -7,6 +7,7 @@
 #include "mkvtoolnix-gui/app.h"
 #include "mkvtoolnix-gui/merge/attachment.h"
 #include "mkvtoolnix-gui/merge/mux_config.h"
+#include "mkvtoolnix-gui/merge/mux_output.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/merge/track.h"
 #include "mkvtoolnix-gui/util/file_identifier.h"
@@ -898,26 +899,11 @@ MuxConfig::formatDelayAndStretchBy(QString const &delay,
 bool
 MuxConfig::isSplittingEnabled()
   const {
-  if ((MuxConfig::DoNotSplit != m_splitMode)
-      || m_additionalOptions.contains(QRegularExpression{u"--split(?:[^a-z-]|$)"_s}))
+  if (MuxConfig::DoNotSplit != m_splitMode)
     return true;
 
-  QRegularExpression trackSplitRe{u"(?:^|\\s)--split(?:[^a-z-]|$)"_s};
-  auto fileHasTrackSplit = [&trackSplitRe](auto const &self, SourceFile const &file) -> bool {
-    for (auto const &track : file.m_tracks)
-      if (track->m_additionalOptions.contains(trackSplitRe))
-        return true;
-    for (auto const &appended : file.m_appendedFiles)
-      if (self(self, *appended))
-        return true;
-    for (auto const &part : file.m_additionalParts)
-      if (self(self, *part))
-        return true;
-    return false;
-  };
-
-  for (auto const &file : m_files)
-    if (fileHasTrackSplit(fileHasTrackSplit, *file))
+  for (auto const &token : activeAdditionalOptionTokens(*this))
+    if ((token == Q("--split")) || token.startsWith(Q("--split=")))
       return true;
 
   return false;

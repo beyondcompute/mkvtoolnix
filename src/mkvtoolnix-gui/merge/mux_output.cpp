@@ -104,6 +104,51 @@ collectSourcePaths(QList<Merge::SourceFilePtr> const &files,
   }
 }
 
+QRegularExpression
+splitOutputFileNameRegex(QString const &fileName) {
+#if defined(SYS_WINDOWS) || defined(SYS_APPLE)
+  auto options = QRegularExpression::CaseInsensitiveOption;
+#else
+  auto options = QRegularExpression::NoPatternOption;
+#endif
+
+  auto name = fileName;
+#if defined(SYS_APPLE)
+  name = name.normalized(QString::NormalizationForm_D);
+#endif
+  auto placeholders = QRegularExpression{Q("%([0-9]*d|c)")}.globalMatch(name);
+  QString pattern;
+  qsizetype offset{};
+  while (placeholders.hasNext()) {
+    auto match = placeholders.next();
+    pattern += QRegularExpression::escape(name.mid(offset, match.capturedStart() - offset));
+    pattern += match.captured(1) == Q("c") ? Q(".*") : Q("\\d+");
+    offset = match.capturedEnd();
+  }
+
+  if (offset)
+    pattern += QRegularExpression::escape(name.mid(offset));
+  else {
+    auto dot   = name.lastIndexOf(QLatin1Char{'.'});
+    auto split = dot < 0 ? name.size() : dot;
+    pattern    = QRegularExpression::escape(name.left(split)) + Q("-\\d+") + QRegularExpression::escape(name.mid(split));
+  }
+
+  return QRegularExpression{Q("^%1$").arg(pattern), options};
+}
+
+QString
+normalizedDirectoryPath(QFileInfo const &info) {
+  auto clean = QDir::cleanPath(info.absolutePath());
+#if defined(SYS_APPLE)
+  return clean.normalized(QString::NormalizationForm_D).toLower();
+#elif defined(SYS_WINDOWS)
+  return clean.toLower();
+#else
+  return clean;
+#endif
+}
+
 QStringList
 collectAdditionalOptionTokens(MuxConfig const &config) {
   QStringList tokens;
@@ -411,6 +456,50 @@ MuxOutput::prepare(MuxConfig const &config,
   return {};
 }
 
+bool
+splitOutputMatches(QString const &splitDestination,
+                   QString const &candidatePath) {
+  if (splitDestination.isEmpty() || candidatePath.isEmpty())
+    return false;
+
+  QFileInfo splitInfo{QDir::toNativeSeparators(splitDestination)};
+  QFileInfo candidateInfo{QDir::toNativeSeparators(candidatePath)};
+  if (normalizedDirectoryPath(splitInfo) != normalizedDirectoryPath(candidateInfo))
+    return false;
+
+  auto candidateName = candidateInfo.fileName();
+#if defined(SYS_APPLE)
+  candidateName = candidateName.normalized(QString::NormalizationForm_D);
+#endif
+  return splitOutputFileNameRegex(splitInfo.fileName()).match(candidateName).hasMatch();
+}
+
+QStringList
+activeAdditionalOptionTokens(MuxConfig const &config) {
+  QStringList tokens;
+  auto globalAdditional = Q(mtx::string::strip_copy(to_utf8(config.m_additionalOptions)));
+  if (!globalAdditional.isEmpty())
+    tokens << Util::unescapeSplit(globalAdditional, Util::EscapeShellUnix);
+
+  // Match SourceFile::buildMkvmergeOptions + Track::buildMkvmergeOptions: only
+  // enabled regular tracks under top-level or appended files reach mkvmerge.
+  auto walkFiles = [&tokens](auto const &self, QList<SourceFilePtr> const &files) -> void {
+    for (auto const &file : files) {
+      for (auto const &track : file->m_tracks) {
+        if (!track->isRegular() || !track->m_muxThis || (track->m_appendedTo && !track->m_appendedTo->m_muxThis))
+          continue;
+
+        auto extra = Q(mtx::string::strip_copy(to_utf8(track->m_additionalOptions)));
+        if (!extra.isEmpty())
+          tokens << extra.split(QRegularExpression{Q(" +")}, Qt::SkipEmptyParts);
+      }
+      self(self, file->m_appendedFiles);
+    }
+  };
+  walkFiles(walkFiles, config.m_files);
+  return tokens;
+}
+
 QStringList
 existingMuxOutputs(MuxConfig const &config) {
   if (config.m_destination.isEmpty())
@@ -428,35 +517,7 @@ existingMuxOutputs(MuxConfig const &config) {
 
   // When splitting, mkvmerge writes <base>-001.<suffix> rather than <base>.<suffix>,
   // so the files at risk are not the configured destination.
-#if defined(SYS_WINDOWS) || defined(SYS_APPLE)
-  auto options = QRegularExpression::CaseInsensitiveOption;
-#else
-  auto options = QRegularExpression::NoPatternOption;
-#endif
-
-  auto name = destinationInfo.fileName();
-#if defined(SYS_APPLE)
-  name = name.normalized(QString::NormalizationForm_D);
-#endif
-  auto placeholders = QRegularExpression{Q("%([0-9]*d|c)")}.globalMatch(name);
-  QString pattern;
-  qsizetype offset{};
-  while (placeholders.hasNext()) {
-    auto match = placeholders.next();
-    pattern += QRegularExpression::escape(name.mid(offset, match.capturedStart() - offset));
-    pattern += match.captured(1) == Q("c") ? Q(".*") : Q("\\d+");
-    offset = match.capturedEnd();
-  }
-
-  if (offset)
-    pattern += QRegularExpression::escape(name.mid(offset));
-  else {
-    auto dot = name.lastIndexOf(QLatin1Char{'.'});
-    auto split = dot < 0 ? name.size() : dot;
-    pattern = QRegularExpression::escape(name.left(split)) + Q("-\\d+") + QRegularExpression::escape(name.mid(split));
-  }
-
-  auto re  = QRegularExpression{Q("^%1$").arg(pattern), options};
+  auto re  = splitOutputFileNameRegex(destinationInfo.fileName());
   auto dir = destinationInfo.dir();
 
   for (auto const &existing : dir.entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase)) {

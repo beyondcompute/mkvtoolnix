@@ -21,6 +21,7 @@ require "timeout"
 require "open3"
 require "tmpdir"
 require "fileutils"
+require "rexml/document"
 require "zlib"
 
 ROOT_DIR   = File.expand_path("../..", __dir__)
@@ -5679,6 +5680,9 @@ scenario "queued destination collision normalizes case on case-insensitive files
     c2.result("jobs.add", "description" => "lower", "startNow" => true)
     ran = c2.result("jobs.runPending")
     expect(ran["ran"] == 2, "expected both jobs to run cleanly, got #{ran.inspect}")
+    jobs = c2.result("jobs.list")["jobs"]
+    expect(jobs.size == 2 && jobs.all? { |job| job["status"] == "ok" },
+           "expected both jobs ok, got #{jobs.inspect}")
   ensure
     c2.close
   end
@@ -5742,20 +5746,28 @@ scenario "installEncodedTrack clears stale timestamps, scales float stretch rati
 end
 
 scenario "merge.extractSubtitle handles legacy S_ASS codec id" do |c, tmp_dir|
-  srt = File.join(tmp_dir, "in.srt")
-  File.write(srt, "1\n00:00:01,000 --> 00:00:02,000\nLegacy ASS\n\n")
-  ass_mkv = File.join(tmp_dir, "legacy_ass.mkv")
-  # Remux SRT -> ASS via ffmpeg into MKV, which sets S_TEXT/ASS; verify S_ASS too if ffmpeg/mkvmerge writes it, or test S_TEXT/ASS extraction cleanly.
-  ffmpeg = `which ffmpeg`.strip
-  raise SkipScenario, "ffmpeg not found on PATH" if ffmpeg.empty?
   ass_file = File.join(tmp_dir, "in.ass")
   File.write(ass_file, "[Script Info]\nScriptType: v4.00+\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Legacy ASS\n")
+  ass_mkv = File.join(tmp_dir, "legacy_ass.mkv")
   expect(system(MKVMERGE, "-q", "-o", ass_mkv, ass_file), "could not build ass_mkv")
 
+  # Replace EBML CodecID "S_TEXT/ASS" (0x86 0x8a + 10B) with legacy "S_ASS" + 5B EbmlVoid in-place.
+  raw = File.binread(ass_mkv)
+  old_elem = "\x86\x8aS_TEXT/ASS".b
+  new_elem = "\x86\x85S_ASS\xec\x83\x00\x00\x00".b
+  expect(raw.include?(old_elem), "expected S_TEXT/ASS CodecID element in fixture")
+  File.binwrite(ass_mkv, raw.sub(old_elem, new_elem))
+
+  id_json = JSON.parse(Open3.capture2(MKVMERGE, "-J", ass_mkv).first)
+  codec_id = id_json["tracks"].first.dig("properties", "codec_id")
+  expect(codec_id == "S_ASS", "precondition failed: expected codec_id S_ASS, got #{codec_id.inspect}")
+
   state = c.result("merge.new", "paths" => [ ass_mkv ])
-  sub = state["tracks"].find { |t| t["type"] == "subtitles" }.fetch("id")
+  sub = state["tracks"].find { |t| t["type"] == "subtitles" }
+  expect(sub && sub["extractableExtension"] == "ass", "expected S_ASS extractableExtension 'ass', got #{sub.inspect}")
+
   out_ass = File.join(tmp_dir, "out.ass")
-  c.result("merge.extractSubtitle", "track" => sub, "path" => out_ass)
+  c.result("merge.extractSubtitle", "track" => sub["id"], "path" => out_ass)
   finished = c.wait_for_notification("merge.extractFinished")["params"]
   expect(finished["status"] == "ok", "ASS subtitle extraction failed: #{finished.inspect}")
   expect(File.read(out_ass).include?("Legacy ASS"), "extracted ASS missing dialogue")
@@ -5997,6 +6009,214 @@ scenario "malformed CUE chapter replacement returns RPC error / metadataUnread w
   reopened_chap = reopened["tracks"].find { |t| t["type"] == "chapters" }
   expect(reopened_chap && reopened_chap["metadataUnread"].to_s.include?("INDEX"),
          "expected metadataUnread for corrupted saved CUE, got #{reopened_chap.inspect}")
+end
+
+scenario "installEncodedTrack preserves checked nested and repeated Matroska track tags across mux and save" do |c, tmp_dir|
+  wav = tag_test_audio(tmp_dir)
+  authored_xml = File.join(tmp_dir, "authored.xml")
+  File.write(authored_xml, <<~XML)
+    <Tags>
+      <Tag>
+        <Targets/>
+        <Simple>
+          <Name>ACTOR</Name>
+          <String>Jane</String>
+          <Simple>
+            <Name>CHARACTER</Name>
+            <String>Alex</String>
+          </Simple>
+        </Simple>
+        <Simple>
+          <Name>ACTOR</Name>
+          <String>John</String>
+        </Simple>
+      </Tag>
+    </Tags>
+  XML
+
+  src_mka = File.join(tmp_dir, "src_nested.mka")
+  expect(system(MKVMERGE, "-q", "-o", src_mka, "--tags", "0:#{authored_xml}", wav), "could not build src_nested.mka")
+
+  repl_mka = File.join(tmp_dir, "repl_encoded.mka")
+  ffmpeg = `which ffmpeg`.strip
+  if !ffmpeg.empty?
+    _o, _e, st = Open3.capture3(ffmpeg, "-v", "error", "-y", "-i", src_mka, "-c:a", "flac", repl_mka)
+    expect(st.success? && File.file?(repl_mka), "ffmpeg FLAC encode failed")
+  else
+    # Fallback without ffmpeg: strip tags so replacement simulates flattened/unrelated container tags.
+    expect(system(MKVMERGE, "-q", "--no-track-tags", "-o", repl_mka, src_mka), "could not build repl_encoded.mka")
+  end
+
+  state = c.result("merge.new", "paths" => [ src_mka ])
+  orig_audio = state["tracks"].find { |t| t["type"] == "audio" }.fetch("id")
+  orig_tags = state["tracks"].find { |t| t["type"] == "tags" }.fetch("id")
+  expect(state["tracks"].find { |t| t["id"] == orig_tags }["copy"] == true, "precondition: origTags checked")
+
+  installed = c.result("merge.installEncodedTrack", "track" => orig_audio, "path" => repl_mka)
+  repl_audio = installed["track"]
+  repl_row = installed["state"]["tracks"].find { |t| t["id"] == repl_audio }
+  repl_file = repl_row.fetch("file")
+  repl_tags = installed["state"]["tracks"].find { |t| t["type"] == "tags" && t["file"] == repl_file }
+  expect(repl_tags && repl_tags["overridden"] == true && repl_tags["copy"] == true,
+         "expected replacement tags row to carry active override: #{repl_tags.inspect}")
+
+  assert_nested_tags_xml = ->(xml_text, label) do
+    doc = REXML::Document.new(xml_text)
+    track_tags = doc.elements.to_a("//Tag[Targets/TrackUID]")
+    actors = track_tags.flat_map { |tag| tag.elements.to_a("Simple[Name='ACTOR']") }
+    jane = actors.find { |s| s.elements["String"]&.text == "Jane" }
+    john = actors.find { |s| s.elements["String"]&.text == "John" }
+    alex = jane&.elements["Simple[Name='CHARACTER']/String"]&.text
+    has_stats = track_tags.any? { |tag| tag.elements["Simple[Name='BPS']"] }
+    expect(actors.size == 2 && jane && john && alex == "Alex" && has_stats,
+           "#{label}: expected Jane(CHARACTER=Alex), John, and track stats:\n#{xml_text}")
+  end
+
+  xml_muxed = mux_and_extract_tags(c, File.join(tmp_dir, "muxed_nested.mka"))
+  assert_nested_tags_xml.call(xml_muxed, "after installEncodedTrack")
+
+  # Verify persisted project keeps exported tags XML even after reload / undo / redo.
+  c.result("merge.undo") # undo destination edit from mux_and_extract_tags
+  saved_proj = File.join(tmp_dir, "nested_saved.mtxcfg")
+  c.result("merge.save", "path" => saved_proj, "persistMetadata" => true)
+  c.result("merge.undo") # undo installEncodedTrack
+  c.result("merge.redo")
+  reopened = c.result("merge.open", "path" => saved_proj)
+  expect(reopened["tracks"].any? { |t| t["type"] == "audio" && t["copy"] == true }, "reopened project missing audio")
+  xml_reopened = mux_and_extract_tags(c, File.join(tmp_dir, "muxed_reopened.mka"))
+  assert_nested_tags_xml.call(xml_reopened, "after save+reopen")
+end
+
+scenario "pending split jobs reserve colliding split filenames and report per-job status" do |c, tmp_dir|
+  # Build 3-second WAV inputs so 1s splitting produces episode-001.mka, -002.mka, -003.mka.
+  ep1 = write_wav(File.join(tmp_dir, "episode.wav"), 144_000, channels: 1)
+  ep2 = write_wav(File.join(tmp_dir, "episode-001.wav"), 24_000, channels: 1)
+
+  st1 = c.result("merge.new", "paths" => [ ep1 ])
+  expect(st1["global"]["destination"] == File.join(tmp_dir, "episode.mka"),
+         "expected initial episode.mka destination, got #{st1['global'].inspect}")
+  c.result("merge.set", "key" => "split-mode", "value" => "duration")
+  c.result("merge.set", "key" => "split-options", "value" => "1s")
+  job1 = c.result("jobs.add", "description" => "split episode", "startNow" => true)
+
+  st2 = c.result("merge.new", "paths" => [ ep2 ])
+  dest2 = st2["global"]["destination"]
+  expect(dest2 == File.join(tmp_dir, "episode-001 (1).mka"),
+         "expected episode-001.mka to be reserved by pending split job, got #{dest2.inspect}")
+  job2 = c.result("jobs.add", "description" => "episode-001", "startNow" => true)
+
+  ran = c.result("jobs.runPending")
+  expect(ran["ran"] == 2, "expected 2 jobs to run, got #{ran.inspect}")
+
+  jobs = c.result("jobs.list")["jobs"]
+  j1 = jobs.find { |j| j["uuid"] == job1["uuid"] }
+  j2 = jobs.find { |j| j["uuid"] == job2["uuid"] }
+  expect(j1 && j1["status"] == "ok" && j2 && j2["status"] == "ok",
+         "expected both split and non-split queued jobs to succeed cleanly, got #{jobs.inspect}")
+  expect(File.file?(File.join(tmp_dir, "episode-001.mka")) && File.file?(dest2),
+         "expected episode-001.mka and #{dest2} on disk")
+end
+
+scenario "track-level --webm and unchecked track --split/--stop-after-video-ends follow active track inclusion" do |c, tmp_dir|
+  wav1 = write_wav(File.join(tmp_dir, "one.wav"), 4_800, channels: 1)
+  wav2 = write_wav(File.join(tmp_dir, "two.wav"), 4_800, channels: 1)
+  srt1 = File.join(tmp_dir, "sub1.srt")
+  srt2 = File.join(tmp_dir, "sub2.srt")
+  File.write(srt1, "1\n00:00:00,000 --> 00:00:01,000\nOne\n\n")
+  File.write(srt2, "1\n00:00:00,000 --> 00:00:01,000\nTwo\n\n")
+  note = File.join(tmp_dir, "note.txt")
+  File.write(note, "hi")
+
+  # 1. Track-level --webm activates effectiveWebm even with a fixed .mkv destination, and clears when track is unchecked.
+  opus_mkv = File.join(tmp_dir, "opus.mkv")
+  ffmpeg = `which ffmpeg`.strip
+  if !ffmpeg.empty?
+    _o, _e, st = Open3.capture3(ffmpeg, "-v", "error", "-y", "-i", wav1, "-c:a", "libopus", opus_mkv)
+    src_for_webm = st.success? && File.file?(opus_mkv) ? opus_mkv : wav1
+  else
+    src_for_webm = wav1
+  end
+
+  c.result("merge.new", "paths" => [ src_for_webm, wav2 ])
+  fixed_mkv = File.join(tmp_dir, "fixed.mkv")
+  c.result("merge.set", "key" => "destination", "value" => fixed_mkv)
+  webm_cfg = File.join(tmp_dir, "track_webm.mtxcfg")
+  c.result("merge.save", "path" => webm_cfg, "persistMetadata" => false)
+  parsed_w = JSON.parse(File.read(webm_cfg))
+  parsed_w["input"]["files"]["0"]["tracks"]["0"]["additionalOptions"] = "--webm"
+  File.write(webm_cfg, JSON.generate(parsed_w))
+
+  opened_w = c.result("merge.open", "path" => webm_cfg)
+  t_webm = opened_w["tracks"].find { |t| t["file"] == opened_w["files"][0]["id"] }.fetch("id")
+  expect(opened_w["global"]["effectiveWebm"] == true,
+         "expected enabled track --webm to set effectiveWebm=true: #{opened_w['global'].inspect}")
+  att_err = c.call("merge.addAttachments", "paths" => [ note ])["error"]
+  expect(att_err && att_err["message"].include?("WebM"), "expected WebM rejection for track --webm: #{att_err.inspect}")
+
+  if src_for_webm == opus_mkv
+    t_wav2 = opened_w["tracks"].find { |t| t["file"] == opened_w["files"][1]["id"] }.fetch("id")
+    c.result("merge.setCopy", "track" => t_wav2, "copy" => false)
+    c.result("merge.run", "overwrite" => true)
+    res_w = c.wait_for_notification("merge.finished")["params"]
+    expect(res_w["status"] == "ok", "Opus track --webm mux failed: #{res_w.inspect}")
+    expect(File.binread(fixed_mkv, 64).include?("B\x82\x84webm".b),
+           "expected WebM EBML DocType in #{fixed_mkv} when track --webm is active")
+  end
+
+  unchecked_w = c.result("merge.setCopy", "track" => t_webm, "copy" => false)["state"]
+  expect(unchecked_w["global"]["effectiveWebm"] == false,
+         "unchecking track with --webm must clear effectiveWebm: #{unchecked_w['global'].inspect}")
+
+  # 2. Track-level --split and --stop-after-video-ends clear splitting, discardsFootage, and existingDestination when unchecked (including parent-unchecked appended tracks).
+  c.result("merge.new", "paths" => [ srt1, srt2 ])
+  split_dest = File.join(tmp_dir, "out.mks")
+  split_part = File.join(tmp_dir, "out-001.mks")
+  File.binwrite(split_part, "existing part")
+  c.result("merge.set", "key" => "destination", "value" => split_dest)
+  split_cfg = File.join(tmp_dir, "track_split_uncheck.mtxcfg")
+  c.result("merge.save", "path" => split_cfg, "persistMetadata" => false)
+  parsed_s = JSON.parse(File.read(split_cfg))
+  parsed_s["input"]["files"]["0"]["tracks"]["0"]["additionalOptions"] = "--split size:10M --stop-after-video-ends"
+  File.write(split_cfg, JSON.generate(parsed_s))
+
+  opened_s = c.result("merge.open", "path" => split_cfg)
+  expect(opened_s["global"]["splitting"] == true &&
+         opened_s["global"]["discardsFootage"] == true &&
+         opened_s["global"]["destinationExists"] == true &&
+         opened_s["global"]["existingDestination"] == split_part,
+         "expected enabled track --split to enable split flags and detect out-001.mks: #{opened_s['global'].inspect}")
+
+  s0_id = opened_s["tracks"].first.fetch("id")
+  after_uncheck = c.result("merge.setCopy", "track" => s0_id, "copy" => false)["state"]
+  opts_after = c.result("merge.buildOptions")["options"]
+  expect(!opts_after.include?("--split") && !opts_after.include?("--stop-after-video-ends"),
+         "unchecked track options leaked into buildOptions: #{opts_after.inspect}")
+  expect(after_uncheck["global"]["splitting"] == false &&
+         after_uncheck["global"]["discardsFootage"] == false &&
+         after_uncheck["global"]["destinationExists"] == false,
+         "unchecking track must clear splitting/discardsFootage/destinationExists: #{after_uncheck['global'].inspect}")
+
+  # Appended track whose parent is unchecked must also not trigger splitting/discardsFootage.
+  c.result("merge.setCopy", "track" => s0_id, "copy" => true)
+  c.result("merge.set", "key" => "destination", "value" => split_dest)
+  # Move option onto the second file appended to the first.
+  f_app_parent = c.result("merge.new", "paths" => [ srt1 ])["files"].first.fetch("id")
+  c.result("merge.appendFiles", "paths" => [ srt2 ], "target" => f_app_parent)
+  c.result("merge.set", "key" => "destination", "value" => split_dest)
+  app_cfg = File.join(tmp_dir, "app_split.mtxcfg")
+  c.result("merge.save", "path" => app_cfg, "persistMetadata" => false)
+  parsed_a = JSON.parse(File.read(app_cfg))
+  parsed_a["input"]["files"]["0"]["appendedFiles"]["0"]["tracks"]["0"]["additionalOptions"] = "--split size:10M"
+  File.write(app_cfg, JSON.generate(parsed_a))
+  opened_a = c.result("merge.open", "path" => app_cfg)
+  expect(opened_a["global"]["splitting"] == true && opened_a["global"]["discardsFootage"] == true,
+         "appended enabled track should enable splitting: #{opened_a['global'].inspect}")
+  parent_t = opened_a["tracks"].find { |t| !t["appended"] }.fetch("id")
+  parent_off = c.result("merge.setCopy", "track" => parent_t, "copy" => false)["state"]
+  expect(parent_off["global"]["splitting"] == false &&
+         parent_off["global"]["discardsFootage"] == false &&
+         parent_off["global"]["destinationExists"] == false,
+         "unchecking parent of appended track must clear split/footage/exists flags: #{parent_off['global'].inspect}")
 end
 
 puts

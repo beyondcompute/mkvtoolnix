@@ -995,3 +995,84 @@ fn mpeg_ts_stream_identity_resolves_second_pid_past_unselected_first() {
     let (channels, _) = ffprobe_audio_stream(&out);
     assert_eq!(channels, 2, "must re-encode stereo AC-3 PID rather than mono Opus PID");
 }
+
+#[test]
+fn mpeg_ts_stream_identity_rejects_mismatched_codec_on_single_stream_pid() {
+    let mut sidecar = Sidecar::start();
+    if !require_ffmpeg(&mut sidecar) {
+        return;
+    }
+
+    let dir = ScratchDir::new("mpegts-codec-mismatch");
+    let source = dir.path().join("single_ac3.ts");
+    assert!(
+        run_ffmpeg(
+            &[
+                "-f", "lavfi", "-i", "sine=f=440:r=48000:d=1",
+                "-c:a", "ac3", "-ac", "2", "-b:a", "192k",
+                "-f", "mpegts",
+            ],
+            &source,
+        ),
+        "could not build single-AC-3 MPEG-TS fixture"
+    );
+
+    let probe = Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "stream=id", "-of", "json"])
+        .arg(&source)
+        .output()
+        .expect("ffprobe should run");
+    assert!(probe.status.success());
+    let parsed: Value = serde_json::from_slice(&probe.stdout).expect("ffprobe json");
+    let pid_str = parsed["streams"][0]["id"].as_str().expect("hex PID id");
+    let pid = u64::from_str_radix(pid_str.trim_start_matches("0x"), 16).expect("valid hex PID");
+
+    let refused_source = sidecar.call(
+        "encode.source",
+        json!({
+            "source": source.to_string_lossy(),
+            "track": 0,
+            "audioIndex": 0,
+            "streamIdentity": { "kind": "mpeg-ts", "streamId": pid, "codec": "truehd" }
+        }),
+    );
+    assert!(
+        refused_source["error"].is_object(),
+        "expected encode.source to reject mismatched codec truehd on AC-3 PID: {refused_source}"
+    );
+    let err_msg = refused_source["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        err_msg.contains("truehd"),
+        "expected error mentioning requested codec, got {err_msg:?}"
+    );
+
+    let failed_out = dir.path().join("should_not_exist.mka");
+    let refused_run = sidecar.call(
+        "encode.run",
+        json!({
+            "source": source.to_string_lossy(),
+            "track": 0,
+            "audioIndex": 0,
+            "streamIdentity": { "kind": "mpeg-ts", "streamId": pid, "codec": "truehd" },
+            "output": failed_out.to_string_lossy(),
+            "codec": "libopus",
+            "bitrate": "96k"
+        }),
+    );
+    assert!(
+        refused_run["error"].is_object(),
+        "expected encode.run preflight to reject mismatched codec truehd: {refused_run}"
+    );
+    assert!(!failed_out.exists(), "refused encode must not leave an output file");
+
+    let ok_source = sidecar.call(
+        "encode.source",
+        json!({
+            "source": source.to_string_lossy(),
+            "track": 0,
+            "audioIndex": 0,
+            "streamIdentity": { "kind": "mpeg-ts", "streamId": pid, "codec": "ac3" }
+        }),
+    );
+    assert_eq!(ok_source["result"]["bitrate"].as_u64(), Some(192_000));
+}

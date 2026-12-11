@@ -30,10 +30,15 @@
 
 namespace mtx::gui::Core {
 
+struct PendingJobOutput {
+  QString destination;
+  bool    splitting{};
+};
+
 struct DestinationEnv {
   // Defaults are the headless ones: the real filesystem and the on-disk job queue.
-  std::function<bool(QString const &)> fileExists;
-  std::function<QSet<QString>()>       pendingJobDestinations;
+  std::function<bool(QString const &)>    fileExists;
+  std::function<QVector<PendingJobOutput>()> pendingJobOutputs;
 
   static DestinationEnv defaults();
 };

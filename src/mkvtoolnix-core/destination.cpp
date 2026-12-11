@@ -7,6 +7,7 @@
 #include "common/webm.h"
 #include "mkvtoolnix-core/destination.h"
 #include "mkvtoolnix-core/job_queue.h"
+#include "mkvtoolnix-gui/merge/mux_output.h"
 #include "mkvtoolnix-gui/merge/track.h"
 #include "mkvtoolnix-gui/util/file.h"
 #include "mkvtoolnix-gui/util/settings.h"
@@ -30,11 +31,10 @@ destinationKey(QString const &path) {
 
 bool
 hasWebmAdditionalOption(Merge::MuxConfig const &config) {
-  if (config.m_additionalOptions.trimmed().isEmpty())
-    return false;
-
-  auto tokens = Util::unescapeSplit(config.m_additionalOptions, Util::EscapeShellUnix);
-  return tokens.contains(Q("-w")) || tokens.contains(Q("--webm"));
+  for (auto const &token : Merge::activeAdditionalOptionTokens(config))
+    if ((token == Q("-w")) || (token == Q("--webm")))
+      return true;
+  return false;
 }
 
 }
@@ -47,10 +47,10 @@ DestinationEnv::defaults() {
       return info.exists() || info.isSymLink();
     },
     []() {
-      QSet<QString> destinations;
+      QVector<PendingJobOutput> outputs;
       JobQueue queue;
       if (!QDir{queue.directory()}.exists())
-        return destinations;
+        return outputs;
 
       queue.load();
       for (auto const &job : queue.jobs()) {
@@ -61,9 +61,9 @@ DestinationEnv::defaults() {
             && (job->status != QueuedJob::Status::Running))
           continue;
 
-        destinations.insert(destinationKey(job->config->m_destination));
+        outputs.push_back({job->config->m_destination, job->config->isSplittingEnabled()});
       }
-      return destinations;
+      return outputs;
     },
   };
 }
@@ -142,16 +142,30 @@ generateUniqueName(Merge::MuxConfig const &config,
                    QDir const &outputDir,
                    DestinationEnv const &env,
                    QString &uniquenessSuffix) {
-  auto &settings = Util::Settings::get();
-  auto suffix    = suggestOutputFileNameExtension(config);
-  auto pending   = settings.m_uniqueOutputFileNames ? env.pendingJobDestinations() : QSet<QString>{};
+  auto &settings     = Util::Settings::get();
+  auto suffix        = suggestOutputFileNameExtension(config);
+  auto pending       = settings.m_uniqueOutputFileNames ? env.pendingJobOutputs() : QVector<PendingJobOutput>{};
+  auto configSplits  = config.isSplittingEnabled();
+
+  auto conflictsWithPending = [&](QString const &candidate) {
+    auto key = destinationKey(candidate);
+    for (auto const &item : pending) {
+      if ((key == destinationKey(item.destination)) || (candidate == item.destination))
+        return true;
+      if (item.splitting && Merge::splitOutputMatches(item.destination, candidate))
+        return true;
+      if (configSplits && Merge::splitOutputMatches(candidate, item.destination))
+        return true;
+    }
+    return false;
+  };
 
   for (auto idx = 0; ; ++idx) {
     auto candidateSuffix = idx ? Q(" (%1)").arg(idx) : QString{};
     auto candidateName   = fitBaseNameToFileNameLimit(baseName, Q("%1.%2").arg(candidateSuffix).arg(suffix));
     auto candidate       = QDir::toNativeSeparators(QFileInfo{outputDir, candidateName}.absoluteFilePath());
 
-    if (!settings.m_uniqueOutputFileNames || (!env.fileExists(candidate) && !pending.contains(destinationKey(candidate)) && !pending.contains(candidate))) {
+    if (!settings.m_uniqueOutputFileNames || (!env.fileExists(candidate) && !conflictsWithPending(candidate))) {
       uniquenessSuffix = candidateSuffix;
       return candidate;
     }

@@ -36,6 +36,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QString>
+#include <QTemporaryDir>
 
 #include "mkvtoolnix-gui/merge/mux_config.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
@@ -85,6 +86,9 @@ public:
   Merge::Track      *track(QString const &id) const;
 
   void reset();
+
+  QString ensureScratchTagsDir(QString &error);
+  unsigned int nextTagExportId();
 
   // ---- muxing -------------------------------------------------------------
   //
@@ -277,6 +281,9 @@ private:
   QHash<QString, Merge::SourceFile *>       m_filesById;
   QHash<QString, Merge::Track *>            m_tracksById;
   unsigned int                              m_nextFile{}, m_nextTrack{};
+
+  std::unique_ptr<QTemporaryDir> m_scratchTagsDir;
+  unsigned int                   m_nextTagExportId{};
 };
 
 }
