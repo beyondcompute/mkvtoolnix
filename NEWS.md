@@ -1,17 +1,5 @@
 # Version 104.0 "Chimera" 2026-11-22
 
-## New features and enhancements
-
-* mkvinfo: Adler-32 now defers its modulo the way zlib's has since 1995 — two
-  divisions per 5552 bytes rather than two per byte, for a checksum identical
-  bit for bit. `--checksums` over a 1.36 GB file drops from 4.74 s to 1.91 s;
-  this is the whole cost of `--checksums`, `--summary` and `--check-mode`.
-
-* mkvinfo: frames are no longer checksummed when no option asks for a checksum.
-  Modes that read every frame — `--track-info` above all — spent about 90% of
-  their processor time computing Adler-32 values that were then discarded,
-  and are now several times faster.
-
 ## Bug fixes
 
   #6320. Fixes #6321.
