@@ -1,5 +1,7 @@
 #include "common/common_pch.h"
 
+#include <QDir>
+#include <QFileInfo>
 #include <QProcess>
 
 #if !defined(SYS_WINDOWS)
@@ -156,7 +158,8 @@ runMux(Merge::MuxConfig const &config,
        MuxCallbacks const &callbacks,
        bool overwrite,
        QVariantList const &approvedFiles,
-       bool allowIncomplete) {
+       bool allowIncomplete,
+       QString const &workingDirectory) {
   MuxOutcome outcome;
 
   auto options = config.buildMkvmergeOptions().effectiveOptions(Util::EscapeJSON);
@@ -190,12 +193,12 @@ runMux(Merge::MuxConfig const &config,
   for (auto const &input : inputs)
     report(describeIncompleteInput(input) + Q(" ") + QY("Recovering available data."), true);
 
-  if (auto error = Merge::MuxOutput::checkExistingDestinations(config, options, overwrite, approvedFiles); !error.isEmpty()) {
+  if (auto error = Merge::MuxOutput::checkExistingDestinations(config, options, overwrite, approvedFiles, workingDirectory); !error.isEmpty()) {
     report(error, false);
     return outcome;
   }
 
-  if (auto error = output.prepare(config, options); !error.isEmpty()) {
+  if (auto error = output.prepare(config, options, workingDirectory); !error.isEmpty()) {
     report(error, false);
     return outcome;
   }
@@ -211,7 +214,20 @@ runMux(Merge::MuxConfig const &config,
   }
 
   QProcess process;
-  process.start(Util::Settings::get().actualMkvmergeExe(),
+  auto mkvmergeExe = Util::Settings::get().actualMkvmergeExe();
+  if ((mkvmergeExe.contains(QLatin1Char{'/'}) || mkvmergeExe.contains(QLatin1Char{'\\'})) && QFileInfo{mkvmergeExe}.isRelative())
+    mkvmergeExe = QFileInfo{mkvmergeExe}.absoluteFilePath();
+
+  if (!workingDirectory.isEmpty()) {
+    if (QDir{workingDirectory}.exists())
+      process.setWorkingDirectory(workingDirectory);
+    else if (!Merge::activeAdditionalOptionTokens(config).isEmpty()) {
+      report(QY("The job's working directory does not exist: %1").arg(workingDirectory), false);
+      return outcome;
+    }
+  }
+
+  process.start(mkvmergeExe,
                 QStringList{} << Q("--gui-mode") << Q("@%1").arg(optionsFile->fileName()),
                 QIODevice::ReadOnly);
 

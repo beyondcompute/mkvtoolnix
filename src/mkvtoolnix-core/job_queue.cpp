@@ -87,7 +87,9 @@ saveJob(QueuedJob const &job) {
 
   settings->setValue(Q("jobType"),              Q("MuxJob"));
   settings->setValue(Q("aborted"),              job.status == QueuedJob::Status::Aborted);
-  settings->setValue(Q("approvedOutputFiles"),      job.approvedOutputFiles);
+  settings->setValue(Q("approvedOutputFiles"),  job.approvedOutputFiles);
+  if (!job.workingDirectory.isEmpty())
+    settings->setValue(Q("workingDirectory"),   job.workingDirectory);
 
   settings->beginGroup(Q("muxConfig"));
   if (job.config)
@@ -130,6 +132,7 @@ loadJob(QString const &fileName) {
   job->dateAdded    = settings->value(Q("dateAdded")).toDateTime();
   job->dateStarted  = settings->value(Q("dateStarted")).toDateTime();
   job->dateFinished = settings->value(Q("dateFinished")).toDateTime();
+  job->workingDirectory = settings->value(Q("workingDirectory")).toString();
   job->approvedOutputFiles = settings->value(Q("approvedOutputFiles")).toList();
 
   settings->beginGroup(Q("muxConfig"));
@@ -304,8 +307,9 @@ JobQueue::add(Merge::MuxConfigPtr const &config,
   job->uuid        = QUuid::createUuid();
   job->status      = startNow ? QueuedJob::Status::PendingAuto : QueuedJob::Status::PendingManual;
   job->description = description;
-  job->dateAdded   = QDateTime::currentDateTime();
-  job->queueFiles  = { queueFileName(m_directory, job->uuid) };
+  job->dateAdded        = QDateTime::currentDateTime();
+  job->workingDirectory = QDir::currentPath();
+  job->queueFiles       = { queueFileName(m_directory, job->uuid) };
 
   // Freeze relative paths at enqueue time so a runner started from another
   // working directory never reads or writes files in the wrong directory.
@@ -380,7 +384,7 @@ JobQueue::runPending(MuxCallbacks const &callbacks) {
     // the next process would silently run it a second time.
     saveJob(*job);
 
-    auto outcome = runMux(*job->config, callbacks, false, job->approvedOutputFiles);
+    auto outcome = runMux(*job->config, callbacks, false, job->approvedOutputFiles, false, job->workingDirectory);
 
     job->exitCode     = outcome.exitCode;
     job->output       = outcome.output;

@@ -57,6 +57,7 @@ struct QueuedJob {
   unsigned    progress{};
   int         exitCode{-1};
   QDateTime   dateAdded, dateStarted, dateFinished;
+  QString     workingDirectory;
   QStringList queueFiles;
   QVariantList approvedOutputFiles;
 

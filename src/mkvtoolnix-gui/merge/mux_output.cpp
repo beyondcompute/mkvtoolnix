@@ -227,7 +227,8 @@ isSourcePath(QString const &destination,
 QStringList
 collectInputPaths(MuxConfig const &config,
                   QStringList const &options,
-                  bool includeProjectFile) {
+                  bool includeProjectFile,
+                  QString const &workingDirectory) {
   QStringList inputs = { config.m_chapters, config.m_globalTags, config.m_segmentInfo };
   if (includeProjectFile && !config.m_configFileName.isEmpty())
     inputs << config.m_configFileName;
@@ -251,6 +252,12 @@ collectInputPaths(MuxConfig const &config,
     }
   }
   inputs.removeAll(QString{});
+  if (!workingDirectory.isEmpty()) {
+    QDir baseDir{workingDirectory};
+    for (auto &entry : inputs)
+      if (QFileInfo{entry}.isRelative())
+        entry = QDir::toNativeSeparators(QDir::cleanPath(baseDir.absoluteFilePath(entry)));
+  }
   inputs.removeDuplicates();
   return inputs;
 }
@@ -384,7 +391,8 @@ QString
 MuxOutput::checkExistingDestinations(MuxConfig const &config,
                                      QStringList const &options,
                                      bool overwrite,
-                                     QVariantList const &approvedFiles) {
+                                     QVariantList const &approvedFiles,
+                                     QString const &workingDirectory) {
   if (overwrite || config.isSplittingEnabled())
     return {};
 
@@ -394,7 +402,7 @@ MuxOutput::checkExistingDestinations(MuxConfig const &config,
     approvals.insert(approval.value(Q("path")).toString(), approval.value(Q("identity")));
   }
 
-  auto inputs = collectInputPaths(config, options, true);
+  auto inputs = collectInputPaths(config, options, true, workingDirectory);
   for (auto const &existing : existingMuxOutputs(config)) {
     QFileInfo info{existing};
     auto present = info.exists() || info.isSymLink();
@@ -413,7 +421,8 @@ MuxOutput::checkExistingDestinations(MuxConfig const &config,
 
 QString
 MuxOutput::prepare(MuxConfig const &config,
-                   QStringList &options) {
+                   QStringList &options,
+                   QString const &workingDirectory) {
   QFileInfo wanted{config.m_destination};
   m_parent = wanted.absoluteDir();
 
@@ -425,7 +434,7 @@ MuxOutput::prepare(MuxConfig const &config,
       || !m_parent.exists())
     return QY("The destination must name a file in an existing directory: %1").arg(config.m_destination);
 
-  m_inputs = collectInputPaths(config, options, true);
+  m_inputs = collectInputPaths(config, options, true, workingDirectory);
 
   if (isSourcePath(wanted.absoluteFilePath(), m_inputs))
     return QY("The destination would overwrite a source file: %1").arg(config.m_destination);

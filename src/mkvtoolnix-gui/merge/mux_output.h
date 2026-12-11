@@ -15,9 +15,10 @@ class MuxConfig;
 // the same checks when publishing the actual output names chosen by mkvmerge.
 class MuxOutput {
 public:
-  QString prepare(MuxConfig const &config, QStringList &options);
+  QString prepare(MuxConfig const &config, QStringList &options, QString const &workingDirectory = {});
   static QString checkExistingDestinations(MuxConfig const &config, QStringList const &options,
-                                           bool overwrite, QVariantList const &approvedFiles);
+                                           bool overwrite, QVariantList const &approvedFiles,
+                                           QString const &workingDirectory = {});
   bool publish(bool overwrite, QVariantList const &approvedFiles,
                std::function<void(QString const &, bool warning)> const &report) const;
 
@@ -31,7 +32,8 @@ QStringList activeAdditionalOptionTokens(MuxConfig const &config);
 bool splitOutputMatches(QString const &splitDestination, QString const &candidatePath);
 QStringList existingMuxOutputs(MuxConfig const &config);
 QVariantList identifyMuxOutputs(QStringList const &paths);
-QStringList collectInputPaths(MuxConfig const &config, QStringList const &options = {}, bool includeProjectFile = false);
+QStringList collectInputPaths(MuxConfig const &config, QStringList const &options = {},
+                              bool includeProjectFile = false, QString const &workingDirectory = {});
 bool isSourcePath(QString const &destination, QStringList const &sources);
 
 }

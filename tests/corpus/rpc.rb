@@ -6255,6 +6255,59 @@ scenario "jobs.add freezes relative paths so execution in another working direct
          "expected Dialogue from A in #{out_a}, got:\n#{body}")
 end
 
+scenario "queued jobs run additional-options relative paths and protect sources in the enqueueing directory" do |_c, tmp_dir|
+  dir_a = File.join(tmp_dir, "dir_a")
+  dir_b = File.join(tmp_dir, "dir_b")
+  state_dir = File.join(tmp_dir, "shared_state")
+  FileUtils.mkdir_p([ dir_a, dir_b, state_dir ])
+  prefs = File.join(state_dir, "prefs.ini")
+
+  File.write(File.join(dir_a, "clip.srt"), "1\n00:00:00,000 --> 00:00:01,000\nLine A\n\n")
+  File.write(File.join(dir_a, "chapters.txt"), "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Episode A\n")
+  File.write(File.join(dir_b, "chapters.txt"), "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Episode B\n")
+
+  env = { "MKVTOOLNIX_GUI_STATE_DIR" => state_dir, "MKVTOOLNIX_GUI_CONFIG_FILE" => prefs }
+  client_a = start_client(dir_a, env)
+  begin
+    client_a.result("merge.new", "paths" => [ "clip.srt" ])
+    client_a.result("merge.set", "key" => "additional-options", "value" => "--chapters chapters.txt")
+    client_a.result("merge.set", "key" => "destination", "value" => "queued.mks")
+    job_ok = client_a.result("jobs.add", "description" => "chapters A", "startNow" => true)
+    expect(job_ok["uuid"], "expected queued uuid")
+
+    # Trying to write over dir A's chapters.txt referenced via additional-options must also fail when run from B.
+    client_a.result("merge.set", "key" => "destination", "value" => File.join(dir_a, "chapters.txt"))
+    job_prot = client_a.result("jobs.add", "description" => "protect chapters A", "startNow" => true)
+    expect(job_prot["uuid"], "expected protected queued uuid")
+  ensure
+    client_a.close
+  end
+
+  client_b = start_client(dir_b, env)
+  begin
+    ran = client_b.result("jobs.runPending")
+    expect(ran["ran"] == 2, "expected 2 queued jobs to run, got #{ran.inspect}")
+    listed = client_b.result("jobs.list")["jobs"]
+    ok_entry = listed.find { |j| j["uuid"] == job_ok["uuid"] }
+    prot_entry = listed.find { |j| j["uuid"] == job_prot["uuid"] }
+    expect(ok_entry && ok_entry["status"] == "ok", "expected ok job status: #{ok_entry.inspect}")
+    expect(prot_entry && prot_entry["status"] == "failed",
+           "expected overwrite of A/chapters.txt from additional-options to fail when run from B: #{prot_entry.inspect}")
+  ensure
+    client_b.close
+  end
+
+  expect(File.read(File.join(dir_a, "chapters.txt")).include?("Episode A"), "dir A chapters.txt was overwritten!")
+  out_a = File.join(dir_a, "queued.mks")
+  expect(File.file?(out_a), "expected queued output at #{out_a}")
+
+  extracted_ch = File.join(tmp_dir, "extracted_ch.txt")
+  expect(system(MKVEXTRACT, "-q", out_a, "chapters", "--simple", extracted_ch), "failed to extract chapters from #{out_a}")
+  ch_text = File.read(extracted_ch)
+  expect(ch_text.include?("Episode A") && !ch_text.include?("Episode B"),
+         "expected Episode A chapters in #{out_a}, got:\n#{ch_text}")
+end
+
 scenario "active .mtxcfg and hard-link aliases are protected from mux and subtitle extraction outputs" do |c, tmp_dir|
   srt = File.join(tmp_dir, "lines.srt")
   File.write(srt, "1\n00:00:00,000 --> 00:00:01,000\nHello\n\n")

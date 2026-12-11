@@ -78,6 +78,7 @@ MuxInputCheck inspectMuxInputs(Merge::MuxConfig const &config);
 // "mkvmerge --gui-mode @file", exactly as MuxJob::start() does, reporting
 // progress and output through the callbacks as it goes.
 MuxOutcome runMux(Merge::MuxConfig const &config, MuxCallbacks const &callbacks = {}, bool overwrite = false,
-                  QVariantList const &approvedFiles = {}, bool allowIncomplete = false);
+                  QVariantList const &approvedFiles = {}, bool allowIncomplete = false,
+                  QString const &workingDirectory = {});
 
 }
