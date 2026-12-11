@@ -140,7 +140,13 @@ hideWhatMkvmergeSupplies(libmatroska::KaxTags &tags,
 std::shared_ptr<libmatroska::KaxTags>
 readTagsRow(QString const &fileName,
             std::optional<uint64_t> trackUid,
-            QString &error) {
+            QString &error,
+            TagExportStatus *status = nullptr) {
+  auto setStatus = [status](TagExportStatus value) {
+    if (status)
+      *status = value;
+  };
+  setStatus(TagExportStatus::Error);
   try {
     auto analyzer = std::make_shared<kax_analyzer_c>(to_utf8(fileName));
 
@@ -161,6 +167,7 @@ readTagsRow(QString const &fileName,
 
     if (!tags) {
       error = Q("%1 has no tags").arg(fileName);
+      setStatus(TagExportStatus::NoAuthoredTags);
       return {};
     }
 
@@ -175,14 +182,17 @@ readTagsRow(QString const &fileName,
 
     if (kept == 0) {
       error = Q("there are no tags for that row in %1").arg(fileName);
+      setStatus(TagExportStatus::NoAuthoredTags);
       return {};
     }
 
     if (remainingTags == 0) {
       error = Q("this row only contains auto-generated statistics tags — there are no tags for that row to edit in %1").arg(fileName);
+      setStatus(TagExportStatus::NoAuthoredTags);
       return {};
     }
 
+    setStatus(TagExportStatus::Ok);
     return tags;
 
   } catch (mtx::mm_io::exception const &ex) {
@@ -277,11 +287,21 @@ writeTagsXml(QString const &fileName,
              std::optional<uint64_t> trackUid,
              QString const &into,
              QString const &leaf,
-             QString &error) {
+             QString &error,
+             TagExportStatus *status) {
+  auto setStatus = [status](TagExportStatus value) {
+    if (status)
+      *status = value;
+  };
+  setStatus(TagExportStatus::Error);
+
   try {
-    auto tags = readTagsRow(fileName, trackUid, error);
-    if (!tags)
+    TagExportStatus readStatus = TagExportStatus::Error;
+    auto tags = readTagsRow(fileName, trackUid, error, &readStatus);
+    if (!tags) {
+      setStatus(readStatus);
       return {};
+    }
 
     if (!QDir{}.mkpath(into)) {
       error = Q("could not make the directory %1").arg(into);
@@ -320,6 +340,7 @@ writeTagsXml(QString const &fileName,
     if (!stripped(path, error))
       return {};
 
+    setStatus(TagExportStatus::Ok);
     return Tagged{path};
 
   } catch (mtx::mm_io::exception const &ex) {

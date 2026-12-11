@@ -226,8 +226,11 @@ isSourcePath(QString const &destination,
 
 QStringList
 collectInputPaths(MuxConfig const &config,
-                  QStringList const &options) {
+                  QStringList const &options,
+                  bool includeProjectFile) {
   QStringList inputs = { config.m_chapters, config.m_globalTags, config.m_segmentInfo };
+  if (includeProjectFile && !config.m_configFileName.isEmpty())
+    inputs << config.m_configFileName;
   auto segmentReferences = config.m_segmentUIDs.split(QLatin1Char{','});
   segmentReferences << config.m_previousSegmentUID << config.m_nextSegmentUID;
   for (auto const &reference : segmentReferences)
@@ -338,8 +341,8 @@ MuxOutput::publish(bool overwrite,
     }
 
     if (!QFile::rename(output.source, output.destination)) {
-      if (output.hadDestination)
-        QFile::rename(output.backup, output.destination);
+      if (output.hadDestination && !QFile::rename(output.backup, output.destination))
+        report(QY("The previous output could not be restored and is still available at: %1").arg(output.backup), false);
 
       report(QY("The file could not be moved into place: %1").arg(output.destination), false);
       failed = true;
@@ -354,9 +357,13 @@ MuxOutput::publish(bool overwrite,
       if (!it->installed)
         continue;
 
-      QFile::remove(it->destination);
-      if (it->hadDestination)
-        QFile::rename(it->backup, it->destination);
+      if (!QFile::remove(it->destination)) {
+        if (it->hadDestination)
+          report(QY("The previous output could not be restored and is still available at: %1").arg(it->backup), false);
+        continue;
+      }
+      if (it->hadDestination && !QFile::rename(it->backup, it->destination))
+        report(QY("The previous output could not be restored and is still available at: %1").arg(it->backup), false);
     }
 
     return false;
@@ -387,7 +394,7 @@ MuxOutput::checkExistingDestinations(MuxConfig const &config,
     approvals.insert(approval.value(Q("path")).toString(), approval.value(Q("identity")));
   }
 
-  auto inputs = collectInputPaths(config, options);
+  auto inputs = collectInputPaths(config, options, true);
   for (auto const &existing : existingMuxOutputs(config)) {
     QFileInfo info{existing};
     auto present = info.exists() || info.isSymLink();
@@ -418,7 +425,7 @@ MuxOutput::prepare(MuxConfig const &config,
       || !m_parent.exists())
     return QY("The destination must name a file in an existing directory: %1").arg(config.m_destination);
 
-  m_inputs = collectInputPaths(config, options);
+  m_inputs = collectInputPaths(config, options, true);
 
   if (isSourcePath(wanted.absoluteFilePath(), m_inputs))
     return QY("The destination would overwrite a source file: %1").arg(config.m_destination);

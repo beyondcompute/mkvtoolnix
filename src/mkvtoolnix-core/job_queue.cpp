@@ -10,6 +10,9 @@
 #include "mkvtoolnix-core/job_queue.h"
 #include "mkvtoolnix-core/metadata_files.h"
 #include "mkvtoolnix-gui/jobs/queue_file.h"
+#include "mkvtoolnix-gui/merge/attachment.h"
+#include "mkvtoolnix-gui/merge/source_file.h"
+#include "mkvtoolnix-gui/merge/track.h"
 #include "mkvtoolnix-gui/util/config_file.h"
 #include "mkvtoolnix-gui/util/process_x.h"
 #include "mkvtoolnix-gui/util/settings.h"
@@ -228,6 +231,71 @@ JobQueue::load() {
   m_jobs = known + unknown;
 }
 
+namespace {
+
+void
+absolutizePath(QString &path) {
+  auto trimmed = path.trimmed();
+  if (trimmed.isEmpty())
+    return;
+  QFileInfo info{trimmed};
+  if (info.isRelative())
+    path = QDir::toNativeSeparators(QDir::cleanPath(QDir::current().absoluteFilePath(trimmed)));
+}
+
+void
+absolutizeSegmentReference(QString &ref) {
+  auto trimmed = ref.trimmed();
+  if (!trimmed.startsWith(QLatin1Char{'='}))
+    return;
+  auto target = trimmed.mid(1);
+  absolutizePath(target);
+  ref = QLatin1Char{'='} + target;
+}
+
+void
+absolutizeSourceFile(Merge::SourceFile &file) {
+  absolutizePath(file.m_fileName);
+  for (auto &part : file.m_playlistFiles) {
+    auto path = part.filePath();
+    absolutizePath(path);
+    part = QFileInfo{path};
+  }
+  for (auto const &track : file.m_tracks) {
+    absolutizePath(track->m_tags);
+    absolutizePath(track->m_timestamps);
+  }
+  for (auto const &child : file.m_appendedFiles)
+    absolutizeSourceFile(*child);
+  for (auto const &part : file.m_additionalParts)
+    absolutizeSourceFile(*part);
+}
+
+void
+absolutizeConfigPaths(Merge::MuxConfig &config) {
+  absolutizePath(config.m_destination);
+  absolutizePath(config.m_destinationAuto);
+  absolutizePath(config.m_firstInputFileName);
+  absolutizePath(config.m_configFileName);
+  absolutizePath(config.m_chapters);
+  absolutizePath(config.m_globalTags);
+  absolutizePath(config.m_segmentInfo);
+  absolutizeSegmentReference(config.m_previousSegmentUID);
+  absolutizeSegmentReference(config.m_nextSegmentUID);
+  if (!config.m_segmentUIDs.trimmed().isEmpty()) {
+    auto refs = config.m_segmentUIDs.split(QLatin1Char{','});
+    for (auto &ref : refs)
+      absolutizeSegmentReference(ref);
+    config.m_segmentUIDs = refs.join(QLatin1Char{','});
+  }
+  for (auto const &attachment : config.m_attachments)
+    absolutizePath(attachment->m_fileName);
+  for (auto const &file : config.m_files)
+    absolutizeSourceFile(*file);
+}
+
+} // namespace
+
 QueuedJobPtr
 JobQueue::add(Merge::MuxConfigPtr const &config,
               QString const &description,
@@ -239,7 +307,12 @@ JobQueue::add(Merge::MuxConfigPtr const &config,
   job->dateAdded   = QDateTime::currentDateTime();
   job->queueFiles  = { queueFileName(m_directory, job->uuid) };
 
-  saveWithMetadata(config, job->queueFiles.first(), [&job](auto const &snapshot) {
+  // Freeze relative paths at enqueue time so a runner started from another
+  // working directory never reads or writes files in the wrong directory.
+  auto frozen = std::make_shared<Merge::MuxConfig>(*config);
+  absolutizeConfigPaths(*frozen);
+
+  saveWithMetadata(frozen, job->queueFiles.first(), [&job](auto const &snapshot) {
     job->config = snapshot;
     saveJob(*job);
   });

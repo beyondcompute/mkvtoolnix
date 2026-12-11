@@ -5688,42 +5688,35 @@ scenario "queued destination collision normalizes case on case-insensitive files
   end
 end
 
-scenario "installEncodedTrack clears stale timestamps, scales float stretch ratios, parks origTags, and adopts external tags" do |c, tmp_dir|
+scenario "installEncodedTrack scales float stretch ratios, parks origTags, and adopts external tags" do |c, tmp_dir|
   wav = write_wav(File.join(tmp_dir, "src.wav"), 4_800, channels: 1)
   src_2s = File.join(tmp_dir, "src_2s.mka")
   repl_zero = File.join(tmp_dir, "repl_zero.mka")
   expect(system(MKVMERGE, "-q", "-o", src_2s, "--sync", "0:2000", wav), "src_2s failed")
   expect(system(MKVMERGE, "-q", "-o", repl_zero, wav), "repl_zero failed")
 
-  ts_file = File.join(tmp_dir, "pts.txt")
-  File.write(ts_file, "# timestamp format v2\n0\n10\n20\n")
   ext_tags = File.join(tmp_dir, "ext_tags.xml")
   File.write(ext_tags, "<Tags><Tag><Targets/><Simple><Name>ARTIST</Name><String>ExtArtist</String></Simple></Tag></Tags>")
 
-  # Save a project where original track has float stretchBy (24/12 == 2, or 23.976/11.988 == 2) and timestamps file.
+  # Save a project where original track has float stretchBy (23.976/11.988 == 2) and external tags.
   c.result("merge.new", "paths" => [ src_2s ])
   cfg = File.join(tmp_dir, "proj.mtxcfg")
   c.result("merge.save", "path" => cfg, "persistMetadata" => false)
   parsed = JSON.parse(File.read(cfg))
   track_cfg = parsed["input"]["files"]["0"]["tracks"]["0"]
   track_cfg["stretchBy"] = "23.976/11.988"
-  track_cfg["timestamps"] = ts_file
   track_cfg["tags"] = ext_tags
   File.write(cfg, JSON.generate(parsed))
 
   opened = c.result("merge.open", "path" => cfg)
   orig_id = opened["tracks"].find { |t| t["type"] == "audio" }.fetch("id")
 
-  # Note: repl_zero has NO embedded Tags row if created from WAV without stats? Actually mkvmerge writes DURATION/stats Tags row!
   installed = c.result("merge.installEncodedTrack", "track" => orig_id, "path" => repl_zero)
   repl_id = installed["track"]
   repl = installed["state"]["tracks"].find { |t| t["id"] == repl_id }
   # 2000 ms delta * (23.976 / 11.988 = 2) => 4000 ms delay
   expect(repl["delay"] == "4000", "expected float ratio scaled delay 4000, got #{repl.inspect}")
   expect(repl["tags"] == ext_tags, "expected external tags path preserved, got #{repl.inspect}")
-
-  opts = c.result("merge.buildOptions")["options"]
-  expect(!opts.include?("--timestamps"), "per-packet timestamps leaked to re-encoded track: #{opts.inspect}")
 
   # External tags without origTags row must park replTags so ARTIST stays ExtArtist (and toggling replTags works).
   repl_file = repl.fetch("file")
@@ -6217,6 +6210,196 @@ scenario "track-level --webm and unchecked track --split/--stop-after-video-ends
          parent_off["global"]["discardsFootage"] == false &&
          parent_off["global"]["destinationExists"] == false,
          "unchecking parent of appended track must clear split/footage/exists flags: #{parent_off['global'].inspect}")
+end
+
+scenario "jobs.add freezes relative paths so execution in another working directory uses enqueueing inputs and outputs" do |_c, tmp_dir|
+  dir_a = File.join(tmp_dir, "dir_a")
+  dir_b = File.join(tmp_dir, "dir_b")
+  state_dir = File.join(tmp_dir, "shared_state")
+  FileUtils.mkdir_p([ dir_a, dir_b, state_dir ])
+  prefs = File.join(state_dir, "prefs.ini")
+
+  File.write(File.join(dir_a, "captions.srt"), "1\n00:00:00,000 --> 00:00:01,000\nDialogue from A\n\n")
+  File.write(File.join(dir_b, "captions.srt"), "1\n00:00:00,000 --> 00:00:01,000\nDialogue from B\n\n")
+
+  env = { "MKVTOOLNIX_GUI_STATE_DIR" => state_dir, "MKVTOOLNIX_GUI_CONFIG_FILE" => prefs }
+  client_a = start_client(dir_a, env)
+  begin
+    client_a.result("merge.new", "paths" => [ "captions.srt" ])
+    client_a.result("merge.set", "key" => "destination", "value" => "queued.mks")
+    job = client_a.result("jobs.add", "description" => "relative A", "startNow" => true)
+    expect(job["uuid"], "expected queued uuid")
+  ensure
+    client_a.close
+  end
+
+  client_b = start_client(dir_b, env)
+  begin
+    ran = client_b.result("jobs.runPending")
+    expect(ran["ran"] == 1, "expected 1 job run, got #{ran.inspect}")
+    listed = client_b.result("jobs.list")["jobs"]
+    expect(listed.size == 1 && listed.first["status"] == "ok", "expected ok queued job: #{listed.inspect}")
+  ensure
+    client_b.close
+  end
+
+  out_a = File.join(dir_a, "queued.mks")
+  out_b = File.join(dir_b, "queued.mks")
+  expect(File.file?(out_a), "expected queued output in dir A at #{out_a}")
+  expect(!File.exist?(out_b), "job leaked output into runner directory B at #{out_b}")
+
+  extracted_srt = File.join(tmp_dir, "extracted_a.srt")
+  expect(system(MKVEXTRACT, "-q", out_a, "tracks", "0:#{extracted_srt}"), "failed to extract queued.mks")
+  body = File.read(extracted_srt)
+  expect(body.include?("Dialogue from A") && !body.include?("Dialogue from B"),
+         "expected Dialogue from A in #{out_a}, got:\n#{body}")
+end
+
+scenario "active .mtxcfg and hard-link aliases are protected from mux and subtitle extraction outputs" do |c, tmp_dir|
+  srt = File.join(tmp_dir, "lines.srt")
+  File.write(srt, "1\n00:00:00,000 --> 00:00:01,000\nHello\n\n")
+  src_mkv = File.join(tmp_dir, "with_subs.mkv")
+  expect(system(MKVMERGE, "-q", "-o", src_mkv, srt), "failed to build with_subs.mkv")
+
+  proj = File.join(tmp_dir, "active.mtxcfg")
+  alias_proj = File.join(tmp_dir, "alias.mtxcfg")
+  c.result("merge.new", "paths" => [ src_mkv ])
+  c.result("merge.set", "key" => "destination", "value" => proj)
+  c.result("merge.save", "path" => proj, "persistMetadata" => false)
+  original_bytes = File.binread(proj)
+
+  # Re-opening sets m_configFileName, and saving over the open project itself remains allowed.
+  reopened = c.result("merge.open", "path" => proj)
+  c.result("merge.save", "path" => proj, "persistMetadata" => true)
+  File.link(proj, alias_proj)
+
+  # 1. merge.run overwrite: true cannot overwrite active .mtxcfg or its hard-link alias.
+  [ proj, alias_proj ].each do |target|
+    c.result("merge.set", "key" => "destination", "value" => target)
+    err = c.call("merge.run", "overwrite" => true)["error"]
+    if err
+      expect(err["message"].include?("source") || err["message"].include?("overwrite"),
+             "unexpected mux protection error for #{target}: #{err.inspect}")
+    else
+      fin = c.wait_for_notification("merge.finished")["params"]
+      expect(fin["status"] == "failed", "expected mux onto #{target} to fail: #{fin.inspect}")
+    end
+    expect(File.binread(proj) == original_bytes || JSON.parse(File.read(proj)).key?("global"),
+           "active project file #{proj} was corrupted by mux!")
+  end
+
+  # 2. merge.extractSubtitle overwrite: true cannot overwrite active .mtxcfg or its hard-link alias.
+  sub = reopened["tracks"].find { |t| t["type"] == "subtitles" }.fetch("id")
+  [ proj, alias_proj ].each do |target|
+    err = c.call("merge.extractSubtitle", "track" => sub, "path" => target, "overwrite" => true)["error"]
+    expect(err && err["code"] == -32602 && err["message"].include?("source"),
+           "expected subtitle extraction to refuse #{target}, got #{err.inspect}")
+    expect(JSON.parse(File.read(proj)).key?("global"), "active project file corrupted after subtitle refusal")
+  end
+end
+
+scenario "failed authored tag export aborts installEncodedTrack cleanly and plain merge.save persists scratch tag XML" do |_c, tmp_dir|
+  state_dir = File.join(tmp_dir, "state")
+  FileUtils.mkdir_p(state_dir)
+  prefs = File.join(state_dir, "prefs.ini")
+  env = { "MKVTOOLNIX_GUI_STATE_DIR" => state_dir, "MKVTOOLNIX_GUI_CONFIG_FILE" => prefs }
+
+  wav = write_wav(File.join(tmp_dir, "tone.wav"), 4_800, channels: 1)
+  authored_xml = File.join(tmp_dir, "authored.xml")
+  File.write(authored_xml, <<~XML)
+    <Tags>
+      <Tag>
+        <Targets/>
+        <Simple>
+          <Name>ACTOR</Name>
+          <String>Jane</String>
+          <Simple><Name>CHARACTER</Name><String>Alex</String></Simple>
+        </Simple>
+        <Simple><Name>ACTOR</Name><String>John</String></Simple>
+      </Tag>
+    </Tags>
+  XML
+
+  src_mka = File.join(tmp_dir, "src_nested.mka")
+  src_parked = File.join(tmp_dir, "src_nested.parked.mka")
+  repl_mka = File.join(tmp_dir, "repl.mka")
+  expect(system(MKVMERGE, "-q", "-o", src_mka, "--tags", "0:#{authored_xml}", wav), "failed to build src_mka")
+  expect(system(MKVMERGE, "-q", "--no-track-tags", "-o", repl_mka, wav), "failed to build repl_mka")
+
+  saved_proj = File.join(tmp_dir, "plain_save.mtxcfg")
+  c1 = start_client(tmp_dir, env)
+  begin
+    st = c1.result("merge.new", "paths" => [ src_mka ])
+    orig_audio = st["tracks"].find { |t| t["type"] == "audio" }.fetch("id")
+    orig_tags = st["tracks"].find { |t| t["type"] == "tags" }.fetch("id")
+
+    # Temporarily move source away: installEncodedTrack must abort without mutating project or losing replacement.
+    File.rename(src_mka, src_parked)
+    err = c1.call("merge.installEncodedTrack", "track" => orig_audio, "path" => repl_mka)["error"]
+    expect(err && err["code"] == -32002 && err["message"].include?("tags"),
+           "expected RPC error when source unavailable for authored tag export, got #{err.inspect}")
+    after_err = c1.result("merge.state")
+    expect(after_err["files"].size == 1 &&
+           after_err["tracks"].find { |t| t["id"] == orig_audio }["copy"] == true &&
+           after_err["tracks"].find { |t| t["id"] == orig_tags }["copy"] == true,
+           "failed installEncodedTrack mutated project state: #{after_err.inspect}")
+
+    # Restore source and install again, then save WITHOUT persistMetadata: true.
+    File.rename(src_parked, src_mka)
+    c1.result("merge.installEncodedTrack", "track" => orig_audio, "path" => repl_mka)
+    c1.result("merge.save", "path" => saved_proj, "persistMetadata" => false)
+  ensure
+    c1.close
+  end
+
+  # In a brand new core process (previous session scratch dirs are gone), saved project must still mux nested tags!
+  out_mka = File.join(tmp_dir, "reopened_plain_save.mka")
+  c2 = start_client(tmp_dir, env)
+  begin
+    c2.result("merge.open", "path" => saved_proj)
+    c2.result("merge.set", "key" => "destination", "value" => out_mka)
+    c2.result("merge.run", "overwrite" => true)
+    fin = c2.wait_for_notification("merge.finished")["params"]
+    expect(fin["status"] == "ok", "mux from plain-saved project failed after restart: #{fin.inspect}")
+  ensure
+    c2.close
+  end
+
+  extracted_xml = File.join(tmp_dir, "reopened_tags.xml")
+  expect(system(MKVEXTRACT, "-q", out_mka, "tags", extracted_xml), "mkvextract tags failed")
+  doc = REXML::Document.new(File.read(extracted_xml))
+  track_tags = doc.elements.to_a("//Tag[Targets/TrackUID]")
+  actors = track_tags.flat_map { |tag| tag.elements.to_a("Simple[Name='ACTOR']") }
+  jane = actors.find { |s| s.elements["String"]&.text == "Jane" }
+  john = actors.find { |s| s.elements["String"]&.text == "John" }
+  alex = jane&.elements["Simple[Name='CHARACTER']/String"]&.text
+  expect(actors.size == 2 && jane && john && alex == "Alex",
+         "expected Jane(CHARACTER=Alex) and John after plain save+restart:\n#{File.read(extracted_xml)}")
+end
+
+scenario "custom timestamps file is exposed in state and refused upfront by merge.installEncodedTrack" do |c, tmp_dir|
+  wav = write_wav(File.join(tmp_dir, "src.wav"), 4_800, channels: 1)
+  repl = write_wav(File.join(tmp_dir, "repl.wav"), 4_800, channels: 1)
+  ts_file = File.join(tmp_dir, "shifted.txt")
+  File.write(ts_file, "# timestamp format v2\n3500\n3520\n")
+
+  c.result("merge.new", "paths" => [ wav ])
+  cfg = File.join(tmp_dir, "with_ts.mtxcfg")
+  c.result("merge.save", "path" => cfg, "persistMetadata" => false)
+  parsed = JSON.parse(File.read(cfg))
+  parsed["input"]["files"]["0"]["tracks"]["0"]["timestamps"] = ts_file
+  File.write(cfg, JSON.generate(parsed))
+
+  opened = c.result("merge.open", "path" => cfg)
+  orig = opened["tracks"].find { |t| t["type"] == "audio" }
+  expect(orig && orig["timestamps"] == ts_file, "expected custom timestamps in merge.state: #{orig.inspect}")
+
+  err = c.call("merge.installEncodedTrack", "track" => orig["id"], "path" => repl)["error"]
+  expect(err && err["code"] == -32602 && err["message"].include?("timestamps"),
+         "expected installEncodedTrack to refuse custom timestamps upfront, got #{err.inspect}")
+  after = c.result("merge.state")
+  expect(after["files"].size == 1 && after["tracks"].first["id"] == orig["id"],
+         "project mutated after custom timestamps refusal: #{after.inspect}")
 end
 
 puts

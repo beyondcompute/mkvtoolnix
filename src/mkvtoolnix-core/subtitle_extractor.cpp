@@ -6,6 +6,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QUuid>
 
 #if !defined(SYS_WINDOWS)
 # include <csignal>
@@ -320,12 +321,15 @@ publishExtractedFile(QString const &stagedPath,
   }
 
   if (!QFile::rename(stagedPath, destination)) {
-    if (exists)
-      QFile::rename(backupPath, destination);
-
     reportLine(outcome, callbacks, Q("The file could not be moved into place: %1").arg(destination), 'e');
+    if (exists && !QFile::rename(backupPath, destination))
+      reportLine(outcome, callbacks, Q("The previous output could not be restored and is still available at: %1").arg(backupPath), 'e');
+
     return false;
   }
+
+  if (exists)
+    QFile::remove(backupPath);
 
   return true;
 }
@@ -433,7 +437,7 @@ runSubtitleExtraction(SubtitleExtractJob const &job,
     return outcome;
   }
 
-  auto backupPath = stage.filePath(Q("backup"));
+  auto backupPath = parentDir.filePath(Q(".mkvtoolnix-core-extract-backup-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces)));
   if (!publishExtractedFile(stagedPath, normalizedDestination, backupPath, job.overwrite, job.protectedPaths, outcome, callbacks))
     outcome.status = MuxOutcome::Status::Failed;
 

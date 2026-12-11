@@ -80,11 +80,18 @@ std::optional<QJsonArray> readTagValues(QString const &fileName,
 /// for that row. "None" is an error here and not an empty document, unlike
 /// `readChapters`: a row exists because identification counted entries in it, so
 /// finding none means this looked in the wrong place.
+enum class TagExportStatus {
+  Ok,
+  NoAuthoredTags,
+  Error,
+};
+
 std::optional<Tagged> writeTagsXml(QString const &fileName,
                                    std::optional<uint64_t> trackUid,
                                    QString const &into,
                                    QString const &leaf,
-                                   QString &error);
+                                   QString &error,
+                                   TagExportStatus *status = nullptr);
 
 /// Serializes identification-supplied simple tags (for non-Matroska containers
 /// such as MP4, FLAC, and OGG) to an editable Matroska tags XML file.

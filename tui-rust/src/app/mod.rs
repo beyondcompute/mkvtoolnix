@@ -772,7 +772,11 @@ impl App {
                     if self.focus() != Focus::Tracks {
                         return None;
                     }
-                    let track = self.encodable()?;
+                    let Some(track) = self.encodable() else {
+                        return self
+                            .custom_timestamps_encode_refusal()
+                            .map(|why| Transition::Message(why.to_owned()));
+                    };
                     let id = track.id.clone();
                     let needs_stream_identity = self
                         .state

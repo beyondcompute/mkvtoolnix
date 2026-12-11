@@ -383,6 +383,9 @@ describeTrack(Session const &session,
     }
   }
 
+  if (!track.m_timestamps.trimmed().isEmpty())
+    object[Q("timestamps")] = track.m_timestamps;
+
   if (auto ext = extractableSubtitleExtension(track); ext)
     object[Q("extractableExtension")] = *ext;
 
@@ -1162,10 +1165,11 @@ Server::dispatch(Rpc::Request const &request) {
       return DispatchResult::error(RpcError::InvalidParams, Q("saving %1 would overwrite a source file").arg(path));
 
     try {
-      if (command->persistMetadata) {
+      auto scratchDir = m_session.scratchTagsDirPath();
+      if (command->persistMetadata || !scratchDir.isEmpty()) {
         saveWithMetadata(m_session.config, path, [&path](auto const &snapshot) {
           snapshot->save(path);
-        });
+        }, command->persistMetadata ? QString{} : scratchDir);
         m_session.config->m_configFileName = path;
       } else
         m_session.config->save(path);
@@ -1464,6 +1468,9 @@ Server::dispatch(Rpc::Request const &request) {
     if (!original->m_file || !original->m_file->m_additionalParts.isEmpty() || original->m_file->m_isPlaylist)
       return DispatchResult::error(RpcError::InvalidParams, Q("multi-part and playlist sources cannot be re-encoded in place"));
 
+    if (!original->m_timestamps.trimmed().isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams, Q("tracks with a custom timestamps file cannot be re-encoded in place"));
+
     if (containsSource(config.m_files, mtx::fs::to_path(command->path)))
       return DispatchResult::error(RpcError::InvalidParams, Q("the encoded file is already open in the project"));
 
@@ -1482,6 +1489,47 @@ Server::dispatch(Rpc::Request const &request) {
     }
     if (!replacement)
       return DispatchResult::error(RpcError::InvalidParams, Q("the encoded file must contain one audio stream"));
+
+    auto findTrackTagsRow = [](Merge::Track const &owner) -> Merge::Track * {
+      if (!owner.m_file)
+        return nullptr;
+      for (auto const &candidate : owner.m_file->m_tracks)
+        if (candidate->isTags() && (candidate->m_id == owner.m_id))
+          return candidate.get();
+      return nullptr;
+    };
+    auto *origTags = findTrackTagsRow(*original);
+
+    // Export checked authored Matroska track tags before mutating `config`, so a
+    // failed read leaves the original selection intact and the completed encode usable.
+    QString exportedTagsPath;
+    if (origTags
+        && metadataReplacementPath(*origTags).isEmpty()
+        && origTags->m_muxThis
+        && original->m_tags.isEmpty()
+        && original->m_file
+        && (original->m_file->m_type == mtx::file_type_e::matroska)) {
+      bool ok{};
+      auto uid = original->m_properties.value(Q("uid")).toULongLong(&ok);
+      if (!original->m_properties.contains(Q("uid")) || !ok)
+        return DispatchResult::error(RpcError::IdentifyFailed,
+                                     Q("could not resolve source track UID to preserve selected track tags"));
+
+      QString scratchError;
+      auto scratchDir = m_session.ensureScratchTagsDir(scratchError);
+      if (scratchDir.isEmpty())
+        return DispatchResult::error(RpcError::InternalError, scratchError);
+
+      QString tagError;
+      TagExportStatus tagStatus = TagExportStatus::Error;
+      auto leaf = Q("encoded-tags-%1-%2").arg(original->m_id).arg(m_session.nextTagExportId());
+      auto written = writeTagsXml(original->m_file->m_fileName, uid, scratchDir, leaf, tagError, &tagStatus);
+      if (tagStatus == TagExportStatus::Error)
+        return DispatchResult::error(RpcError::IdentifyFailed,
+                                     Q("could not preserve selected track tags from %1: %2").arg(original->m_file->m_fileName, tagError));
+      if (written)
+        exportedTagsPath = written->path;
+    }
 
     auto before = Snapshot::of(config);
     openFiles(config, *identified);
@@ -1510,20 +1558,11 @@ Server::dispatch(Rpc::Request const &request) {
         origStart && replStart)
       replacement->m_delay = composeDelayWithResidualOffset(original->m_delay, original->m_stretchBy, *origStart - *replStart);
     replacement->m_stretchBy            = original->m_stretchBy;
-    // Per-packet timestamps-v2 files do not match re-encoded codec packet counts/durations.
+    // Custom timestamps are refused upfront above.
     replacement->m_timestamps.clear();
     replacement->m_tags                 = original->m_tags;
     replacement->m_additionalOptions    = original->m_additionalOptions;
 
-    auto findTrackTagsRow = [](Merge::Track const &owner) -> Merge::Track * {
-      if (!owner.m_file)
-        return nullptr;
-      for (auto const &candidate : owner.m_file->m_tracks)
-        if (candidate->isTags() && (candidate->m_id == owner.m_id))
-          return candidate.get();
-      return nullptr;
-    };
-    auto *origTags = findTrackTagsRow(*original);
     auto *replTags = findTrackTagsRow(*replacement);
     if (origTags) {
       if (!metadataReplacementPath(*origTags).isEmpty()) {
@@ -1534,30 +1573,13 @@ Server::dispatch(Rpc::Request const &request) {
         if (sameMetadataPath(original->m_tags, origTags->m_tags))
           original->m_tags.clear();
       } else {
-        auto exported = false;
-        if (origTags->m_muxThis
-            && original->m_tags.isEmpty()
-            && original->m_file
-            && (original->m_file->m_type == mtx::file_type_e::matroska)
-            && original->m_properties.contains(Q("uid"))) {
-          bool ok{};
-          auto uid = original->m_properties.value(Q("uid")).toULongLong(&ok);
-          QString scratchError;
-          auto scratchDir = ok ? m_session.ensureScratchTagsDir(scratchError) : QString{};
-          if (!scratchDir.isEmpty()) {
-            QString tagError;
-            auto leaf = Q("encoded-tags-%1-%2").arg(original->m_id).arg(m_session.nextTagExportId());
-            if (auto written = writeTagsXml(original->m_file->m_fileName, uid, scratchDir, leaf, tagError); written) {
-              replacement->m_tags = written->path;
-              if (replTags) {
-                replTags->m_tags = written->path;
-                setMuxThis(*replTags, false);
-              }
-              exported = true;
-            }
+        if (!exportedTagsPath.isEmpty()) {
+          replacement->m_tags = exportedTagsPath;
+          if (replTags) {
+            replTags->m_tags = exportedTagsPath;
+            setMuxThis(*replTags, false);
           }
-        }
-        if (!exported && replTags)
+        } else if (replTags)
           setMuxThis(*replTags, origTags->m_muxThis);
         setMuxThis(*origTags, false);
       }
@@ -2499,7 +2521,7 @@ Server::dispatch(Rpc::Request const &request) {
     if (destInfo.isDir())
       return DispatchResult::error(RpcError::InvalidParams, Q("the destination is a directory: %1").arg(destInfo.absoluteFilePath()));
 
-    auto protectedPaths = Merge::collectInputPaths(*m_session.config);
+    auto protectedPaths = Merge::collectInputPaths(*m_session.config, {}, true);
     protectedPaths << track->m_file->m_fileName;
     for (auto const &part : track->m_file->m_additionalParts)
       protectedPaths << part->m_fileName;

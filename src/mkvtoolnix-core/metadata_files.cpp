@@ -41,10 +41,41 @@ metadataReplacementPath(Merge::Track const &row) {
   return row.m_tags;
 }
 
+namespace {
+
+QString
+canonicalOrCleanDir(QString const &dirPath) {
+  auto dir       = QDir{dirPath};
+  auto canonical = dir.canonicalPath();
+  return QDir::fromNativeSeparators(canonical.isEmpty() ? QDir::cleanPath(dir.absolutePath()) : canonical);
+}
+
+bool
+isPathInsideDir(QString const &filePath,
+                QString const &rootDir) {
+  if (filePath.isEmpty() || rootDir.isEmpty())
+    return false;
+
+  auto root = canonicalOrCleanDir(rootDir);
+  if (!root.endsWith(QLatin1Char{'/'}))
+    root += QLatin1Char{'/'};
+
+  QFileInfo info{filePath};
+  auto parent = canonicalOrCleanDir(info.absolutePath()) + QLatin1Char{'/'};
+#if defined(SYS_APPLE) || defined(SYS_WINDOWS)
+  return parent.startsWith(root, Qt::CaseInsensitive);
+#else
+  return parent.startsWith(root);
+#endif
+}
+
+} // namespace
+
 void
 saveWithMetadata(Merge::MuxConfigPtr const &config,
                  QString const &target,
-                 std::function<void(Merge::MuxConfigPtr const &)> const &save) {
+                 std::function<void(Merge::MuxConfigPtr const &)> const &save,
+                 QString const &onlyUnderDir) {
   auto eachTrack = [](Merge::MuxConfig const &mux, auto const &visit) {
     auto walk = [&visit](auto const &self, Merge::SourceFile const &file) -> void {
       for (auto const &track : file.m_tracks)
@@ -59,12 +90,18 @@ saveWithMetadata(Merge::MuxConfigPtr const &config,
   };
 
   QSet<QString> editedPaths;
-  eachTrack(*config, [&editedPaths](Merge::Track const &track) {
-    if (auto path = metadataReplacementPath(track); !path.isEmpty())
-      editedPaths.insert(path);
+  auto collectPath = [&editedPaths, &onlyUnderDir](QString const &path) {
+    if (path.isEmpty())
+      return;
+    if (!onlyUnderDir.isEmpty() && !isPathInsideDir(path, onlyUnderDir))
+      return;
+    editedPaths.insert(path);
+  };
+  eachTrack(*config, [&collectPath](Merge::Track const &track) {
+    collectPath(metadataReplacementPath(track));
     // Re-encoded audio tracks can inherit `original->m_tags` independently of the original file's Tags row.
-    if (track.isRegular() && !track.m_tags.isEmpty())
-      editedPaths.insert(track.m_tags);
+    if (track.isRegular())
+      collectPath(track.m_tags);
   });
 
   if (editedPaths.isEmpty()) {
@@ -143,13 +180,7 @@ saveWithMetadata(Merge::MuxConfigPtr const &config,
 QSet<QString>
 referencedMetadataDirs(QStringList const &paths,
                        QString const &parentDir) {
-  auto normalizedParent = [](QString const &dirPath) {
-    auto dir       = QDir{dirPath};
-    auto canonical = dir.canonicalPath();
-    return canonical.isEmpty() ? QDir::cleanPath(dir.absolutePath()) : canonical;
-  };
-
-  auto expectedParent = normalizedParent(parentDir);
+  auto expectedParent = canonicalOrCleanDir(parentDir);
   QSet<QString> dirs;
 
   for (auto const &path : paths) {
@@ -164,10 +195,10 @@ referencedMetadataDirs(QStringList const &paths,
     if (!parent.cdUp())
       continue;
 
-    if (normalizedParent(parent.absolutePath()) != expectedParent)
+    if (canonicalOrCleanDir(parent.absolutePath()) != expectedParent)
       continue;
 
-    dirs.insert(normalizedParent(dir.absolutePath()));
+    dirs.insert(canonicalOrCleanDir(dir.absolutePath()));
   }
 
   return dirs;

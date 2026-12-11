@@ -88,6 +88,7 @@ public:
   void reset();
 
   QString ensureScratchTagsDir(QString &error);
+  QString scratchTagsDirPath() const;
   unsigned int nextTagExportId();
 
   // ---- muxing -------------------------------------------------------------

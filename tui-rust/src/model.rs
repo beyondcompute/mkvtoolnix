@@ -435,6 +435,7 @@ struct StreamFields {
     measured_bytes: Option<u64>,
     measured_bitrate: Option<u64>,
     extractable_extension: Option<String>,
+    timestamps: String,
 }
 
 /// Flat wire representation of a track row as sent by `mkvtoolnix-core`.
@@ -511,6 +512,8 @@ struct Wire {
     character_set: String,
     #[serde(rename = "defaultDuration", default)]
     default_duration: String,
+    #[serde(default)]
+    timestamps: String,
 }
 
 #[derive(Deserialize)]
@@ -554,6 +557,7 @@ impl<'de> Deserialize<'de> for Track {
                 measured_bytes: wire.measured_bytes,
                 measured_bitrate: wire.measured_bitrate,
                 extractable_extension: wire.extractable_extension.filter(|ext| !ext.is_empty()),
+                timestamps: wire.timestamps,
             })),
             "tags" => What::Tags {
                 track_id: wire.track_id,
@@ -1009,6 +1013,11 @@ impl Track {
 
     pub fn is_chapters(&self) -> bool {
         self.kind == "chapters"
+    }
+
+    /// Whether this track has an external per-packet timestamps file attached.
+    pub fn has_custom_timestamps(&self) -> bool {
+        matches!(&self.what, What::Stream(stream) if !stream.timestamps.trim().is_empty())
     }
 
     /// Whether this row participates in track ordering and can be dragged/reordered.

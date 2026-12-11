@@ -611,6 +611,12 @@ Session::ensureScratchTagsDir(QString &error) {
   return m_scratchTagsDir->path();
 }
 
+QString
+Session::scratchTagsDirPath()
+  const {
+  return m_scratchTagsDir ? m_scratchTagsDir->path() : QString{};
+}
+
 unsigned int
 Session::nextTagExportId() {
   return ++m_nextTagExportId;

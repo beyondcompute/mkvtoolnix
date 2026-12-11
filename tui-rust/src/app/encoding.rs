@@ -578,8 +578,8 @@ impl App {
         self.mode.encoding()
     }
 
-    /// Standalone audio track under the cursor eligible for re-encoding.
-    pub(super) fn encodable(&self) -> Option<&crate::model::Track> {
+    /// Standalone audio track under the cursor (even if blocked by custom timestamps).
+    fn standalone_audio(&self) -> Option<&crate::model::Track> {
         match self.rows().get(self.tracks.cursor()) {
             Some(Row::Stream(at)) => self.state.track(*at).filter(|track| {
                 track.kind == "audio"
@@ -595,6 +595,19 @@ impl App {
             }),
             _ => None,
         }
+    }
+
+    /// Standalone audio track under the cursor eligible for re-encoding.
+    pub(super) fn encodable(&self) -> Option<&crate::model::Track> {
+        self.standalone_audio()
+            .filter(|track| !track.has_custom_timestamps())
+    }
+
+    /// Explanation shown when `e` is pressed on an otherwise-encodable track carrying custom timestamps.
+    pub(super) fn custom_timestamps_encode_refusal(&self) -> Option<&'static str> {
+        self.standalone_audio()
+            .filter(|track| track.has_custom_timestamps())
+            .map(|_| "tracks with a custom timestamps file cannot be re-encoded in place")
     }
 
     pub fn encode_progress(&self) -> Encoding {
@@ -1441,6 +1454,32 @@ mod tests {
             let mut app = App::new(state);
             app.learn_encoders(ffmpeg());
             assert!(app.encodable().is_none(), "{flag} must not be encodable");
+        }
+    }
+
+    #[test]
+    fn custom_timestamps_track_is_not_encodable_and_explains_refusal() {
+        let state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "files": [{ "id": "f0", "fileName": "/tmp/show.mkv" }],
+            "tracks": [{
+                "id": "t0",
+                "type": "audio",
+                "file": "f0",
+                "trackId": 1,
+                "copy": true,
+                "timestamps": "/tmp/custom.txt"
+            }]
+        }))
+        .expect("state");
+        let mut app = App::new(state);
+        app.learn_encoders(ffmpeg());
+        assert!(app.encodable().is_none(), "custom timestamps must dim encode");
+        app.focus = crate::app::Focus::Tracks;
+        match app.plan(crate::app::Action::Encode) {
+            Some(crate::app::Transition::Message(msg)) => {
+                assert!(msg.contains("timestamps"), "unexpected message: {msg}");
+            }
+            other => panic!("expected explanatory refusal message, got {other:?}"),
         }
     }
 
