@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Release version (e.g. 0.1.0; creates tag mkvtui-v<version> when dry_run is false)
-        required: true
-        default: 0.1.0-dev
+        description: Release version (must match tui-rust/Cargo.toml; leave blank to use Cargo.toml version)
+        required: false
+        default: ""
         type: string
       arch:
         description: Target Linux architecture(s)
@@ -31,11 +31,26 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
+      version: ${{ steps.set-matrix.outputs.version }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            tui-rust/Cargo.toml
+
       - id: set-matrix
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_ARCH: ${{ inputs.arch }}
         run: |
-          case "${{ inputs.arch }}" in
+          crate_version="$(python3 -c 'import tomllib; print(tomllib.load(open("tui-rust/Cargo.toml", "rb"))["package"]["version"])')"
+          version="${INPUT_VERSION:-${crate_version}}"
+          if [[ "${version}" != "${crate_version}" ]]; then
+            echo "Requested release version '${version}' does not match tui-rust/Cargo.toml (${crate_version})" >&2
+            exit 1
+          fi
+          case "${INPUT_ARCH}" in
             x86_64)
               matrix='[{"arch":"x86_64","runner":"ubuntu-24.04"}]'
               ;;
@@ -46,10 +61,11 @@ jobs:
               matrix='[{"arch":"x86_64","runner":"ubuntu-24.04"},{"arch":"arm64","runner":"ubuntu-24.04-arm"}]'
               ;;
             *)
-              echo "Unexpected arch: ${{ inputs.arch }}" >&2
+              echo "Unexpected arch: ${INPUT_ARCH}" >&2
               exit 1
               ;;
           esac
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
           echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
 
   build-linux:
@@ -95,9 +111,11 @@ jobs:
         run: cargo build --release --locked --bins
 
       - name: Package Linux tarball
+        env:
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
         run: |
           ./tools/release/package-linux.sh \
-            --version "${{ inputs.version }}" \
+            --version "${RELEASE_VERSION}" \
             --arch "${{ matrix.arch }}" \
             --out-dir dist
 
@@ -126,34 +144,51 @@ jobs:
           path: dist
 
       - name: Verify tarball checksum
-        run: (cd dist && sha256sum -c "mkvtui-${{ inputs.version }}-linux-${{ matrix.arch }}.tar.gz.sha256")
+        env:
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+        run: (cd dist && sha256sum -c "mkvtui-${RELEASE_VERSION}-linux-${{ matrix.arch }}.tar.gz.sha256")
 
       - name: Smoke-test in bare Ubuntu 24.04 container
+        env:
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           docker run --rm \
+            -e RELEASE_VERSION \
+            -e TARGET_ARCH \
             -v "${PWD}/dist:/dist:ro" \
             -v "${PWD}/tools/release/smoke-test-bundle.sh:/smoke-test-bundle.sh:ro" \
             ubuntu:24.04 \
-            bash -lc "apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 tar gzip >/dev/null && /smoke-test-bundle.sh /dist/mkvtui-${{ inputs.version }}-linux-${{ matrix.arch }}.tar.gz"
+            bash -lc 'apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 tar gzip >/dev/null && /smoke-test-bundle.sh --expected-version "${RELEASE_VERSION}" "/dist/mkvtui-${RELEASE_VERSION}-linux-${TARGET_ARCH}.tar.gz"'
 
       - name: Smoke-test in bare Debian Trixie container
+        env:
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           docker run --rm \
+            -e RELEASE_VERSION \
+            -e TARGET_ARCH \
             -v "${PWD}/dist:/dist:ro" \
             -v "${PWD}/tools/release/smoke-test-bundle.sh:/smoke-test-bundle.sh:ro" \
             debian:trixie-slim \
-            bash -lc "apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 tar gzip >/dev/null && /smoke-test-bundle.sh /dist/mkvtui-${{ inputs.version }}-linux-${{ matrix.arch }}.tar.gz"
+            bash -lc 'apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 tar gzip >/dev/null && /smoke-test-bundle.sh --expected-version "${RELEASE_VERSION}" "/dist/mkvtui-${RELEASE_VERSION}-linux-${TARGET_ARCH}.tar.gz"'
 
       - name: Smoke-test in bare Fedora 41 container
+        env:
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           docker run --rm \
+            -e RELEASE_VERSION \
+            -e TARGET_ARCH \
             -v "${PWD}/dist:/dist:ro" \
             -v "${PWD}/tools/release/smoke-test-bundle.sh:/smoke-test-bundle.sh:ro" \
             fedora:41 \
-            bash -lc "dnf install -y -q python3 tar gzip >/dev/null && /smoke-test-bundle.sh /dist/mkvtui-${{ inputs.version }}-linux-${{ matrix.arch }}.tar.gz"
+            bash -lc 'dnf install -y -q python3 tar gzip >/dev/null && /smoke-test-bundle.sh --expected-version "${RELEASE_VERSION}" "/dist/mkvtui-${RELEASE_VERSION}-linux-${TARGET_ARCH}.tar.gz"'
 
   release:
-    needs: [build-linux, verify-linux]
+    needs: [plan, build-linux, verify-linux]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-24.04
     permissions:
@@ -167,10 +202,15 @@ jobs:
       - name: Combine checksums and create draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+          TARGET_SHA: ${{ github.sha }}
         run: |
           cat artifacts/*.sha256 > artifacts/SHA256SUMS.txt
           rm -f artifacts/*.sha256
-          gh release create "mkvtui-v${{ inputs.version }}" artifacts/* \
+          gh release create "mkvtui-v${RELEASE_VERSION}" artifacts/* \
+            --repo "${GH_REPO}" \
+            --target "${TARGET_SHA}" \
             --draft \
-            --title "mkvtui v${{ inputs.version }}" \
+            --title "mkvtui v${RELEASE_VERSION}" \
             --notes "Prebuilt Linux release bundles for mkvtui, mkvtoolnix-core, mtx-encode, mkvmerge, and mkvextract."

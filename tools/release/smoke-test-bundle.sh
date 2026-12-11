@@ -5,12 +5,43 @@ set -euo pipefail
 # Works on both Linux (including bare distro containers) and macOS.
 
 usage() {
-  echo "Usage: smoke-test-bundle.sh <bundle-dir-or-tar.gz>" >&2
+  echo "Usage: smoke-test-bundle.sh [--expected-version <ver>] <bundle-dir-or-tar.gz>" >&2
   exit 2
 }
 
-[[ $# -eq 1 ]] || usage
-target="$1"
+expected_version=""
+target=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --expected-version)
+      [[ $# -ge 2 ]] || usage
+      expected_version="$2"
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      ;;
+    -*)
+      echo "smoke-test: unknown option: $1" >&2
+      usage
+      ;;
+    *)
+      [[ -z "${target}" ]] || usage
+      target="$1"
+      shift
+      ;;
+  esac
+done
+
+[[ -n "${target}" ]] || usage
+
+if [[ -z "${expected_version}" && -f "${target}" ]]; then
+  target_base="$(basename "${target}")"
+  if [[ "${target_base}" =~ ^mkvtui-(.+)-(linux|macos)-.+\.tar\.gz$ ]]; then
+    expected_version="${BASH_REMATCH[1]}"
+  fi
+fi
 
 unset LD_LIBRARY_PATH DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH
 unset QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH
@@ -98,10 +129,33 @@ if [[ "$(uname -s)" == "Linux" ]]; then
     done <<< "${ldd_out}"
   done
   echo "smoke-test: Linux ldd isolation checks passed"
+
+  for docfile in README.txt COPYING; do
+    if [[ -e "${bundle}/${docfile}" ]]; then
+      echo "smoke-test: unexpected doc file at bundle root: ${bundle}/${docfile}" >&2
+      exit 1
+    fi
+    if [[ ! -f "${bundle}/share/doc/mkvtui/${docfile}" ]]; then
+      echo "smoke-test: missing ${bundle}/share/doc/mkvtui/${docfile}" >&2
+      exit 1
+    fi
+  done
+  if [[ -n "${expected_version}" ]]; then
+    readme_first_line="$(head -n 1 "${bundle}/share/doc/mkvtui/README.txt")"
+    if [[ "${readme_first_line}" != "mkvtui ${expected_version} "* ]]; then
+      echo "smoke-test: README version mismatch: '${readme_first_line}', expected 'mkvtui ${expected_version} ...'" >&2
+      exit 1
+    fi
+  fi
 fi
 
 version_out="$("${mkvtui_link}" --version)"
-if [[ "${version_out}" != mkvtui\ * ]]; then
+if [[ -n "${expected_version}" ]]; then
+  if [[ "${version_out}" != "mkvtui ${expected_version}" ]]; then
+    echo "smoke-test: version mismatch: '${version_out}', expected 'mkvtui ${expected_version}'" >&2
+    exit 1
+  fi
+elif [[ "${version_out}" != mkvtui\ * ]]; then
   echo "smoke-test: unexpected --version output: ${version_out}" >&2
   exit 1
 fi

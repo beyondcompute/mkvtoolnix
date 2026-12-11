@@ -119,14 +119,21 @@ stage="${work}/${pkg_name}"
 libexec="${stage}/libexec/mkvtui"
 libdir="${libexec}/lib"
 plugins_dir="${libexec}/plugins/imageformats"
+docdir="${stage}/share/doc/mkvtui"
 
-mkdir -p "${stage}/bin" "${libdir}" "${plugins_dir}"
+mkdir -p "${stage}/bin" "${libdir}" "${plugins_dir}" "${docdir}"
 
 for entry in "${bins[@]}"; do
   src="${entry%%:*}"
   name="${entry##*:}"
   install -m 0755 "${src}" "${libexec}/${name}"
 done
+
+actual_version="$("${libexec}/mkvtui" --version)"
+if [[ "${actual_version}" != "mkvtui ${version}" ]]; then
+  echo "package-linux: version mismatch: binary reports '${actual_version}', expected 'mkvtui ${version}'" >&2
+  exit 1
+fi
 
 if command -v strip >/dev/null 2>&1; then
   strip --strip-unneeded \
@@ -146,10 +153,10 @@ Plugins = plugins
 EOF
 
 if [[ -f "${repo_root}/COPYING" ]]; then
-  cp "${repo_root}/COPYING" "${stage}/COPYING"
+  cp "${repo_root}/COPYING" "${docdir}/COPYING"
 fi
 
-cat > "${stage}/README.txt" <<EOF
+cat > "${docdir}/README.txt" <<EOF
 mkvtui ${version} (Linux ${arch})
 
 Install into ~/.local (no root required):
@@ -167,6 +174,7 @@ Optional runtime dependency:
 Uninstall:
   rm -f ~/.local/bin/mkvtui
   rm -rf ~/.local/libexec/mkvtui
+  rm -rf ~/.local/share/doc/mkvtui
 EOF
 
 # Exclude glibc, NSS, and GCC/C++ base runtimes so binaries run across distros
