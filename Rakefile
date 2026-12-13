@@ -1451,6 +1451,7 @@ if $build_mkvtoolnix_gui
     description("Build the mkvtoolnix-gui executable").
     aliases("mkvtoolnix-gui").
     qt_dependencies_and_sources("mkvtoolnix-gui").
+    sources("src/mkvtoolnix-core/file_extent.cpp").
     sources("src/mkvtoolnix-gui/resources.o", :if => $building_for[:windows]).
     libraries($common_libs - [ :qt_non_gui ], :qt, :vorbis, :ogg).
     libraries("-mwindows", :ole32, :powrprof, :uuid, :if => $building_for[:windows]).
@@ -1534,6 +1535,7 @@ if $build_mkvtoolnix_gui
     aliases("model-harness", "harness").
     qt_dependencies_and_sources("model-harness").
     sources("src/mkvtoolnix-core/gui_link_stubs.cpp").
+    sources("src/mkvtoolnix-core/file_extent.cpp").
     sources($mtxharness_gui_sources).
     sources($mtxharness_gui_mocs).
     libraries($common_libs - [ :qt_non_gui ], :qt, :vorbis, :ogg).

@@ -16,14 +16,17 @@ CORE=src/mkvtoolnix-core/mkvtoolnix-core
 GUI=src/mkvtoolnix-gui/mkvtoolnix-gui
 HARNESS=src/model-harness/model-harness
 
-for binary in "$CORE" "$GUI" "$HARNESS"; do
-  [ -x "$binary" ] || { echo "interop: $binary is not executable (rake apps:core apps:mkvtoolnix-gui apps:harness)"; exit 1; }
+MKVMERGE=src/mkvmerge
+MKVEXTRACT=src/mkvextract
+
+for binary in "$CORE" "$GUI" "$HARNESS" "$MKVMERGE" "$MKVEXTRACT"; do
+  [ -x "$binary" ] || { echo "interop: $binary is not executable (rake apps:core apps:mkvtoolnix-gui apps:harness apps:mkvmerge apps:mkvextract)"; exit 1; }
 done
 
 WORK=$(mktemp -d /tmp/mtx-interop-XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
 
-python3 - "$WORK" "$CORE" "$GUI" "$HARNESS" <<'TEST_PY'
+python3 - "$WORK" "$CORE" "$GUI" "$HARNESS" "$MKVMERGE" "$MKVEXTRACT" <<'TEST_PY'
 import json
 import os
 from pathlib import Path
@@ -32,7 +35,7 @@ import sys
 import time
 import wave
 
-work, core, gui, harness = map(Path, sys.argv[1:])
+work, core, gui, harness, mkvmerge, mkvextract = (Path(p).resolve() for p in sys.argv[1:])
 state = work / "state"
 state.mkdir()
 env = dict(os.environ, MTXCORE_TEST_MODE="1", QT_QPA_PLATFORM="offscreen",
@@ -51,8 +54,8 @@ subtitle.write_text("1\n00:00:01,000 --> 00:00:04,000\nText\n\n")
 config = work / "project.mtxcfg"
 queue = state / "jobQueue"
 
-def call(*args):
-    result = subprocess.run([core, *args], env=env, text=True, capture_output=True, timeout=15)
+def call(*args, cwd=None):
+    result = subprocess.run([core, *args], env=env, cwd=cwd, text=True, capture_output=True, timeout=15)
     if result.returncode:
         raise RuntimeError(result.stderr)
     return result.stdout
@@ -60,12 +63,13 @@ def call(*args):
 call("build", config, wave_path, subtitle)
 project = json.loads(config.read_text())
 
-def enqueue(name, **settings):
-    destination = work / (name + ".mkv")
-    global_settings = dict(project["global"], destination=str(destination), **settings)
-    config.write_text(json.dumps({**project, "global": global_settings}))
+def enqueue(name, cfg=config, base_project=None, cfg_data=None, cwd=None, **settings):
+    base = cfg_data or project
+    destination = (cwd or work) / (name + ".mkv")
+    global_settings = dict(base["global"], destination=str(destination), **settings)
+    cfg.write_text(json.dumps({**base, "global": global_settings}))
     before = set(queue.glob("*.mtxcfg"))
-    call("queue-add", config, "start")
+    call("queue-add", cfg, "start", cwd=cwd)
     job, = set(queue.glob("*.mtxcfg")) - before
     return job, destination
 
@@ -117,13 +121,53 @@ replacement = work / "replacement"
 replacement.write_bytes(sentinel)
 replacement.replace(replaced_output)
 
+# Short input stays blocked at execution time unless completed before Qt runs it.
+long_wav = work / "long.wav"
+with wave.open(str(long_wav), "wb") as audio:
+    audio.setparams((1, 2, 8_000, 0, "NONE", "uncompressed"))
+    audio.writeframes(b"\0" * (8 * 8_000 * 2))
+full_mka = work / "full.mka"
+subprocess.check_call([mkvmerge, "-q", "--cluster-length", "1000ms", "-o", str(full_mka), str(long_wav)])
+full_bytes = full_mka.read_bytes()
+short_cut = (len(full_bytes) * 2) // 3
+short_mka = work / "short.mka"
+completed_mka = work / "completed_later.mka"
+short_mka.write_bytes(full_bytes[:short_cut])
+completed_mka.write_bytes(full_bytes[:short_cut])
+
+short_cfg = work / "short.mtxcfg"
+call("build", short_cfg, short_mka)
+short_proj = json.loads(short_cfg.read_text())
+short_job, short_out = enqueue("short-out", cfg=short_cfg, cfg_data=short_proj)
+
+completed_cfg = work / "completed_later.mtxcfg"
+call("build", completed_cfg, completed_mka)
+completed_proj = json.loads(completed_cfg.read_text())
+completed_job, completed_out = enqueue("completed-out", cfg=completed_cfg, cfg_data=completed_proj)
+completed_mka.write_bytes(full_bytes)
+
+# Working directory round-trips through Qt MuxJob instead of falling back to HOME (dir_b).
+dir_a = work / "dir_a"
+dir_b = work / "dir_b"
+dir_a.mkdir()
+dir_b.mkdir()
+env["HOME"] = str(dir_b)
+(dir_a / "chapters.txt").write_text("CHAPTER01=00:00:00.000\nCHAPTER01NAME=Episode A\n")
+(dir_b / "chapters.txt").write_text("CHAPTER01=00:00:00.000\nCHAPTER01NAME=Episode B\n")
+wd_cfg = dir_a / "wd.mtxcfg"
+call("build", wd_cfg, wave_path, cwd=dir_a)
+wd_proj = json.loads(wd_cfg.read_text())
+wd_job, wd_out = enqueue("wd-chapters", cfg=wd_cfg, cfg_data=wd_proj, cwd=dir_a,
+                         additionalOptions="--chapters chapters.txt")
+
 print("  handing core jobs to the Qt GUI")
 gui_log = work / "gui.log"
 with gui_log.open("w") as log:
     process = subprocess.Popen([gui], env=env, stdout=log, stderr=log)
 try:
     expected = {ordinary: 3, blocked: 5, approved: 3, replaced: 5, canonical: 3, actual_path: 3,
-                interrupted: 6, split: 5, renamed_completed: 3}
+                interrupted: 6, split: 5, renamed_completed: 3,
+                short_job: 5, completed_job: 3, wd_job: 3}
     for _ in range(150):
         if all(json.loads(job.read_text())["status"] == status for job, status in expected.items()):
             break
@@ -134,8 +178,17 @@ try:
         actual = {job.name: json.loads(job.read_text())["status"] for job in expected}
         raise RuntimeError(f"unexpected Qt queue statuses: {actual}\n{gui_log.read_text()}")
 
-    for path in (output, approved_output, renamed_output):
+    for path in (output, approved_output, renamed_output, completed_out, wd_out):
         assert path.read_bytes().startswith(bytes.fromhex("1a45dfa3")), f"{path.name} is not Matroska"
+    assert not short_out.exists(), "Qt recovered a short input without foreground consent"
+    short_errors = json.loads(short_job.read_text())["errors"]
+    assert any("shorter" in message or "incomplete" in message.lower() for message in short_errors), short_errors
+    wd_saved = json.loads(wd_job.read_text())
+    assert wd_saved.get("workingDirectory") == str(dir_a), f"Qt dropped workingDirectory: {wd_saved.get('workingDirectory')!r}"
+    extracted_wd_ch = work / "wd_chapters.txt"
+    subprocess.check_call([mkvextract, "-q", str(wd_out), "chapters", "--simple", str(extracted_wd_ch)])
+    wd_ch_text = extracted_wd_ch.read_text()
+    assert "Episode A" in wd_ch_text and "Episode B" not in wd_ch_text, wd_ch_text
     assert collision.read_bytes() == sentinel, "Qt replaced a destination created after enqueue"
     assert replaced_output.read_bytes() == sentinel, "Qt overwrote a file replaced after approval"
     assert already_finished.read_bytes() == sentinel, "Qt ran a stale copy of a completed job"
@@ -149,7 +202,7 @@ try:
     split_errors = json.loads(split.read_text())["errors"]
     assert any(split_collision.name in message for message in split_errors), split_errors
     statuses = sorted(line.split()[1] for line in call("queue-list", config).splitlines())
-    assert statuses == ["aborted", "failed", "failed", "failed", "ok", "ok", "ok", "ok", "ok"], statuses
+    assert statuses == ["aborted", "failed", "failed", "failed", "failed", "ok", "ok", "ok", "ok", "ok", "ok", "ok"], statuses
     print("interop: both front ends agree on results and keep unapproved files intact")
 finally:
     if process.poll() is None:

@@ -3,12 +3,14 @@
 #include <iostream>
 
 #include <QDir>
+#include <QFileInfo>
 #include <QRegularExpression>
 #include <QStringList>
 #include <QTemporaryFile>
 #include <QTimer>
 
 #include "common/qt.h"
+#include "mkvtoolnix-core/file_extent.h"
 #include "mkvtoolnix-gui/jobs/mux_job.h"
 #include "mkvtoolnix-gui/jobs/mux_job_p.h"
 #include "mkvtoolnix-gui/main_window/main_window.h"
@@ -22,6 +24,33 @@
 namespace mtx::gui::Jobs {
 
 using namespace mtx::gui;
+
+namespace {
+
+QString
+firstIncompleteInputError(Merge::MuxConfig const &config) {
+  QString error;
+  std::function<void(Merge::SourceFile const &)> inspect = [&](auto const &file) {
+    if (!error.isEmpty())
+      return;
+    auto extent = Core::measureExtent(file.m_fileName);
+    if (extent.isIncomplete()) {
+      error = Core::describeIncompleteInput(file.m_fileName, extent)
+            + Q(" ")
+            + QY("Confirm recovery of incomplete inputs before starting the mux.");
+      return;
+    }
+    for (auto const &part : file.m_additionalParts)
+      inspect(*part);
+    for (auto const &appended : file.m_appendedFiles)
+      inspect(*appended);
+  };
+  for (auto const &file : config.m_files)
+    inspect(*file);
+  return error;
+}
+
+} // namespace
 
 MuxJobPrivate::MuxJobPrivate(Job::Status pStatus,
                              mtx::gui::Merge::MuxConfigPtr const &pConfig)
@@ -75,11 +104,32 @@ MuxJob::start() {
   setStatus(Job::Running);
   setProgress(0);
 
-  auto options = p->config->buildMkvmergeOptions().effectiveOptions(Util::EscapeJSON);
-  p->output = std::make_unique<Merge::MuxOutput>();
-  if (auto error = p->output->prepare(*p->config, options); !error.isEmpty()) {
+  // Queued jobs with incomplete inputs fail at execution time rather than
+  // silently recovering partial downloads without foreground consent.
+  if (auto error = firstIncompleteInputError(*p->config); !error.isEmpty()) {
     failToStart(error);
     return;
+  }
+
+  auto options = p->config->buildMkvmergeOptions().effectiveOptions(Util::EscapeJSON);
+  p->output = std::make_unique<Merge::MuxOutput>();
+  if (auto error = p->output->prepare(*p->config, options, p->workingDirectory); !error.isEmpty()) {
+    failToStart(error);
+    return;
+  }
+
+  auto mkvmergeExe = Util::Settings::get().actualMkvmergeExe();
+  if ((mkvmergeExe.contains(QLatin1Char{'/'}) || mkvmergeExe.contains(QLatin1Char{'\\'})) && QFileInfo{mkvmergeExe}.isRelative())
+    mkvmergeExe = QFileInfo{mkvmergeExe}.absoluteFilePath();
+
+  p->process.setWorkingDirectory({});
+  if (!p->workingDirectory.isEmpty()) {
+    if (QDir{p->workingDirectory}.exists())
+      p->process.setWorkingDirectory(p->workingDirectory);
+    else if (!Merge::activeAdditionalOptionTokens(*p->config).isEmpty()) {
+      failToStart(QY("The job's working directory does not exist: %1").arg(p->workingDirectory));
+      return;
+    }
   }
 
   try {
@@ -89,7 +139,7 @@ MuxJob::start() {
     failToStart(Q(ex.what()));
     return;
   }
-  p->process.start(Util::Settings::get().actualMkvmergeExe(), QStringList{} << "--gui-mode" << QString{"@%1"}.arg(p->settingsFile->fileName()), QIODevice::ReadOnly);
+  p->process.start(mkvmergeExe, QStringList{} << "--gui-mode" << QString{"@%1"}.arg(p->settingsFile->fileName()), QIODevice::ReadOnly);
 }
 
 void
@@ -247,6 +297,8 @@ MuxJob::saveJobInternal(Util::ConfigFile &settings)
   settings.setValue("jobType", "MuxJob");
   settings.setValue("aborted", p->aborted);
   settings.setValue("approvedOutputFiles", p->approvedOutputFiles);
+  if (!p->workingDirectory.isEmpty())
+    settings.setValue("workingDirectory", p->workingDirectory);
 
   settings.beginGroup("muxConfig");
   p->config->save(settings);
@@ -263,6 +315,7 @@ MuxJob::loadMuxJob(Util::ConfigFile &settings) {
 
   auto job               = std::make_shared<MuxJob>(PendingManual, config);
   job->p_func()->aborted = settings.value("aborted", false).toBool();
+  job->p_func()->workingDirectory = settings.value("workingDirectory").toString();
   job->setApprovedOutputFiles(settings.value("approvedOutputFiles").toList());
   job->loadJobBasis(settings);
 
