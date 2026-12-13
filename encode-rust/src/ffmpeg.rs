@@ -513,6 +513,16 @@ impl Job {
             "-progress".into(),
             "pipe:1".into(),
             "-nostats".into(),
+        ];
+
+        // Fail loudly on corrupt/truncated input streams rather than silently
+        // dropping damaged frames and publishing a shortened or gapped track
+        // on a zero exit code. Stream copy (`codec == None`) leaves packets untouched.
+        if self.codec.is_some() {
+            arguments.push("-xerror".into());
+        }
+
+        arguments.extend([
             "-i".into(),
             local_path(&self.source),
             "-map".into(),
@@ -565,7 +575,7 @@ impl Job {
             // statement about the new track, so it stays.
             "-fflags".into(),
             "+bitexact".into(),
-        ];
+        ]);
 
         match &self.codec {
             None => arguments.extend(["-c".into(), "copy".into()]),
@@ -2127,6 +2137,27 @@ Input #0, mpegts, from 'transport.ts':
         // Huge microseconds that would overflow u64 during * 100:
         assert_eq!(super::percent_from(u64::MAX, 10_000), 100);
         assert_eq!(super::percent_from(u64::MAX, u64::MAX / 1_000), 100);
+    }
+
+    #[test]
+    fn reencode_adds_xerror_while_copy_omits_it() {
+        let reencode = job(Some("flac")).arguments();
+        let copy = job(None).arguments();
+
+        let xerror_at = reencode
+            .iter()
+            .position(|arg| arg == "-xerror")
+            .expect("reencode should pass -xerror");
+        let input_at = reencode
+            .iter()
+            .position(|arg| arg == "-i")
+            .expect("reencode should pass -i");
+        assert!(xerror_at < input_at, "-xerror must appear before -i");
+
+        assert!(
+            !copy.iter().any(|arg| arg == "-xerror"),
+            "pass-through copy should not force -xerror: {copy:?}"
+        );
     }
 
     #[test]

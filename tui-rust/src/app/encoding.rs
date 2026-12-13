@@ -599,15 +599,29 @@ impl App {
 
     /// Standalone audio track under the cursor eligible for re-encoding.
     pub(super) fn encodable(&self) -> Option<&crate::model::Track> {
-        self.standalone_audio()
-            .filter(|track| !track.has_custom_timestamps())
+        self.standalone_audio().filter(|track| {
+            !track.has_custom_timestamps()
+                && !self
+                    .state
+                    .source_of(track)
+                    .is_some_and(crate::model::File::is_incomplete)
+        })
     }
 
-    /// Explanation shown when `e` is pressed on an otherwise-encodable track carrying custom timestamps.
-    pub(super) fn custom_timestamps_encode_refusal(&self) -> Option<&'static str> {
-        self.standalone_audio()
-            .filter(|track| track.has_custom_timestamps())
-            .map(|_| "tracks with a custom timestamps file cannot be re-encoded in place")
+    /// Explanation shown when `e` is pressed on an otherwise-encodable track that cannot be re-encoded in place.
+    pub(super) fn encode_refusal(&self) -> Option<&'static str> {
+        let track = self.standalone_audio()?;
+        if self
+            .state
+            .source_of(track)
+            .is_some_and(crate::model::File::is_incomplete)
+        {
+            Some("cannot re-encode while the source file is incomplete — wait for the download to finish")
+        } else if track.has_custom_timestamps() {
+            Some("tracks with a custom timestamps file cannot be re-encoded in place")
+        } else {
+            None
+        }
     }
 
     pub fn encode_progress(&self) -> Encoding {
@@ -1480,6 +1494,61 @@ mod tests {
                 assert!(msg.contains("timestamps"), "unexpected message: {msg}");
             }
             other => panic!("expected explanatory refusal message, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn incomplete_source_is_not_encodable_and_explains_refusal_while_stale_stays_allowed() {
+        for completeness in ["short", "sparse"] {
+            let state: crate::model::State = serde_json::from_value(serde_json::json!({
+                "files": [{ "id": "f0", "fileName": "/tmp/downloading.mkv", "completeness": completeness }],
+                "tracks": [{ "id": "t0", "type": "audio", "file": "f0", "trackId": 1, "copy": true }],
+            }))
+            .expect("state");
+            let mut app = App::new(state);
+            app.learn_encoders(ffmpeg());
+            assert!(app.encodable().is_none(), "{completeness} must not be encodable");
+            app.focus = crate::app::Focus::Tracks;
+            match app.plan(crate::app::Action::Encode) {
+                Some(crate::app::Transition::Message(msg)) => {
+                    assert!(msg.contains("incomplete"), "unexpected message for {completeness}: {msg}");
+                }
+                other => panic!("expected incomplete refusal for {completeness}, got {other:?}"),
+            }
+        }
+
+        // Complete + stale stays encodable (advisory badge only).
+        let stale_state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "files": [{ "id": "f0", "fileName": "/tmp/reencoded.mkv", "completeness": "complete", "stale": true }],
+            "tracks": [{ "id": "t0", "type": "audio", "file": "f0", "trackId": 1, "copy": true }],
+        }))
+        .expect("stale state");
+        let mut stale_app = App::new(stale_state);
+        stale_app.learn_encoders(ffmpeg());
+        assert!(stale_app.encodable().is_some(), "complete+stale must stay encodable");
+
+        // Incomplete source also refuses subtitle extraction on `e` instead of prompting for overwrite.
+        let sub_state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "files": [{ "id": "f0", "fileName": "/tmp/downloading.mkv", "completeness": "short" }],
+            "tracks": [{
+                "id": "t0",
+                "type": "subtitles",
+                "codec": "SubRip/SRT",
+                "extractableExtension": "srt",
+                "file": "f0",
+                "trackId": 2,
+                "copy": true
+            }],
+        }))
+        .expect("sub state");
+        let mut sub_app = App::new(sub_state);
+        sub_app.learn_extract_subtitle(true);
+        sub_app.focus = crate::app::Focus::Tracks;
+        match sub_app.plan(crate::app::Action::Encode) {
+            Some(crate::app::Transition::Message(msg)) => {
+                assert!(msg.contains("incomplete"), "unexpected subtitle message: {msg}");
+            }
+            other => panic!("expected incomplete refusal for subtitle extract, got {other:?}"),
         }
     }
 

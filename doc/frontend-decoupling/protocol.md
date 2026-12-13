@@ -89,8 +89,9 @@ appended, bitmap, or standalone subtitle tracks), derived by the same check
 `merge.extractSubtitle` enforces. Single Matroska inputs invoke `mkvextract`
 directly; non-Matroska, multi-part, and playlist inputs remux the stream into a
 scratch Matroska file via `mkvmerge` and extract it from there. Output is staged
-beside `path`, refuses to overwrite existing files unless `overwrite: true`, and
-never overwrites open source files.
+beside `path`, refuses to overwrite existing files unless `overwrite: true`,
+never overwrites open source files, and refuses `short`/`sparse` sources (and
+additional parts).
 
 The core stages mux output beside the destination and refuses to replace an
 existing output unless `overwrite: true` is passed. Source files remain
@@ -155,7 +156,7 @@ and destination.
 | method | answers |
 |---|---|
 | `merge.addFiles {paths, select?}` | identifies and adds (`select` defaults to `true`); returns the state |
-| `merge.installEncodedTrack {track, path}` | validates a replacement file that is new to the project, installs it for a standalone audio track, and returns `{track, state}` with the replacement’s ID |
+| `merge.installEncodedTrack {track, path}` | validates a replacement file that is new to the project, installs it for a standalone audio track (refusing `short`/`sparse` sources), and returns `{track, state}` with the replacement’s ID |
 | `merge.appendFiles {paths?, files?, target, continues?}` | appends rather than muxing beside |
 | `merge.unappendFiles {files}` | an appended file becomes one of its own |
 | `merge.chaptersOf {file}` | the chapters inside a source file, flattened |

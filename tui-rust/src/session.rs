@@ -157,6 +157,9 @@ pub fn apply(
                 note = Some(app::Notice::Info("an encode is already running".to_owned()));
                 Ok(None)
             } else if let Some(encoder) = encoder.as_mut() {
+                if let Ok(state) = client.ask(wire::WholeState {}) {
+                    application.adopt(state);
+                }
                 match encode_job(&application.state, &track) {
                     Err(problem) => {
                         note = Some(app::Notice::Alert(problem));
@@ -243,7 +246,11 @@ pub fn apply(
                 note = Some(app::Notice::Alert(text));
                 Ok(None)
             }
-            Some(encoder) => match encode_source(&application.state, &track) {
+            Some(encoder) => {
+                if let Ok(state) = client.ask(wire::WholeState {}) {
+                    application.adopt(state);
+                }
+                match encode_source(&application.state, &track) {
                 Err(problem) => {
                     note = Some(if problem == "nothing here can be encoded" {
                         app::Notice::Info(problem)
@@ -288,7 +295,8 @@ pub fn apply(
                         Err(error)
                     }
                 },
-            },
+            }
+            }
         },
 
         Request::AddFiles { paths } => client
@@ -1001,6 +1009,12 @@ pub fn encode_source(state: &State, id: &str) -> Result<EncodeSource, String> {
         .iter()
         .find(|file| Some(file.id.as_str()) == track.file.as_deref())
         .ok_or_else(|| "nothing here can be encoded".to_owned())?;
+    if file.is_incomplete() {
+        return Err(
+            "cannot re-encode while the source file is incomplete — wait for the download to finish"
+                .to_owned(),
+        );
+    }
 
     // Derive the 0-based per-file audio stream index from immutable `track_id`
     // order rather than `state.tracks` position, which changes when the user
@@ -1747,5 +1761,35 @@ mod tests {
         assert!(super::encode_source(&same_codec_dup, "t0")
             .unwrap_err()
             .contains("multiple tracks"));
+    }
+
+    #[test]
+    fn encode_source_and_job_refuse_incomplete_files_and_allow_stale_complete() {
+        for completeness in ["short", "sparse"] {
+            let incomplete_state: crate::model::State = serde_json::from_value(serde_json::json!({
+                "files": [{ "id": "f0", "fileName": "/tmp/part.mkv", "completeness": completeness }],
+                "tracks": [{ "id": "t0", "type": "audio", "file": "f0", "trackId": 0, "codec": "PCM" }]
+            }))
+            .unwrap();
+            assert!(
+                super::encode_source(&incomplete_state, "t0")
+                    .unwrap_err()
+                    .contains("incomplete"),
+                "encode_source must refuse {completeness}"
+            );
+            assert!(
+                super::encode_job(&incomplete_state, "t0")
+                    .unwrap_err()
+                    .contains("incomplete"),
+                "encode_job must refuse {completeness}"
+            );
+        }
+
+        let stale_state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "files": [{ "id": "f0", "fileName": "/tmp/done.mkv", "completeness": "complete", "stale": true }],
+            "tracks": [{ "id": "t0", "type": "audio", "file": "f0", "trackId": 0, "codec": "PCM" }]
+        }))
+        .unwrap();
+        assert!(super::encode_source(&stale_state, "t0").is_ok());
     }
 }

@@ -6455,6 +6455,64 @@ scenario "custom timestamps file is exposed in state and refused upfront by merg
          "project mutated after custom timestamps refusal: #{after.inspect}")
 end
 
+scenario "incomplete downloads refuse installEncodedTrack and extractSubtitle while stale complete sources remain allowed" do |c, tmp_dir|
+  wav = write_wav(File.join(tmp_dir, "pcm.wav"), 9 * 8_000 * 2, channels: 1, rate: 8_000)
+  srt_lines = (0...9).map do |sec|
+    format("%d\n00:00:%02d,000 --> 00:00:%02d,800\nCue %d\n\n", sec + 1, sec, sec, sec + 1)
+  end.join
+  srt = File.join(tmp_dir, "cues.srt")
+  File.write(srt, srt_lines)
+
+  full_mkv = File.join(tmp_dir, "full.mkv")
+  expect(system(MKVMERGE, "-q", "--cluster-length", "1000ms", "-o", full_mkv, wav, srt), "failed to build full.mkv")
+  full_bytes = File.binread(full_mkv)
+  cut = (full_bytes.bytesize * 2) / 3
+  short_mkv = File.join(tmp_dir, "download.mkv")
+  File.binwrite(short_mkv, full_bytes.byteslice(0, cut))
+
+  repl_mka = File.join(tmp_dir, "repl.mka")
+  expect(system(MKVMERGE, "-q", "-o", repl_mka, wav), "failed to build repl.mka")
+
+  complete_srt = "1\n00:00:00,000 --> 00:00:01,000\nComplete subtitle backup\n\n"
+  existing_srt = File.join(tmp_dir, "extracted.srt")
+  File.binwrite(existing_srt, complete_srt)
+
+  st = c.result("merge.new", "paths" => [ short_mkv ])
+  expect(st["files"].first["completeness"] == "short", "expected short completeness: #{st['files'].first.inspect}")
+  audio_id = st["tracks"].find { |t| t["type"] == "audio" }.fetch("id")
+  sub_id = st["tracks"].find { |t| t["type"] == "subtitles" }.fetch("id")
+
+  enc_err = c.call("merge.installEncodedTrack", "track" => audio_id, "path" => repl_mka)["error"]
+  expect(enc_err && enc_err["code"] == -32602 && enc_err["message"].include?("Wait for the download"),
+         "expected incomplete refusal from installEncodedTrack: #{enc_err.inspect}")
+  after_enc = c.result("merge.state")
+  expect(after_enc["files"].size == 1 && after_enc["tracks"].find { |t| t["id"] == audio_id }["copy"] == true,
+         "refused installEncodedTrack mutated state: #{after_enc.inspect}")
+
+  ext_err = c.call("merge.extractSubtitle", "track" => sub_id, "path" => existing_srt, "overwrite" => true)["error"]
+  expect(ext_err && ext_err["code"] == -32602 && ext_err["message"].include?("Wait for the download"),
+         "expected incomplete refusal from extractSubtitle: #{ext_err.inspect}")
+  expect(File.binread(existing_srt) == complete_srt.b, "refused extractSubtitle overwrote existing SRT!")
+
+  # Finish the download by appending the missing tail bytes, making it complete and stale relative to open.
+  File.open(short_mkv, "ab") { |io| io.write(full_bytes.byteslice(cut, full_bytes.bytesize - cut)) }
+  later = Time.now + 5
+  File.utime(later, later, short_mkv)
+  finished_state = c.result("merge.state")
+  file_state = finished_state["files"].first
+  expect(file_state["completeness"] == "complete" && file_state["stale"] == true,
+         "expected completed+stale file after append: #{file_state.inspect}")
+
+  c.result("merge.extractSubtitle", "track" => sub_id, "path" => existing_srt, "overwrite" => true)
+  ext_fin = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(ext_fin["status"] == "ok", "expected completed extractSubtitle to succeed: #{ext_fin.inspect}")
+  expect(File.read(existing_srt).include?("Cue 9"), "expected all 9 cues after completion")
+
+  installed = c.result("merge.installEncodedTrack", "track" => audio_id, "path" => repl_mka)["state"]
+  expect(installed["files"].size == 2 && !installed["tracks"].find { |t| t["id"] == audio_id }["copy"],
+         "expected completed+stale installEncodedTrack to succeed: #{installed.inspect}")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

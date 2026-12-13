@@ -88,4 +88,7 @@ struct FileExtent {
 /// a download that finishes stop being reported as unfinished.
 FileExtent measureExtent(QString const &fileName);
 
+/// Shared user-facing explanation for a short or sparse source file.
+QString describeIncompleteInput(QString const &path, FileExtent const &extent);
+
 }

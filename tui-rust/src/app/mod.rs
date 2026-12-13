@@ -774,7 +774,7 @@ impl App {
                     }
                     let Some(track) = self.encodable() else {
                         return self
-                            .custom_timestamps_encode_refusal()
+                            .encode_refusal()
                             .map(|why| Transition::Message(why.to_owned()));
                     };
                     let id = track.id.clone();
@@ -797,6 +797,15 @@ impl App {
                         return None;
                     }
                     let (track, extension) = self.extractable_subtitle()?;
+                    if self
+                        .state
+                        .source_of(track)
+                        .is_some_and(crate::model::File::is_incomplete)
+                    {
+                        return Some(Transition::Message(
+                            "cannot extract subtitles while the source file is incomplete — wait for the download to finish".to_owned(),
+                        ));
+                    }
                     Some(Transition::BeginExtractSubtitle {
                         track: track.id.clone(),
                         extension: extension.to_owned(),

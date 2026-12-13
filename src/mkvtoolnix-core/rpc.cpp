@@ -1471,6 +1471,15 @@ Server::dispatch(Rpc::Request const &request) {
     if (!original->m_timestamps.trimmed().isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, Q("tracks with a custom timestamps file cannot be re-encoded in place"));
 
+    // Replacing a truncated or sparse file turns an unfinished source into a
+    // shorter valid audio file that passes mux-time completeness checks.
+    // Wait for the download; missing sources are still handled when reading tags/identifying.
+    if (auto extent = measureExtent(original->m_file->m_fileName); extent.isIncomplete())
+      return DispatchResult::error(RpcError::InvalidParams,
+                                   describeIncompleteInput(original->m_file->m_fileName, extent)
+                                     + Q(" ")
+                                     + QY("Wait for the download to finish before re-encoding in place."));
+
     if (containsSource(config.m_files, mtx::fs::to_path(command->path)))
       return DispatchResult::error(RpcError::InvalidParams, Q("the encoded file is already open in the project"));
 
@@ -2509,6 +2518,22 @@ Server::dispatch(Rpc::Request const &request) {
     QString reason;
     if (!extractableSubtitleExtension(*track, &reason))
       return DispatchResult::error(RpcError::InvalidParams, reason);
+
+    // Check the source file and any additional parts before overwrite prompts or
+    // worker launch so an incomplete download cannot replace a complete subtitle.
+    auto checkExtent = [](QString const &sourcePath) -> std::optional<QString> {
+      auto extent = measureExtent(sourcePath);
+      if (extent.isIncomplete())
+        return describeIncompleteInput(sourcePath, extent)
+             + Q(" ")
+             + QY("Wait for the download to finish before extracting subtitles.");
+      return std::nullopt;
+    };
+    if (auto incompleteError = checkExtent(track->m_file->m_fileName))
+      return DispatchResult::error(RpcError::InvalidParams, *incompleteError);
+    for (auto const &part : track->m_file->m_additionalParts)
+      if (auto incompleteError = checkExtent(part->m_fileName))
+        return DispatchResult::error(RpcError::InvalidParams, *incompleteError);
 
     auto const destRaw = command->path.trimmed();
     if (destRaw.isEmpty())

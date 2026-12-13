@@ -95,6 +95,14 @@ FileExtent::completenessName()
   }
 }
 
+QString
+describeIncompleteInput(QString const &path,
+                        FileExtent const &extent) {
+  return extent.completeness() == FileExtent::Completeness::Short
+       ? QY("Input file '%1' is shorter than its Matroska header declares.").arg(path)
+       : QY("Input file '%1' appears to have missing data.").arg(path);
+}
+
 FileExtent
 measureExtent(QString const &fileName) {
   FileExtent extent;

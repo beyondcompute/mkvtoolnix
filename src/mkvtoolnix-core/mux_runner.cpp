@@ -74,9 +74,7 @@ incompleteInputs(Merge::MuxConfig const &config) {
 
 QString
 describeIncompleteInput(IncompleteInput const &input) {
-  return input.extent.completeness() == FileExtent::Completeness::Short
-       ? QY("Input file '%1' is shorter than its Matroska header declares.").arg(input.path)
-       : QY("Input file '%1' appears to have missing data.").arg(input.path);
+  return Core::describeIncompleteInput(input.path, input.extent);
 }
 
 // Mirrors MuxJob::processLine(). The #GUI# markers are mkvmerge's contract with

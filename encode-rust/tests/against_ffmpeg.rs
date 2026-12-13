@@ -1076,3 +1076,87 @@ fn mpeg_ts_stream_identity_rejects_mismatched_codec_on_single_stream_pid() {
     );
     assert_eq!(ok_source["result"]["bitrate"].as_u64(), Some(192_000));
 }
+
+#[test]
+fn reencode_fails_and_discards_stage_on_corrupt_aac_packets() {
+    let mut sidecar = Sidecar::start();
+    if !require_ffmpeg(&mut sidecar) {
+        return;
+    }
+
+    let dir = ScratchDir::new("corrupt-aac-xerror");
+    let source = dir.path().join("damaged.mkv");
+    assert!(
+        run_ffmpeg(
+            &[
+                "-f", "lavfi", "-i", "sine=f=440:r=48000:d=4",
+                "-c:a", "aac", "-b:a", "128k",
+            ],
+            &source,
+        ),
+        "could not build AAC MKV fixture"
+    );
+
+    let probe = Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "packet=pos,size,pts_time", "-of", "json"])
+        .arg(&source)
+        .output()
+        .expect("ffprobe should run");
+    assert!(probe.status.success());
+    let parsed: Value = serde_json::from_slice(&probe.stdout).expect("ffprobe json");
+    let packets = parsed["packets"].as_array().expect("packets array");
+
+    let mut data = std::fs::read(&source).expect("read MKV bytes");
+    let mut zeroed = 0usize;
+    for pkt in packets {
+        let pts = pkt["pts_time"]
+            .as_str()
+            .and_then(|s| s.parse::<f64>().ok())
+            .expect("pts_time");
+        if (1.0..=2.0).contains(&pts) {
+            let pos = pkt["pos"]
+                .as_str()
+                .and_then(|s| s.parse::<usize>().ok())
+                .expect("packet pos");
+            let size = pkt["size"]
+                .as_str()
+                .and_then(|s| s.parse::<usize>().ok())
+                .expect("packet size");
+            // SimpleBlock layout: 1-byte track vint (0x81) + 2-byte timecode + 1-byte flags.
+            assert_eq!(data[pos], 0x81, "expected SimpleBlock track 1 vint at {pos}");
+            for byte in &mut data[pos + 4..pos + 4 + size] {
+                *byte = 0;
+            }
+            zeroed += 1;
+        }
+    }
+    assert!(zeroed > 10, "expected packets to corrupt in [1s, 2s], got {zeroed}");
+    std::fs::write(&source, &data).expect("write damaged MKV");
+
+    let out = dir.path().join("damaged_flac.mka");
+    let run = sidecar.call(
+        "encode.run",
+        json!({
+            "source": source.to_string_lossy(),
+            "track": 0,
+            "audioIndex": 0,
+            "output": out.to_string_lossy(),
+            "codec": "flac"
+        }),
+    );
+    assert!(run["result"]["started"].as_bool().unwrap_or(false), "{run}");
+
+    let finished = sidecar.wait_for("encode.finished");
+    assert_eq!(
+        finished["params"]["status"], "failed",
+        "damaged AAC packets must fail under -xerror instead of publishing a gapped file: {finished}"
+    );
+    assert!(
+        !finished["params"]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty(),
+        "expected decoder error message: {finished}"
+    );
+    assert!(!out.exists(), "failed encode must not leave an output file");
+}
