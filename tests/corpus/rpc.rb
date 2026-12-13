@@ -6513,6 +6513,93 @@ scenario "incomplete downloads refuse installEncodedTrack and extractSubtitle wh
          "expected completed+stale installEncodedTrack to succeed: #{installed.inspect}")
 end
 
+scenario "CLI project writes reject missing build inputs and overwriting source files while allowing in-place .mtxcfg edits" do |_c, tmp_dir|
+  srt_body = "1\n00:00:00,000 --> 00:00:01,000\nKeep me intact\n\n"
+  srt = File.join(tmp_dir, "clip.srt")
+  File.write(srt, srt_body)
+  proj = File.join(tmp_dir, "project.mtxcfg")
+  other = File.join(tmp_dir, "other.srt")
+  File.write(other, srt_body)
+
+  env = {
+    "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(tmp_dir, "prefs.ini"),
+    "MKVTOOLNIX_GUI_STATE_DIR"   => tmp_dir,
+    "MTXCORE_TEST_MODE"          => "1",
+  }
+
+  _out, err, status = Open3.capture3(env, CORE, "build", srt)
+  expect(status.exitstatus == 2 && err.include?("build needs"), "expected exit 2 for missing build inputs: #{status.inspect} #{err}")
+  expect(File.read(srt) == srt_body, "build without inputs overwrote clip.srt!")
+
+  _out, err, status = Open3.capture3(env, CORE, "build", srt, srt)
+  expect(status.exitstatus == 1 && err.include?("overwrite a source"), "expected exit 1 for self-overwrite build: #{status.inspect} #{err}")
+  expect(File.read(srt) == srt_body, "build self-overwrite destroyed clip.srt!")
+
+  _out, err, status = Open3.capture3(env, CORE, "build", proj, srt)
+  expect(status.success?, "valid build failed: #{err}")
+
+  _out, err, status = Open3.capture3(env, CORE, "set", proj, srt, "title", "Nope")
+  expect(status.exitstatus == 1 && err.include?("overwrite a source"), "expected exit 1 for set onto source: #{status.inspect} #{err}")
+  expect(File.read(srt) == srt_body, "set overwrote source clip.srt!")
+
+  _out, err, status = Open3.capture3(env, CORE, "remove", proj, srt, "0")
+  expect(status.exitstatus == 1 && err.include?("overwrite a source"), "expected exit 1 for remove onto removed source: #{status.inspect} #{err}")
+  expect(File.read(srt) == srt_body, "remove overwrote removed source clip.srt!")
+
+  _out, err, status = Open3.capture3(env, CORE, "add", proj, other, other)
+  expect(status.exitstatus == 1 && err.include?("overwrite a source"), "expected exit 1 for add onto added source: #{status.inspect} #{err}")
+  expect(File.read(other) == srt_body, "add overwrote newly added source other.srt!")
+
+  out, err, status = Open3.capture3(env, CORE, "set", proj, proj, "title", "Updated Title")
+  expect(status.success? && out.include?("Updated Title"), "in-place .mtxcfg edit failed: #{err}")
+  expect(JSON.parse(File.read(proj)).dig("global", "title") == "Updated Title", "in-place set did not persist")
+end
+
+scenario "CLI queue-run fails when an attempted job fails and ignores historical failures" do |_c, tmp_dir|
+  srt = File.join(tmp_dir, "line.srt")
+  File.write(srt, "1\n00:00:00,000 --> 00:00:01,000\nLine\n\n")
+  proj = File.join(tmp_dir, "proj.mtxcfg")
+  out_bad = File.join(tmp_dir, "out.mks")
+  out_good = File.join(tmp_dir, "good.mks")
+
+  env = {
+    "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(tmp_dir, "prefs.ini"),
+    "MKVTOOLNIX_GUI_STATE_DIR"   => tmp_dir,
+    "MTXCORE_TEST_MODE"          => "1",
+  }
+
+  _out, err, status = Open3.capture3(env, CORE, "build", proj, srt)
+  expect(status.success?, "build failed: #{err}")
+  _out, err, status = Open3.capture3(env, CORE, "set", proj, proj, "destination", out_bad)
+  expect(status.success?, "set destination failed: #{err}")
+  _out, err, status = Open3.capture3(env, CORE, "queue-add", proj, "start")
+  expect(status.success?, "queue-add failed: #{err}")
+
+  sentinel = "keep-me"
+  File.write(out_bad, sentinel)
+
+  out, _err, status = Open3.capture3(env, CORE, "queue-run", proj)
+  expect(status.exitstatus == 1 && out.include?("failed out.mks"),
+         "expected exit 1 on failed attempted job: status=#{status.exitstatus}\n#{out}")
+  expect(File.read(out_bad) == sentinel, "failed queue-run clobbered destination!")
+
+  # Historical failure with zero PendingAuto jobs in this invocation must exit 0.
+  out2, _err, status2 = Open3.capture3(env, CORE, "queue-run", proj)
+  expect(status2.success? && out2.include?("ran 0 job(s)"),
+         "expected exit 0 with only historical failed job: status=#{status2.exitstatus}\n#{out2}")
+
+  # A new valid job running alongside a historical failure must succeed and exit 0.
+  _out, err, status = Open3.capture3(env, CORE, "set", proj, proj, "destination", out_good)
+  expect(status.success?, "set good destination failed: #{err}")
+  _out, err, status = Open3.capture3(env, CORE, "queue-add", proj, "start")
+  expect(status.success?, "queue-add good failed: #{err}")
+
+  out3, _err, status3 = Open3.capture3(env, CORE, "queue-run", proj)
+  expect(status3.success? && out3.include?("ran 1 job(s)"),
+         "expected exit 0 when only newly attempted job succeeded: status=#{status3.exitstatus}\n#{out3}")
+  expect(File.file?(out_good), "expected valid queued output at #{out_good}")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

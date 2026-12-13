@@ -50,6 +50,7 @@
 #include "mkvtoolnix-core/file_remover.h"
 #include "mkvtoolnix-gui/merge/attachment.h"
 #include "mkvtoolnix-gui/merge/mux_config.h"
+#include "mkvtoolnix-gui/merge/mux_output.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/merge/track.h"
 #include "mkvtoolnix-gui/util/command_line_options.h"
@@ -83,6 +84,22 @@ resolveFile(Merge::MuxConfig &config, QString const &spec) {
 static Merge::Track *
 resolveTrack(Merge::MuxConfig &config, QString const &spec) {
   return Core::resolveTrackByIndex(config, spec);
+}
+
+static bool
+saveProjectSafely(Merge::MuxConfig &config,
+                  QString const &path,
+                  QStringList const &extraProtected = {}) {
+  auto options = config.buildMkvmergeOptions().effectiveOptions(Util::DontEscape);
+  auto inputs  = Merge::collectInputPaths(config, options);
+  inputs << extraProtected;
+  if (Merge::isSourcePath(path, inputs)) {
+    std::fprintf(stderr, "error: saving %s would overwrite a source file\n", to_utf8(path).c_str());
+    return false;
+  }
+
+  config.save(path);
+  return true;
 }
 
 namespace {
@@ -237,6 +254,11 @@ main(int argc,
 
   try {
     if (command == Q("build")) {
+      if (args.size() < 4) {
+        std::fprintf(stderr, "error: build needs an output file and at least one input\n");
+        return 2;
+      }
+
       Merge::MuxConfig config;
 
       // Note there is no separate setDefaults() pass here: the defaults engine
@@ -266,7 +288,8 @@ main(int argc,
       // (merge/input.cpp:1605).
       Core::applyDestination(config, Core::computeDestination(config, {}, false, Core::DestinationEnv::defaults()));
 
-      config.save(args[2]);
+      if (!saveProjectSafely(config, args[2]))
+        return 1;
       std::printf("wrote %s (%d files, %d tracks)\n",
                   to_utf8(args[2]).c_str(),
                   static_cast<int>(config.m_files.size()),
@@ -300,8 +323,10 @@ main(int argc,
         toRemove << file;
       }
 
+      auto preRemovalInputs = Merge::collectInputPaths(*config, config->buildMkvmergeOptions().effectiveOptions(Util::DontEscape));
       Core::removeFiles(*config, toRemove);
-      config->save(args[3]);
+      if (!saveProjectSafely(*config, args[3], preRemovalInputs))
+        return 1;
 
       std::printf("wrote %s (%d files, %d tracks)\n",
                   to_utf8(args[3]).c_str(),
@@ -339,14 +364,15 @@ main(int argc,
         std::printf("%s %s\n", 'w' == kind ? "warning" : 'e' == kind ? "error" : "info", to_utf8(text).c_str());
       };
 
-      auto ran = queue.runPending(callbacks);
+      unsigned failed = 0;
+      auto ran = queue.runPending(callbacks, &failed);
 
       std::printf("ran %u job(s)\n", ran);
 
       for (auto const &job : queue.jobs())
         std::printf("%s %s\n", to_utf8(Core::describeStatus(job->status)).c_str(), to_utf8(job->description).c_str());
 
-      return 0;
+      return failed > 0 ? 1 : 0;
     }
 
     if (command == Q("state")) {
@@ -377,7 +403,8 @@ main(int argc,
       Core::applyTitleFromFiles(*config, identified);
       Core::applyDestination(*config, Core::computeDestination(*config, config->m_destination, false, Core::DestinationEnv::defaults()));
 
-      config->save(args[3]);
+      if (!saveProjectSafely(*config, args[3]))
+        return 1;
       std::printf("added %d file(s)\n", static_cast<int>(identified.size()));
       return 0;
     }
@@ -401,7 +428,8 @@ main(int argc,
         return 2;
       }
 
-      config->save(args[3]);
+      if (!saveProjectSafely(*config, args[3]))
+        return 1;
       std::printf("%s = %s\n", to_utf8(args[4]).c_str(),
                   to_utf8(applied->isBool() ? (applied->toBool() ? Q("yes") : Q("no"))
                           : applied->isDouble() ? QString::number(applied->toInt())
@@ -460,7 +488,8 @@ main(int argc,
       }
 
       config->m_attachments << admission.attachment;
-      config->save(args[3]);
+      if (!saveProjectSafely(*config, args[3]))
+        return 1;
 
       std::printf("attached %s (%s)\n",
                   to_utf8(admission.attachment->m_fileName).c_str(),
@@ -478,8 +507,8 @@ main(int argc,
       std::printf("question: %s\n", question ? to_utf8(*question).c_str() : "(none)");
       std::printf("wouldOverwrite: %s\n", existing ? to_utf8(*existing).c_str() : "(nothing)");
 
-      if (args.size() >= 4)
-        config->save(args[3]);
+      if ((args.size() >= 4) && !saveProjectSafely(*config, args[3]))
+        return 1;
 
       return 0;
     }
@@ -504,7 +533,8 @@ main(int argc,
 
       auto applied = Core::setMuxThis(*track, args[5] == Q("yes"));
 
-      config->save(args[3]);
+      if (!saveProjectSafely(*config, args[3]))
+        return 1;
       std::printf("applied %s\n", applied ? "yes" : "no");
       return 0;
     }
@@ -581,7 +611,8 @@ main(int argc,
       Core::applyTitleFromFiles(*config, identified);
       Core::applyDestination(*config, Core::computeDestination(*config, config->m_destination, false, Core::DestinationEnv::defaults()));
 
-      config->save(args[3]);
+      if (!saveProjectSafely(*config, args[3]))
+        return 1;
       std::printf("appended %d file(s)\n", static_cast<int>(identified.size()));
       return 0;
     }
@@ -613,7 +644,8 @@ main(int argc,
       }
 
       Core::moveTracksUpOrDown(*config, toMove, up);
-      config->save(args[3]);
+      if (!saveProjectSafely(*config, args[3]))
+        return 1;
 
       std::printf("moved %d track(s) %s\n", static_cast<int>(toMove.size()), up ? "up" : "down");
       return 0;
@@ -646,7 +678,8 @@ main(int argc,
       }
 
       Core::moveFilesUpOrDown(*config, toMove, up);
-      config->save(args[3]);
+      if (!saveProjectSafely(*config, args[3]))
+        return 1;
 
       std::printf("wrote %s\n", to_utf8(args[3]).c_str());
       return 0;

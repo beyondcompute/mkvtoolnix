@@ -87,7 +87,8 @@ public:
 
   // Runs pending-automatic jobs in order, saving each job's own state
   // so that an interrupted run leaves an accurate queue behind.
-  unsigned runPending(MuxCallbacks const &callbacks = {});
+  // Returns attempted jobs; writes attempted Failed/Aborted count to `failed` if given.
+  unsigned runPending(MuxCallbacks const &callbacks = {}, unsigned *failed = nullptr);
 
 private:
   QString             m_directory;

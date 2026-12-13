@@ -369,8 +369,10 @@ JobQueue::remove(QUuid const &uuid) {
 }
 
 unsigned
-JobQueue::runPending(MuxCallbacks const &callbacks) {
+JobQueue::runPending(MuxCallbacks const &callbacks,
+                     unsigned *failed) {
   unsigned ran = 0;
+  unsigned failedCount = 0;
 
   for (auto const &job : m_jobs) {
     if (job->status != QueuedJob::Status::PendingAuto)
@@ -399,11 +401,16 @@ JobQueue::runPending(MuxCallbacks const &callbacks) {
                       :                                                      QueuedJob::Status::Failed;
 
     ++ran;
+    if ((job->status == QueuedJob::Status::Failed) || (job->status == QueuedJob::Status::Aborted))
+      ++failedCount;
 
     // Written after every job, so an interrupted run leaves the queue
     // describing what actually happened rather than what was planned.
     saveJob(*job);
   }
+
+  if (failed)
+    *failed = failedCount;
 
   return ran;
 }
