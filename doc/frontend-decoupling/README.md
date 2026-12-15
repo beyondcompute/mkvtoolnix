@@ -17,7 +17,7 @@ core and sends edits back over JSON-RPC.
 | Why do muxing, measurement, and encoding work this way? | [Design decisions](decisions.md) |
 | What does each test suite establish? | [Testing strategy](testing.md) |
 | Which engineering lessons apply to future work? | [Learnings](learnings.md) |
-| Which fixes are candidates for upstream? | [Candidate upstream patches](../../UPSTREAM.md) |
+| What could go upstream? | [Potential upstream fixes](upstream-fixes.md) |
 
 ## Ownership and shared policy
 

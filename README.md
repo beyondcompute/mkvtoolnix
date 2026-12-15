@@ -100,8 +100,8 @@ third-party license notices remain in
 - [Frontend decoupling and engineering docs](doc/frontend-decoupling/README.md) —
   architecture, TUI boundaries, RPC contracts, design decisions, encoder sidecar,
   testing strategy and learnings
-- [Candidate upstream patches](UPSTREAM.md) — self-contained upstream fixes and
-  seams
+- [Potential upstream fixes](doc/frontend-decoupling/upstream-fixes.md) —
+  self-contained upstream fixes and seams
 - [Copy of the original README](README.upstream.md) — upstream build
   prerequisites and license notices
 
