@@ -43,12 +43,18 @@ code 0, so the core surfaces partial recovery even when `mkvmerge` succeeds,
 and discards staged output if it detects a source change during recovery. See the
 [core recovery contract](protocol.md#the-configuration).
 
-Evaluate recovery by packet coverage as well as duration. One sparse input
+Duration alone misses partial recovery: one sparse input
 produced audio spanning 1:47:42 with 47:37 of gaps; preserving timestamps kept
 the surviving packets aligned. An automatic size scan took 26 seconds on that
 input, so scanning is skipped for known-incomplete sources. Buffered resync
 reduced the mux from 24 seconds to about 2.3 seconds in local runs, with
 matching packet payloads, timestamps, and resync diagnostics.
+
+Because replacing an incomplete source turns it into a shorter valid file that
+later passes mux-time extent checks, in-place re-encoding (`mkvtui` and
+`merge.installEncodedTrack`), subtitle extraction (`merge.extractSubtitle`), and
+queued runs in both `mkvtoolnix-core` and Qt `MuxJob` refuse `short` and
+`sparse` inputs instead of writing a truncated replacement or partial output.
 
 ## Measuring per-track sizes
 
@@ -57,10 +63,9 @@ those values are absent, the core can measure the tracks by reading the file;
 the [RPC reference](protocol.md#measuring) describes when it scans.
 
 These measurements were taken on an M-series Mac with 24 GB RAM and an internal
-SSD. They show why the best optimization depends on both the file layout and the
-fields a caller needs.
+SSD.
 
-### Skip work the caller did not request
+### Skipping Adler-32 hashing on track-only scans
 
 Profiling `mkvinfo --track-info` over a 7.6 GB file found 6,206 of 6,836
 main-thread samples in Adler-32. Frame checksums were being computed even
@@ -79,7 +84,7 @@ API caller enables summary without enabling checksum output. An audit of
 Matroska block types and all four lacing modes, and confirmed zero frame hashes
 on track-only scans. The core measures the same tracks as `mkvinfo --track-info`.
 
-### Reuse counts directly when the process boundary costs more
+### In-process info reader vs subprocess
 
 After removing unnecessary hashing, a 9.64 GB file with few tracks took
 23.9 seconds wall time and 4.1 seconds CPU. On a 7.8 GB file with 26 tracks,
@@ -94,10 +99,10 @@ Quiet output still leaves some formatting work in the reader.
 
 Running the reader inside the core makes the core responsible for its
 isolation: diagnostics once corrupted the protocol stream on stdout, and
-parallel scans crashed on shared reader state. Keep diagnostics off stdout,
-contain worker failures, and serialize scans unless the reader can safely run
-in parallel. The scan cancellation and shutdown replays in
-[`tests/corpus/rpc.rb`](../../tests/corpus/rpc.rb) cover those lock-boundary interleavings under TSan.
+parallel scans crashed on shared reader state. The core redirects reader
+diagnostics to stderr, contains worker failures, and serializes scans. The scan
+cancellation and shutdown replays in [`tests/corpus/rpc.rb`](../../tests/corpus/rpc.rb)
+cover those lock-boundary interleavings under TSan.
 
 ### Sampling trade-off
 
@@ -119,8 +124,8 @@ clusters took 4.04 seconds while reading the samples took 0.05 seconds.
 
 The project kept exact counts. Sampling would require a separate estimate
 concept in the protocol and a way to communicate uncertainty for sparse tracks.
-If revisiting it, measure both the cost of locating samples and the errors on
-small tracks.
+Any revisit would need to solve both cluster-location cost and sparse-track
+errors.
 
 ## Re-encoding (`ffmpeg` sidecar)
 
@@ -162,7 +167,7 @@ hex stream ID in `ffmpeg -i` strictly — refusing missing, ambiguous, or
 unsupported identities and refusing older sidecars lacking `"stream-identity"`
 rather than guessing another track.
 
-### Keep metadata about the new track
+### Metadata, start offsets, and custom timestamps
 
 A replacement track should preserve its language and name. Copying chapters,
 global tags, and source stream statistics caused duplicated chapters in the
@@ -179,28 +184,33 @@ large broadcast clock origins are not copied verbatim), and positive initial
 granulepos offsets on Ogg/Opus (leaving MP4 edit-list priming untouched). When
 installing the replacement track, `mkvtoolnix-core`
 (`composeDelayWithResidualOffset` in [`rpc.cpp`](../../src/mkvtoolnix-core/rpc.cpp))
-folds any residual start-time delta (> 1 ms) into the track's `delay` and
-clears per-packet `timestamps` files that no longer match re-encoded packet
-boundaries. Verify alignment in integration tests against real sources rather
-than assuming codec behavior.
+folds any residual start-time delta (> 1 ms) into the track's `delay`. Tracks
+with a custom `timestamps` file cannot be re-encoded in place because per-packet
+timestamps do not survive re-encoding; both `mkvtui` and
+`merge.installEncodedTrack` refuse them upfront.
 
-### Discover capabilities and test both ends
+### Encoder capability discovery, layouts, and decode errors
 
-The local `ffmpeg` build determines which encoders and channel layouts are
-available, so query it before presenting options. Bitrate defaults should
-account for channel count, and lossless encoders omit bitrate selection. Lossy
-`libopus` normalizes `5.1(side)` / `7.1(wide)` to canonical layouts (`5.1` /
-`7.1`) rather than changing channel-mapping family, and lossy `aac_at` maps
-`5.1` to `5.1(side)`. Lossless encoders (`alac`, `alac_at`, `flac`, etc.) keep
-a direct layout-preserving path without remixing and refuse incompatible layouts
-(such as standard `7.1` on `alac` or `alac_at`, where FFmpeg otherwise folds
-surround pairs into `7.1(wide)`/`6.1(back)` or zeroes channels); `aac_at` also
-refuses standard `7.1` for the same reason.
+The local `ffmpeg` build determines available encoders and channel layouts, so
+they are queried before presenting options. Bitrate defaults account for channel
+count, and lossless encoders omit bitrate selection. Lossy `libopus` normalizes
+`5.1(side)` / `7.1(wide)` to canonical layouts (`5.1` / `7.1`) rather than
+changing channel-mapping family, and lossy `aac_at` maps `5.1` to `5.1(side)`.
+Lossless encoders (`alac`, `alac_at`, `flac`, etc.) keep a direct
+layout-preserving path without remixing and refuse incompatible layouts (such as
+standard `7.1` on `alac` or `alac_at`, where FFmpeg otherwise folds surround
+pairs into `7.1(wide)`/`6.1(back)` or zeroes channels); `aac_at` also refuses
+standard `7.1` for the same reason.
 
-Use real `ffmpeg` to verify stream selection, timing, and metadata, and a
-scripted encoder to reproduce aborts during silence and late failures after an
-output file exists. Waiting for another progress line previously blocked an
-abort for the duration of the encoder’s silence. See the
+Re-encoding passes `-xerror` to `ffmpeg` (omitted for stream copy) so damaged
+or zeroed packet payloads fail the encode and discard staged output instead of
+publishing a gapped track on a zero exit code. Truncated or sparse sources are
+refused upfront.
+
+Integration tests pair real `ffmpeg` (stream selection, timing, metadata, and
+corrupt packets) with a scripted encoder (aborts during silence and late
+failures after an output file exists). Waiting for another progress line
+previously blocked an abort during encoder silence; see the
 [testing guide](testing.md#tests-across-a-process-boundary).
 
 ## Item model mirrors: intentional divergences from upstream Qt
@@ -254,11 +264,10 @@ cheap rebases:
    subtitle track (`5075173912`), while `mkvtoolnix-core` removes tracks
    before redistributing and re-attaches cleanly to a surviving track.
 
-Future maintainers should note that
 [`qt_differential_fuzzer.rs`](../../tui-rust/tests/qt_differential_fuzzer.rs)
 filters out only `MoveTracks` and `RemoveFiles` inputs that trigger these four
-documented upstream Qt bugs, while asserting exact byte-for-byte equivalence
-with `model-harness` across all other operations.
+documented upstream Qt bugs, while asserting exact equivalence with
+`model-harness` across all other operations.
 
 ## Synchronous client and event loop
 
@@ -266,24 +275,29 @@ Both `mkvtui` and `mtx-encode` stay synchronous (`std::thread` +
 `std::sync::mpsc` over stdio JSON-RPC pipes) rather than using Rust `async` or
 Tokio.
 
-### Why synchronous execution works today
+### Why synchronous
 
-- **Long-running work is already backgrounded.** Muxing runs in `mkvmerge`,
-  per-track size scans run on `mkvtoolnix-core`'s scan worker thread, and
-  re-encoding runs on `mtx-encode`'s worker thread driving `ffmpeg`. All three
-  stream notifications while returning control quickly.
-- **Pipe I/O is already isolated.** Each `Client`
-  ([`client.rs`](../../tui-rust/src/core/client.rs)) splits stdin writes, stdout
-  frame reading/routing (separating replies from notifications), and stderr
-  draining across three dedicated OS threads.
-- **Minimal runtime and clean TTY handoffs.** `mkvtui` keeps a small direct
-  dependency footprint ([`tui-rust/Cargo.toml`](../../tui-rust/Cargo.toml)),
-  keeps `App`, `Stage`, unit/snapshot tests, and fuzzers deterministic without an
-  async runtime, and keeps terminal stdin owned by the main thread so `$EDITOR`
-  sessions ([`external.rs`](../../tui-rust/src/runtime/external.rs)) cannot race
-  a background reader.
+- **Long work is already backgrounded.** Muxing runs in `mkvmerge`, per-track
+  size scans run on `mkvtoolnix-core`'s scan worker thread, and re-encoding
+  runs on `mtx-encode`'s worker thread driving `ffmpeg`; all three stream
+  notifications back. Each `Client`
+  ([`client.rs`](../../tui-rust/src/core/client.rs)) isolates pipe writes,
+  stdout frame routing, and stderr draining across three dedicated OS threads.
+- **No `async` state-machine hazards.** Running the UI strictly sequentially
+  keeps [`tui-rust/Cargo.toml`](../../tui-rust/Cargo.toml) minimal, keeps unit,
+  snapshot, PTY, and fuzz tests deterministic, avoids out-of-order or stale
+  replies (`merge.languages`, `encode.source`, or the 60 s `WATCH_EVERY` poll
+  overwriting newer edits or landing during a modal/drag), and keeps terminal
+  stdin owned by the main thread so `$EDITOR` handoffs
+  ([`external.rs`](../../tui-rust/src/runtime/external.rs)) cannot race an
+  async reader (`crossterm::event::EventStream`).
+- **Tokio costs avoided.** Tokio pulls dozens of transitive crates, colors
+  `Client`, `session`, `Host`, and tests `async`, introduces `tokio::select!`
+  cancel-safety hazards across `Content-Length`-framed pipes, breaks synchronous
+  `Drop` teardown (`SHUTDOWN_TIMEOUT = 12s`), and still needs blocking wrappers
+  for `std::fs::read_dir` in file dialogs.
 
-### Known limitations and blocking points
+### Blocking points and limits
 
 - **Blocking UI RPCs.** Every `Client::ask` in
   [`session.rs`](../../tui-rust/src/session.rs) and
@@ -293,60 +307,40 @@ Tokio.
   flight:
   - *Startup waterfall* ([`main.rs`](../../tui-rust/src/main.rs),
     [`encoder.rs`](../../tui-rust/src/encoder.rs)): sequential core and
-    encoder handshakes (`mkvmerge -J` + `ffmpeg -encoders`) run before the first
-    frame draws.
-  - *In-session subprocess/disk RPCs:* identification, metadata extraction,
-    attachment/cover-art work, source probing, and encoded-track installation.
-  - *UI/background probes:* inline `merge.languages` queries and the 60 s
-    `WATCH_EVERY` `merge.state` staleness poll in
-    [`terminal.rs`](../../tui-rust/src/runtime/terminal.rs).
-- **Unrecoverable request timeouts.** In
+    encoder handshakes (`mkvmerge -J` + `ffmpeg -encoders`) run before frame 1.
+  - *In-session subprocess/disk RPCs and UI probes:* identification, metadata
+    extraction, attachment/cover-art work, source probing, encoded-track
+    installation, inline `merge.languages` queries, and the 60 s `WATCH_EVERY`
+    `merge.state` staleness poll ([`terminal.rs`](../../tui-rust/src/runtime/terminal.rs)).
+- **Unrecoverable timeouts.** In
   [`client.rs`](../../tui-rust/src/core/client.rs), hitting `REQUEST_TIMEOUT`
-  (or a protocol error) drops `outgoing` and permanently closes that backend
-  session so subsequent calls cannot race an in-flight mutation.
+  or a protocol error drops `outgoing` and closes that backend session so
+  later requests cannot race an in-flight mutation.
 - **120 ms polling cadence.** [`terminal.rs`](../../tui-rust/src/runtime/terminal.rs)
-  polls `crossterm::event::poll(120ms)`, delaying background notification
-  redraws by up to 120 ms and waking an idle session roughly 8 times per second.
+  polls `crossterm::event::poll(120ms)`, delaying notification redraws by up to
+  120 ms and waking idle sessions roughly 8 times per second.
 - **Dispatch-thread pre-probes in `mtx-encode`.** In
   [`encode-rust/src/server.rs`](../../encode-rust/src/server.rs), `start()`
-  rejects a busy `encode.run` immediately, while an idle `encode.run` runs
-  `ffmpeg` discovery and source/channel-layout probes synchronously before
-  spawning the worker.
+  rejects busy runs immediately, while an idle `encode.run` runs `ffmpeg`
+  discovery and source/channel-layout probes synchronously before spawning the
+  worker.
 
-### Why we reject Tokio / full `async` for now
+### Escalation path
 
-- **State-machine concurrency hazards.** Letting the UI run ahead of in-flight
-  requests admits out-of-order and stale replies (e.g., `merge.languages`,
-  `encode.source`, or a 60 s `merge.state` poll overwriting newer edits) and
-  late responses arriving during a modal or drag — generalizing the async
-  boundary currently limited to background notifications (`merge.measured`,
-  `merge.progress`, `encode.finished`, `merge.extractProgress`).
-- **Tokio-specific costs.** Adding Tokio pulls dozens of transitive crates,
-  colors `Client`, `session`, `Host`, and integration tests `async`, introduces
-  `tokio::select!` cancel-safety hazards across `Content-Length`-framed pipes,
-  breaks synchronous `Drop` assumptions (`SHUTDOWN_TIMEOUT = 12s`), still needs
-  blocking wrappers for `std::fs::read_dir` in Open/Save dialogs, and creates
-  stdin contention between `crossterm::event::EventStream` and `$EDITOR`.
-- **Testing complexity.** Live integration tests and PTY suites would become
-  more timing-sensitive and need extra completion synchronization.
+If slow storage (NAS/SMB) stalls `mkvmerge -J`/`mkvextract` for seconds or
+interactive cancellation of slow probes/extractions is needed, offload slow
+paths with `std::thread` + `std::sync::mpsc` while keeping `App` and `Stage`
+synchronous:
 
-### When to revisit and how to escalate incrementally
-
-Revisit if slow storage (NAS/SMB) freezes `mkvmerge -J`/`mkvextract` for
-seconds, users need interactive cancellation of slow probes/extractions, or a
-concurrent queue/browser daemon demands it. Before reaching for Tokio, keep
-`App` and `Stage` purely synchronous (sans-I/O) and offload slow paths with
-`std::thread` + `std::sync::mpsc`:
-
-1. Move `encoder::start` onto a one-shot background thread at startup
-   (`App::learn_encoders` already supports updating encoders after frame 1).
+1. Move `encoder::start` onto a background thread at startup
+   (`App::learn_encoders` already supports late registration after frame 1).
 2. Route input, backend messages, and active-only animation ticks through one
    `UiEvent` channel with a pauseable stdin reader parked before `$EDITOR`,
    tagging read-only probes with generation numbers so stale replies drop.
-3. Move blocking mutations behind the `Backend::execute(Command) -> Outcome`
-   seam in [`ARCHITECTURE.md`](../../tui-rust/ARCHITECTURE.md#extraction-seam-when-a-second-frontend-starts)
+3. Move blocking mutations behind `Backend::execute(Command) -> Outcome` in
+   [`ARCHITECTURE.md`](../../tui-rust/ARCHITECTURE.md#extraction-seam-when-a-second-frontend-starts)
    with an explicit in-flight busy/queue policy.
 
-Adopt Tokio only if an in-process network/multi-client server demands it; even
-then, keep `mkvtui`'s state machine synchronous and avoid
+Adopt Tokio only if an in-process network or multi-client server requires it;
+even then, keep `mkvtui`'s state machine synchronous and avoid
 `crossterm::event::EventStream` across `$EDITOR` handoffs.
