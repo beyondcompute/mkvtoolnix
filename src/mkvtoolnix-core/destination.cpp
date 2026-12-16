@@ -8,6 +8,7 @@
 #include "mkvtoolnix-core/destination.h"
 #include "mkvtoolnix-core/job_queue.h"
 #include "mkvtoolnix-gui/merge/mux_output.h"
+#include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/merge/track.h"
 #include "mkvtoolnix-gui/util/file.h"
 #include "mkvtoolnix-gui/util/settings.h"
@@ -182,9 +183,21 @@ computeDestination(Merge::MuxConfig const &config,
   auto &settings = Util::Settings::get();
   auto policy    = settings.m_outputFileNamePolicy;
 
+  QString anchorFileName;
+  if (!config.m_files.isEmpty()) {
+    if (settings.m_autoDestinationOnlyForVideoFiles) {
+      auto itr = std::find_if(config.m_files.begin(), config.m_files.end(),
+                              [](auto const &file) { return file->hasVideoTrack(); });
+      if (itr != config.m_files.end())
+        anchorFileName = (*itr)->m_fileName;
+    } else
+      anchorFileName = config.m_files.first()->m_fileName;
+  } else
+    anchorFileName = config.m_firstInputFileName;
+
   if (   !force
       && (   (Util::Settings::DontSetOutputFileName == policy)
-          || config.m_firstInputFileName.isEmpty()))
+          || anchorFileName.isEmpty()))
     return {};
 
   // Don't override a destination the user typed themselves: it differs from
@@ -194,7 +207,7 @@ computeDestination(Merge::MuxConfig const &config,
       && (QDir::toNativeSeparators(currentDestination) != QDir::toNativeSeparators(config.m_destinationAuto)))
     return {};
 
-  QFileInfo firstInputFileInfo{config.m_firstInputFileName};
+  QFileInfo anchorFileInfo{anchorFileName};
   QDir outputDir;
 
   if (Util::Settings::ToPreviousDirectory == policy)
@@ -204,26 +217,26 @@ computeDestination(Merge::MuxConfig const &config,
     outputDir = settings.m_fixedOutputDir;
 
   else if (Util::Settings::ToRelativeOfFirstInputFile == policy)
-    outputDir = QDir{ firstInputFileInfo.absoluteDir().path() + Q("/") + settings.m_relativeOutputDir.path() };
+    outputDir = QDir{ anchorFileInfo.absoluteDir().path() + Q("/") + settings.m_relativeOutputDir.path() };
 
   else if ((Util::Settings::ToSameAsFirstInputFile == policy) || force)
-    outputDir = firstInputFileInfo.absoluteDir();
+    outputDir = anchorFileInfo.absoluteDir();
 
   else
     return {};
 
   // Unset or relative configured directories (such as QDir{""} -> ".") must not
   // resolve against the core process's working directory (which may be a
-  // disposable scratch directory). Fall back to the first input's directory.
+  // disposable scratch directory). Fall back to the anchor input's directory.
   if (   ((Util::Settings::ToPreviousDirectory == policy) || (Util::Settings::ToFixedDirectory == policy))
       && (outputDir.path().isEmpty() || (outputDir.path() == Q(".")) || !outputDir.isAbsolute()))
-    outputDir = firstInputFileInfo.absoluteDir();
+    outputDir = anchorFileInfo.absoluteDir();
 
   auto cleanedTitle  = Util::replaceInvalidFileNameCharacters(config.m_title);
-  auto directoryName = firstInputFileInfo.dir().dirName();
+  auto directoryName = anchorFileInfo.dir().dirName();
   auto baseName      = settings.m_mergeSetDestinationFromTitle     && !cleanedTitle.isEmpty()  ? cleanedTitle
                      : settings.m_mergeSetDestinationFromDirectory && !directoryName.isEmpty() ? directoryName
-                     :                                                                          firstInputFileInfo.completeBaseName();
+                     :                                                                          anchorFileInfo.completeBaseName();
 
   DestinationResult result;
   result.destination = generateUniqueName(config, baseName, outputDir, env, result.uniquenessSuffix);

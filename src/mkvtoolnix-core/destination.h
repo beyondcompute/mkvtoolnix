@@ -57,10 +57,11 @@ QString suggestOutputFileNameExtension(Merge::MuxConfig const &config);
 // WebM compliance mode (matching mkvmerge's `.webm`/`.webma`/`.webmv` rule).
 bool effectiveWebmMode(Merge::MuxConfig const &config);
 
-// Computes what Tab::setOutputFileNameMaybe() would put in the destination
-// field. currentDestination is what the front-end is currently showing, used
-// for the "don't override a manual edit" rule; pass an empty string when there
-// is no such concept.
+// Computes the automatic destination path, anchoring on the top file in
+// config.m_files (falling back to config.m_firstInputFileName when m_files is
+// empty) rather than sticking to the raw first-added file. currentDestination
+// is what the front-end is currently showing, used for the "don't override a
+// manual edit" rule; pass an empty string when there is no such concept.
 DestinationResult computeDestination(Merge::MuxConfig const &config,
                                      QString const &currentDestination,
                                      bool force,

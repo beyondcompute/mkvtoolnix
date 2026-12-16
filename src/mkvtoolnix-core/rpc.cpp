@@ -2402,7 +2402,11 @@ Server::dispatch(Rpc::Request const &request) {
         files << file;
     }
 
+    auto const *topBefore = m_session.config->m_files.isEmpty() ? nullptr : m_session.config->m_files.first().get();
     moveFilesUpOrDown(*m_session.config, files, command->direction == Rpc::Direction::Up);
+    auto const *topAfter = m_session.config->m_files.isEmpty() ? nullptr : m_session.config->m_files.first().get();
+    if (topAfter != topBefore)
+      refreshDestination(*m_session.config);
 
     // A move destroys nothing, but it reorders the list a record holds, so it is
     // recorded like any other edit -- and `continues` folds a drag into one step,

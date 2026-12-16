@@ -253,7 +253,9 @@ from `doc/man/mkvmerge.xml`; `hint` is omitted when no syntax guidance applies.
 `setCopy` can update the derived destination extension (`.mkv` with video,
 `.mka` without video, `.mks` for subtitles only, `.mk3d` for stereoscopy,
 `.webm` in WebM mode) unless the destination was set explicitly with
-`merge.set`. While `mkvmerge` writes Matroska regardless of `.mkv`/`.mka`/`.mks`
+`merge.set`, and adding, reordering (`merge.moveFiles`), or removing files
+keeps the automatic destination anchored on the top file in `files` under the
+same guard. While `mkvmerge` writes Matroska regardless of `.mkv`/`.mka`/`.mks`
 labeling, naming the destination `.webm`/`.webma`/`.webmv` automatically enables
 WebM compliance mode (`mkvmerge.cpp:2307`) and rejects codecs disallowed in
 WebM; passing `-w` or `--webm` in `additional-options` has the same effect.

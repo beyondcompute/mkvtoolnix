@@ -5,5 +5,5 @@
     "Show.ger.srt",
     "Show.eng.wav"
   ],
-  "description": "The same two files as 0111 in the opposite order, also verified against the real GUI. Two fields are order-dependent and two are not, which is the point of having both cases: firstInputFileName follows the input order (and so does the destination derived from it), while the file list and trackOrder are sorted by type and come out identical either way."
+  "description": "The same two files as 0111 in the opposite order. firstInputFileName still follows raw input order like the Qt GUI, while automatic destination and destinationAuto intentionally derive from the top file in the type-sorted files list (Show.eng.wav -> Show.eng.mka) so non-video tracks opened first do not name a multi-file mux."
 }

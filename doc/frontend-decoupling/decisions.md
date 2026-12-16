@@ -56,6 +56,18 @@ later passes mux-time extent checks, in-place re-encoding (`mkvtui` and
 queued runs in both `mkvtoolnix-core` and Qt `MuxJob` refuse `short` and
 `sparse` inputs instead of writing a truncated replacement or partial output.
 
+### Automatic destination naming
+
+[`computeDestination`](../../src/mkvtoolnix-core/destination.cpp) anchors automatic
+output paths on the top file in `config.m_files` rather than
+`config.m_firstInputFileName` (keeping `firstInputFileName` itself untouched for
+project-format and Qt-model parity), and `merge.moveFiles` refreshes the derived
+destination whenever row 0 changes. Because `addFilesAndTracks` sorts files by
+track type (`video` before `audio` before `subtitles`), opening a batch or adding
+a video file later names the output after the main video instead of whichever
+subtitle or audio file came first alphabetically, while manual destination edits
+remain preserved by the `destinationAuto` check.
+
 ## Measuring per-track sizes
 
 A file may already contain per-track byte counts in its statistics tags. When

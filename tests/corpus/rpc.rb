@@ -6829,6 +6829,98 @@ scenario "editTags and installEncodedTrack read Vorbis CodecPrivate comments on 
          "expected Vorbis comment tags via TrackNumber fallback:\n#{no_uid_xml}")
 end
 
+scenario "automatic destination follows the top file across batch add, incremental add, moveFiles, removeFiles, and undo while keeping manual edits" do |c, tmp_dir|
+  avc = File.join(CORPUS_DIR, "fixtures", "bitdepth-avc-8.h264")
+  sub_dir = File.join(tmp_dir, "subs")
+  vid_dir = File.join(tmp_dir, "videos")
+  FileUtils.mkdir_p([ sub_dir, vid_dir ])
+
+  alpha_srt = File.join(tmp_dir, "Alpha.srt")
+  subs_srt = File.join(sub_dir, "Subs.srt")
+  srt_body = "1\n00:00:00,000 --> 00:00:01,000\nLine\n\n"
+  File.write(alpha_srt, srt_body)
+  File.write(subs_srt, srt_body)
+
+  zebra_mkv = bare_mkv(tmp_dir, "Zebra.mkv", 1, [ avc ])
+  movie_mkv = bare_mkv(vid_dir, "Movie.mkv", 1, [ avc ])
+  second_mkv = bare_mkv(vid_dir, "Second.mkv", 1, [ avc ])
+
+  # 1. Batch open: video sorts to row 0 ahead of subtitles opened earlier in the batch.
+  batch = c.result("merge.addFiles", "paths" => [ alpha_srt, zebra_mkv ])
+  expect(batch["files"][0]["fileName"] == zebra_mkv, "expected Zebra.mkv at row 0, got #{batch['files'].inspect}")
+  expect(batch["global"]["destination"] == File.join(tmp_dir, "Zebra (1).mkv"),
+         "expected batch destination from top video file Zebra.mkv, got #{batch['global']['destination'].inspect}")
+
+  # 2. Two-step open across directories: higher-priority video promoted to row 0 updates directory + stem.
+  s1 = c.result("merge.new", "paths" => [ subs_srt ])
+  expect(s1["global"]["destination"] == File.join(sub_dir, "Subs.mks"),
+         "expected initial subs destination, got #{s1['global']['destination'].inspect}")
+
+  s2 = c.result("merge.addFiles", "paths" => [ movie_mkv ])
+  expect(s2["files"][0]["fileName"] == movie_mkv, "expected Movie.mkv promoted to row 0: #{s2['files'].inspect}")
+  expect(s2["global"]["destination"] == File.join(vid_dir, "Movie (1).mkv"),
+         "expected destination promoted to Movie.mkv's dir and stem, got #{s2['global']['destination'].inspect}")
+
+  # Adding a second video later leaves Movie.mkv at row 0 and keeps Movie (1).mkv.
+  s3 = c.result("merge.addFiles", "paths" => [ second_mkv ])
+  expect(s3["files"][0]["fileName"] == movie_mkv, "expected Movie.mkv to stay at row 0: #{s3['files'].inspect}")
+  expect(s3["global"]["destination"] == File.join(vid_dir, "Movie (1).mkv"),
+         "expected destination to remain Movie (1).mkv, got #{s3['global']['destination'].inspect}")
+
+  movie_id = s3["files"][0]["id"]
+  second_id = s3["files"][1]["id"]
+
+  # 3. Moving row 1 to row 0 updates destination; boundary no-op returns moved: false; undo restores both.
+  moved_up = c.result("merge.moveFiles", "files" => [ second_id ], "direction" => "up")
+  expect(moved_up["moved"] == true && moved_up["files"][0]["id"] == second_id,
+         "expected Second.mkv moved to row 0: #{moved_up.inspect}")
+  expect(moved_up["global"]["destination"] == File.join(vid_dir, "Second (1).mkv"),
+         "expected destination updated to Second (1).mkv after moveFiles, got #{moved_up['global']['destination'].inspect}")
+
+  noop = c.result("merge.moveFiles", "files" => [ second_id ], "direction" => "up")
+  expect(noop["moved"] == false && noop["global"]["destination"] == File.join(vid_dir, "Second (1).mkv"),
+         "expected boundary move to report moved: false and keep destination: #{noop.inspect}")
+
+  undone = c.result("merge.undo")
+  expect(undone["files"][0]["id"] == movie_id && undone["global"]["destination"] == File.join(vid_dir, "Movie (1).mkv"),
+         "expected undo to restore Movie.mkv at row 0 and Movie (1).mkv destination: #{undone.inspect}")
+
+  # 4. Removing the top file updates destination to the new row 0 file.
+  removed = c.result("merge.removeFiles", "files" => [ movie_id ])
+  expect(removed["files"][0]["id"] == second_id, "expected Second.mkv at row 0 after remove: #{removed['files'].inspect}")
+  expect(removed["global"]["destination"] == File.join(vid_dir, "Second (1).mkv"),
+         "expected destination updated to Second (1).mkv after removing top file, got #{removed['global']['destination'].inspect}")
+
+  # 5. Manual destination edits stay untouched across add, moveFiles, removeFiles, and setCopy.
+  custom = File.join(tmp_dir, "Custom Output.mkv")
+  c.result("merge.new", "paths" => [ subs_srt ])
+  c.result("merge.set", "key" => "destination", "value" => custom)
+
+  after_vid1 = c.result("merge.addFiles", "paths" => [ movie_mkv ])
+  expect(after_vid1["files"][0]["fileName"] == movie_mkv && after_vid1["global"]["destination"] == custom,
+         "adding top video overwrote manual destination: #{after_vid1['global']['destination'].inspect}")
+
+  after_vid2 = c.result("merge.addFiles", "paths" => [ second_mkv ])
+  expect(after_vid2["global"]["destination"] == custom,
+         "adding second video overwrote manual destination: #{after_vid2['global']['destination'].inspect}")
+
+  m_id = after_vid2["files"][0]["id"]
+  sec_id = after_vid2["files"][1]["id"]
+  after_move = c.result("merge.moveFiles", "files" => [ sec_id ], "direction" => "up")
+  expect(after_move["files"][0]["id"] == sec_id && after_move["global"]["destination"] == custom,
+         "moving top file overwrote manual destination: #{after_move['global']['destination'].inspect}")
+
+  after_remove = c.result("merge.removeFiles", "files" => [ sec_id ])
+  expect(after_remove["files"][0]["id"] == m_id && after_remove["global"]["destination"] == custom,
+         "removing top file overwrote manual destination: #{after_remove['global']['destination'].inspect}")
+
+  vid_track = after_remove["tracks"].find { |t| t["type"] == "video" }
+  expect(vid_track, "expected video track")
+  c.result("merge.setCopy", "track" => vid_track["id"], "copy" => false)
+  expect(c.result("merge.state")["global"]["destination"] == custom,
+         "setCopy overwrote manual destination")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)
