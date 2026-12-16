@@ -6600,6 +6600,235 @@ scenario "CLI queue-run fails when an attempted job fails and ignores historical
   expect(File.file?(out_good), "expected valid queued output at #{out_good}")
 end
 
+scenario "editTags and installEncodedTrack read Vorbis CodecPrivate comments on Matroska/WebM without KaxTags" do |c, tmp_dir|
+  ffmpeg = system("ffmpeg", "-version", out: File::NULL, err: File::NULL)
+  raise SkipScenario, "ffmpeg is unavailable" if ffmpeg.nil?
+  expect(ffmpeg, "ffmpeg -version failed")
+
+  raw_webm = File.join(tmp_dir, "raw.webm")
+  _out, err, st = Open3.capture3(
+    "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=0.3",
+    "-ac", "2", "-c:a", "vorbis", "-strict", "-2", raw_webm
+  )
+  raise SkipScenario, "ffmpeg vorbis encode failed: #{err}" unless st.success? && File.file?(raw_webm)
+
+  read_ebml_id = ->(bytes, pos) {
+    first = bytes.getbyte(pos)
+    n = 1
+    mask = 0x80
+    while (first & mask).zero?
+      mask >>= 1
+      n += 1
+    end
+    [ bytes.byteslice(pos, n), pos + n ]
+  }
+  read_ebml_size = ->(bytes, pos) {
+    first = bytes.getbyte(pos)
+    n = 1
+    mask = 0x80
+    while (first & mask).zero?
+      mask >>= 1
+      n += 1
+    end
+    val = first & (mask - 1)
+    (1...n).each { |i| val = (val << 8) | bytes.getbyte(pos + i) }
+    [ val, pos + n ]
+  }
+  ebml_el = ->(id_hex, payload) {
+    id_bytes = [ id_hex ].pack("H*")
+    size_bytes = [ 0x10000000 | payload.bytesize ].pack("N")
+    id_bytes + size_bytes + payload
+  }
+  ebml_str = ->(id_hex, str) { ebml_el.call(id_hex, str.b) }
+  ebml_uint = ->(id_hex, value) {
+    bytes = []
+    v = value
+    begin
+      bytes.unshift(v & 0xff)
+      v >>= 8
+    end while v > 0
+    ebml_el.call(id_hex, bytes.pack("C*"))
+  }
+
+  raw = File.binread(raw_webm)
+  _hdr_id, pos = read_ebml_id.call(raw, 0)
+  hdr_sz, pos = read_ebml_size.call(raw, pos)
+  pos += hdr_sz
+  _seg_id, pos = read_ebml_id.call(raw, pos)
+  seg_sz, pos = read_ebml_size.call(raw, pos)
+  seg_end = pos + seg_sz
+
+  tracks_payload = nil
+  clusters = "".b
+  while pos < seg_end
+    cid, cpos = read_ebml_id.call(raw, pos)
+    csz, ppos = read_ebml_size.call(raw, cpos)
+    hex = cid.unpack1("H*")
+    if hex == "1654ae6b"
+      tracks_payload = raw.byteslice(ppos, csz)
+    elsif hex == "1f43b675"
+      clusters << raw.byteslice(pos, (ppos + csz) - pos)
+    end
+    pos = ppos + csz
+  end
+  expect(tracks_payload && !clusters.empty?, "expected Tracks and Cluster in raw ffmpeg WebM")
+
+  # Extract the TrackEntry's KaxCodecPrivate (`63a2`).
+  codec_private = nil
+  tpos = 0
+  while tpos < tracks_payload.bytesize
+    tid, tcpos = read_ebml_id.call(tracks_payload, tpos)
+    tsz, tppos = read_ebml_size.call(tracks_payload, tcpos)
+    if tid.unpack1("H*") == "ae"
+      epos = tppos
+      eend = tppos + tsz
+      while epos < eend
+        eid, ecpos = read_ebml_id.call(tracks_payload, epos)
+        esz, eppos = read_ebml_size.call(tracks_payload, ecpos)
+        codec_private = tracks_payload.byteslice(eppos, esz) if eid.unpack1("H*") == "63a2"
+        epos = eppos + esz
+      end
+    end
+    tpos = tppos + tsz
+  end
+  expect(codec_private, "expected KaxCodecPrivate in ffmpeg WebM")
+
+  # Unlace Xiph-laced Vorbis headers [ident, comment, setup] and rewrite packet 1 with comments.
+  count_minus_1 = codec_private.getbyte(0)
+  expect(count_minus_1 == 2, "expected 3 laced Vorbis headers, got #{count_minus_1 + 1}")
+  upos = 1
+  sizes = []
+  count_minus_1.times do
+    total = 0
+    loop do
+      b = codec_private.getbyte(upos)
+      upos += 1
+      total += b
+      break if b < 255
+    end
+    sizes << total
+  end
+  ident_pkt = codec_private.byteslice(upos, sizes[0])
+  setup_start = upos + sizes[0] + sizes[1]
+  setup_pkt = codec_private.byteslice(setup_start, codec_private.bytesize - setup_start)
+
+  vendor = "mtx-test".b
+  comments = [ "ARTIST=Blender Foundation".b, "COPYRIGHT=(CC) Blender".b ]
+  comment_pkt = "\x03vorbis".b + [ vendor.bytesize ].pack("V") + vendor + [ comments.size ].pack("V")
+  comments.each { |entry| comment_pkt << [ entry.bytesize ].pack("V") << entry }
+  comment_pkt << "\x01".b
+
+  xiph_len = ->(n) { ("\xff".b * (n / 255)) + [ n % 255 ].pack("C") }
+  new_private = [ 2 ].pack("C") + xiph_len.call(ident_pkt.bytesize) + xiph_len.call(comment_pkt.bytesize) +
+                ident_pkt + comment_pkt + setup_pkt
+
+  build_webm = ->(path, extra_l1: "".b, track_uid: 123_456_789) {
+    ebml_header = ebml_el.call("1a45dfa3", ebml_str.call("4282", "webm") + ebml_uint.call("4287", 2) + ebml_uint.call("4285", 2))
+    info = ebml_el.call("1549a966", ebml_uint.call("2ad7b1", 1_000_000) + ebml_str.call("4d80", "mtx-test") + ebml_str.call("5741", "mtx-test"))
+    audio = ebml_el.call("e1", ebml_el.call("b5", [ 48_000.0 ].pack("G")) + ebml_uint.call("9f", 2))
+    entry_payload = ebml_uint.call("d7", 1)
+    entry_payload << ebml_uint.call("73c5", track_uid) if track_uid
+    entry_payload << ebml_uint.call("83", 2) + ebml_str.call("86", "A_VORBIS") + ebml_el.call("63a2", new_private) + audio
+    tracks = ebml_el.call("1654ae6b", ebml_el.call("ae", entry_payload))
+    segment = ebml_el.call("18538067", info + tracks + extra_l1 + clusters)
+    File.binwrite(path, ebml_header + segment)
+  }
+
+  vorbis_webm = File.join(tmp_dir, "vorbis_only.webm")
+  build_webm.call(vorbis_webm)
+
+  # Confirm zero KaxTags while mkvmerge -J still surfaces the Vorbis-comment track tags row.
+  ext_empty, ext_err, ext_st = Open3.capture3(MKVEXTRACT, vorbis_webm, "tags")
+  expect(ext_st.success? && ext_empty.empty?, "expected no KaxTags in fixture: #{ext_err} #{ext_empty.inspect}")
+  id_json = JSON.parse(Open3.capture2(MKVMERGE, "-J", vorbis_webm).first)
+  expect(id_json["track_tags"]&.size == 1 && id_json["track_tags"][0]["num_entries"] == 2,
+         "expected 2 Vorbis-comment track tags from mkvmerge -J: #{id_json.inspect}")
+
+  # 1. merge.editTags + merge.replaceMetadata + merge.run
+  opened = c.result("merge.addFiles", "paths" => [ vorbis_webm ])
+  tags_row = opened["tracks"].find { |t| t["type"] == "tags" }
+  audio_row = opened["tracks"].find { |t| t["type"] == "audio" }
+  expect(tags_row && audio_row, "expected tags and audio rows in #{opened.inspect}")
+
+  export_dir = File.join(tmp_dir, "tags_edit")
+  exported = c.result("merge.editTags", "track" => tags_row["id"], "into" => export_dir)
+  xml_path = exported.fetch("path")
+  xml_text = File.read(xml_path)
+  expect(xml_text.include?("Blender Foundation") && xml_text.include?("(CC) Blender"),
+         "expected Vorbis comment tags in exported XML:\n#{xml_text}")
+  expect(!xml_text.include?("<TrackUID>"), "expected TrackUID stripped from exported XML:\n#{xml_text}")
+
+  File.write(xml_path, xml_text.sub("Blender Foundation", "Edited Artist"))
+  replaced = c.result("merge.replaceMetadata", "track" => tags_row["id"], "path" => xml_path)
+  replaced_row = replaced["tracks"].find { |t| t["id"] == tags_row["id"] }
+  expect(replaced_row["overridden"] && replaced_row["entries"] == 2, "unexpected overridden row: #{replaced_row.inspect}")
+
+  out_mkv = File.join(tmp_dir, "edited.mkv")
+  c.result("merge.set", "key" => "destination", "value" => out_mkv)
+  c.result("merge.run", "overwrite" => true)
+  fin = c.wait_for_notification("merge.finished")["params"]
+  expect(fin["status"] == "ok", "mux to MKV failed: #{fin.inspect}")
+  muxed_tags = Open3.capture2(MKVEXTRACT, out_mkv, "tags").first
+  expect(muxed_tags.include?("Edited Artist") && muxed_tags.include?("(CC) Blender") && !muxed_tags.include?("Blender Foundation"),
+         "unexpected tags after MKV mux:\n#{muxed_tags}")
+
+  out_webm = File.join(tmp_dir, "edited.webm")
+  c.result("merge.set", "key" => "destination", "value" => out_webm)
+  c.result("merge.run", "overwrite" => true)
+  fin_webm = c.wait_for_notification("merge.finished")["params"]
+  expect(fin_webm["status"] == "ok", "mux to WebM failed: #{fin_webm.inspect}")
+  expect(File.file?(out_webm), "expected edited.webm output")
+
+  # 2. Re-open cleanly and verify merge.installEncodedTrack preserves Vorbis-comment tags.
+  reopened = c.result("merge.new", "paths" => [ vorbis_webm ])
+  tags_row2 = reopened["tracks"].find { |t| t["type"] == "tags" }
+  audio_row2 = reopened["tracks"].find { |t| t["type"] == "audio" }
+  repl_mka = File.join(tmp_dir, "replacement.mka")
+  repl_wav = write_wav(File.join(tmp_dir, "repl.wav"), 48_000)
+  expect(system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", repl_mka, repl_wav),
+         "could not build replacement mka")
+
+  installed = c.result("merge.installEncodedTrack", "track" => audio_row2["id"], "path" => repl_mka)
+  inst_tags = installed["state"]["tracks"].find { |t| t["id"] == tags_row2["id"] }
+  expect(inst_tags && inst_tags["copy"] == false, "expected embedded Vorbis tags row deselected: #{inst_tags.inspect}")
+
+  out_enc_mkv = File.join(tmp_dir, "encoded_with_vorbis_tags.mkv")
+  c.result("merge.set", "key" => "destination", "value" => out_enc_mkv)
+  c.result("merge.run", "overwrite" => true)
+  fin_enc = c.wait_for_notification("merge.finished")["params"]
+  expect(fin_enc["status"] == "ok", "mux after installEncodedTrack failed: #{fin_enc.inspect}")
+  enc_tags = Open3.capture2(MKVEXTRACT, out_enc_mkv, "tags").first
+  expect(enc_tags.include?("Blender Foundation") && enc_tags.include?("(CC) Blender"),
+         "expected preserved Vorbis comments after installEncodedTrack:\n#{enc_tags}")
+
+  # 3. Container KaxTags (stats + authored tag) alongside Vorbis CodecPrivate comments, plus TrackNumber fallback.
+  simple_tag = ->(name, val) { ebml_el.call("67c8", ebml_str.call("45a3", name) + ebml_str.call("4487", val)) }
+  targets_uid = ebml_el.call("63c0", ebml_uint.call("63c5", 123_456_789))
+  container_tag = ebml_el.call("7373", targets_uid + simple_tag.call("_STATISTICS_TAGS", "BPS") +
+                                       simple_tag.call("BPS", "96000") + simple_tag.call("COMMENT", "From Container"))
+  kax_tags = ebml_el.call("1254c367", container_tag)
+
+  both_webm = File.join(tmp_dir, "both.webm")
+  build_webm.call(both_webm, extra_l1: kax_tags, track_uid: 123_456_789)
+  both_opened = c.result("merge.new", "paths" => [ both_webm ])
+  both_tags_row = both_opened["tracks"].find { |t| t["type"] == "tags" }
+  expect(both_tags_row, "expected tags row for combined container+Vorbis WebM")
+  both_xml = File.read(c.result("merge.editTags", "track" => both_tags_row["id"], "into" => File.join(tmp_dir, "both_edit")).fetch("path"))
+  expect(both_xml.include?("Blender Foundation") && both_xml.include?("(CC) Blender") && both_xml.include?("From Container"),
+         "expected merged container and Vorbis tags:\n#{both_xml}")
+  expect(!both_xml.include?("_STATISTICS_TAGS") && !both_xml.include?("BPS"),
+         "expected statistics tags omitted:\n#{both_xml}")
+
+  no_uid_webm = File.join(tmp_dir, "vorbis_no_uid.webm")
+  build_webm.call(no_uid_webm, track_uid: nil)
+  no_uid_opened = c.result("merge.new", "paths" => [ no_uid_webm ])
+  no_uid_tags_row = no_uid_opened["tracks"].find { |t| t["type"] == "tags" }
+  expect(no_uid_tags_row, "expected tags row when KaxTrackUID is omitted")
+  no_uid_xml = File.read(c.result("merge.editTags", "track" => no_uid_tags_row["id"], "into" => File.join(tmp_dir, "no_uid_edit")).fetch("path"))
+  expect(no_uid_xml.include?("Blender Foundation") && no_uid_xml.include?("(CC) Blender"),
+         "expected Vorbis comment tags via TrackNumber fallback:\n#{no_uid_xml}")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

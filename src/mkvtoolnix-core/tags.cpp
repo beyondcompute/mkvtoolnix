@@ -6,14 +6,18 @@
 #include <QFile>
 #include <QJsonObject>
 
+#include "common/codec.h"
 #include "common/container.h"
+#include "common/content_decoder.h"
 #include "common/ebml.h"
 #include "common/kax_analyzer.h"
+#include "common/memory.h"
 #include "common/mm_io_x.h"
 #include "common/mm_proxy_io.h"
 #include "common/mm_write_buffer_io.h"
 #include "common/qt.h"
 #include "common/tags/tags.h"
+#include "common/tags/vorbis.h"
 #include "common/xml/ebml_tags_converter.h"
 #include "mkvtoolnix-core/tags.h"
 
@@ -33,6 +37,7 @@ namespace {
 // writes for a global tag.
 unsigned int
 keepOnly(libmatroska::KaxTags &tags,
+         bool isTrackRow,
          std::optional<uint64_t> wanted) {
   auto idx  = 0u;
   auto kept = 0u;
@@ -44,7 +49,8 @@ keepOnly(libmatroska::KaxTags &tags,
     if (tag) {
       auto uids = mtx::tags::track_uid_targets(*tag);
       auto all_tracks = mtx::includes(uids, uint64_t{0});
-      auto matches = wanted ? all_tracks || mtx::includes(uids, *wanted) : uids.empty();
+      auto matches = !isTrackRow ? uids.empty()
+                                 : (all_tracks || (wanted && mtx::includes(uids, *wanted)));
 
       if (matches) {
         if (wanted && (all_tracks || (uids.size() > 1)))
@@ -137,11 +143,97 @@ hideWhatMkvmergeSupplies(libmatroska::KaxTags &tags,
   }
 }
 
+// Reads Vorbis comments stored in `A_VORBIS` `CodecPrivate` packet 1, which
+// mkvmerge surfaces as a Matroska track tags row even when no `KaxTags`
+// element exists in the container (common in `.webm` files).
+std::shared_ptr<libmatroska::KaxTags>
+readVorbisCodecPrivateTags(kax_analyzer_c &analyzer,
+                           std::optional<uint64_t> trackUid,
+                           std::optional<uint64_t> trackNumber) {
+  if (!trackUid && !trackNumber)
+    return {};
+
+  auto tracksElement = analyzer.read_all(EBML_INFO(libmatroska::KaxTracks));
+  auto tracks        = std::dynamic_pointer_cast<libmatroska::KaxTracks>(tracksElement);
+  if (!tracks)
+    return {};
+
+  libmatroska::KaxTrackEntry *matched{};
+  for (auto const &child : *tracks) {
+    auto entry = dynamic_cast<libmatroska::KaxTrackEntry *>(child);
+    if (!entry)
+      continue;
+
+    auto entryUid = find_child<libmatroska::KaxTrackUID>(entry);
+    auto entryNum = find_child<libmatroska::KaxTrackNumber>(entry);
+
+    if (trackUid && entryUid) {
+      if ((entryUid->GetValue() == *trackUid)
+          && (!trackNumber || !entryNum || (entryNum->GetValue() == *trackNumber))) {
+        matched = entry;
+        break;
+      }
+      continue;
+    }
+
+    if (trackNumber && (!trackUid || !entryUid) && entryNum && (entryNum->GetValue() == *trackNumber)) {
+      matched = entry;
+      break;
+    }
+  }
+
+  if (!matched || (find_child_value<libmatroska::KaxCodecID>(*matched) != MKV_A_VORBIS))
+    return {};
+
+  auto codecPrivate = find_child<libmatroska::KaxCodecPrivate>(*matched);
+  if (!codecPrivate || !codecPrivate->GetSize())
+    return {};
+
+  content_decoder_c decoder{*matched};
+  if (!decoder.is_ok())
+    return {};
+
+  auto privateData = memory_c::clone(codecPrivate->GetBuffer(), codecPrivate->GetSize());
+  decoder.reverse(privateData, CONTENT_ENCODING_SCOPE_CODECPRIVATE);
+  if (!privateData)
+    return {};
+
+  std::vector<memory_cptr> headers;
+  try {
+    headers = unlace_memory_xiph(privateData);
+  } catch (...) {
+    return {};
+  }
+
+  if (headers.size() < 2)
+    return {};
+
+  auto comments = mtx::tags::parse_vorbis_comments_from_packet(*headers[1]);
+  if (!comments.valid())
+    return {};
+
+  auto converted = mtx::tags::from_vorbis_comments(comments);
+  if (!converted.m_track_tags && !converted.m_album_tags)
+    return {};
+
+  auto tags = mtx::tags::merge(converted.m_track_tags, converted.m_album_tags);
+  if (!tags)
+    return {};
+
+  if (trackUid)
+    for (auto const &child : *tags)
+      if (auto tag = dynamic_cast<libmatroska::KaxTag *>(child); tag)
+        mtx::tags::set_track_uid_target(*tag, *trackUid);
+
+  return tags;
+}
+
 std::shared_ptr<libmatroska::KaxTags>
 readTagsRow(QString const &fileName,
             std::optional<uint64_t> trackUid,
             QString &error,
-            TagExportStatus *status = nullptr) {
+            TagExportStatus *status = nullptr,
+            std::optional<uint64_t> trackNumber = std::nullopt) {
   auto setStatus = [status](TagExportStatus value) {
     if (status)
       *status = value;
@@ -162,17 +254,32 @@ readTagsRow(QString const &fileName,
       return {};
     }
 
-    auto element = analyzer->read_all(EBML_INFO(libmatroska::KaxTags));
-    auto tags    = std::dynamic_pointer_cast<libmatroska::KaxTags>(element);
+    auto const isTrackRow = trackUid.has_value() || trackNumber.has_value();
 
-    if (!tags) {
+    auto element    = analyzer->read_all(EBML_INFO(libmatroska::KaxTags));
+    auto tags       = std::dynamic_pointer_cast<libmatroska::KaxTags>(element);
+    auto vorbisTags = isTrackRow ? readVorbisCodecPrivateTags(*analyzer, trackUid, trackNumber)
+                                 : std::shared_ptr<libmatroska::KaxTags>{};
+
+    if (!tags && !vorbisTags) {
       error = Q("%1 has no tags").arg(fileName);
       setStatus(TagExportStatus::NoAuthoredTags);
       return {};
     }
 
-    mtx::tags::convert_old(*tags);
-    auto kept = keepOnly(*tags, trackUid);
+    auto kept = 0u;
+    if (tags) {
+      mtx::tags::convert_old(*tags);
+      kept = keepOnly(*tags, isTrackRow, trackUid);
+    }
+
+    if (vorbisTags) {
+      for (auto const &child : *vorbisTags)
+        if (dynamic_cast<libmatroska::KaxTag *>(child))
+          ++kept;
+      tags = mtx::tags::merge(tags, vorbisTags);
+    }
+
     hideWhatMkvmergeSupplies(*tags, trackUid);
 
     auto remainingTags = 0u;
@@ -216,8 +323,9 @@ readTagsRow(QString const &fileName,
 std::optional<QJsonArray>
 readTagValues(QString const &fileName,
               std::optional<uint64_t> trackUid,
-              QString &error) {
-  auto tags = readTagsRow(fileName, trackUid, error);
+              QString &error,
+              std::optional<uint64_t> trackNumber) {
+  auto tags = readTagsRow(fileName, trackUid, error, nullptr, trackNumber);
   if (!tags)
     return {};
 
@@ -288,7 +396,8 @@ writeTagsXml(QString const &fileName,
              QString const &into,
              QString const &leaf,
              QString &error,
-             TagExportStatus *status) {
+             TagExportStatus *status,
+             std::optional<uint64_t> trackNumber) {
   auto setStatus = [status](TagExportStatus value) {
     if (status)
       *status = value;
@@ -297,7 +406,7 @@ writeTagsXml(QString const &fileName,
 
   try {
     TagExportStatus readStatus = TagExportStatus::Error;
-    auto tags = readTagsRow(fileName, trackUid, error, &readStatus);
+    auto tags = readTagsRow(fileName, trackUid, error, &readStatus, trackNumber);
     if (!tags) {
       setStatus(readStatus);
       return {};

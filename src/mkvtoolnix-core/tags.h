@@ -67,14 +67,16 @@ struct Tagged {
 /// Statistics and the TrackUID supplied by mkvmerge are omitted in both cases.
 std::optional<QJsonArray> readTagValues(QString const &fileName,
                                         std::optional<uint64_t> trackUid,
-                                        QString &error);
+                                        QString &error,
+                                        std::optional<uint64_t> trackNumber = std::nullopt);
 
 /// Writes the tags of one row, or says why not.
 ///
 /// `trackUid` is the track the row is about; nothing means the file's own tags, the
-/// ones no track claims. `leaf` names the file without its extension, so a front-end
-/// chooses something recognisable and this chooses nothing.
-
+/// ones no track claims. `trackNumber` is an optional fallback (Matroska
+/// `KaxTrackNumber`) used when looking up `A_VORBIS` `CodecPrivate` comments,
+/// including when `KaxTrackUID` is omitted. `leaf` names the file without its
+/// extension, so a front-end chooses something recognisable and this chooses nothing.
 ///
 /// Answers nothing and sets `error` when the file cannot be read or holds no tags
 /// for that row. "None" is an error here and not an empty document, unlike
@@ -91,7 +93,8 @@ std::optional<Tagged> writeTagsXml(QString const &fileName,
                                    QString const &into,
                                    QString const &leaf,
                                    QString &error,
-                                   TagExportStatus *status = nullptr);
+                                   TagExportStatus *status = nullptr,
+                                   std::optional<uint64_t> trackNumber = std::nullopt);
 
 /// Serializes identification-supplied simple tags (for non-Matroska containers
 /// such as MP4, FLAC, and OGG) to an editable Matroska tags XML file.

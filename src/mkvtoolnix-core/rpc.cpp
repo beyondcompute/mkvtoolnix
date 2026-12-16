@@ -88,6 +88,16 @@ attachmentId(Merge::Attachment const &attachment) {
   return attachment.m_sessionId.toString(QUuid::WithoutBraces);
 }
 
+std::optional<uint64_t>
+optionalUIntProperty(Merge::Track const &track,
+                     QString const &key) {
+  if (!track.m_properties.contains(key))
+    return {};
+  bool ok{};
+  auto value = track.m_properties.value(key).toULongLong(&ok);
+  return ok ? std::optional<uint64_t>{value} : std::nullopt;
+}
+
 std::optional<EditableRow>
 findEditableRow(Session const &session, QString const &id) {
   if (auto track = session.track(id))
@@ -1518,9 +1528,9 @@ Server::dispatch(Rpc::Request const &request) {
         && original->m_tags.isEmpty()
         && original->m_file
         && (original->m_file->m_type == mtx::file_type_e::matroska)) {
-      bool ok{};
-      auto uid = original->m_properties.value(Q("uid")).toULongLong(&ok);
-      if (!original->m_properties.contains(Q("uid")) || !ok)
+      auto uid         = optionalUIntProperty(*original, Q("uid"));
+      auto trackNumber = optionalUIntProperty(*original, Q("number"));
+      if (!uid && !trackNumber)
         return DispatchResult::error(RpcError::IdentifyFailed,
                                      Q("could not resolve source track UID to preserve selected track tags"));
 
@@ -1532,7 +1542,7 @@ Server::dispatch(Rpc::Request const &request) {
       QString tagError;
       TagExportStatus tagStatus = TagExportStatus::Error;
       auto leaf = Q("encoded-tags-%1-%2").arg(original->m_id).arg(m_session.nextTagExportId());
-      auto written = writeTagsXml(original->m_file->m_fileName, uid, scratchDir, leaf, tagError, &tagStatus);
+      auto written = writeTagsXml(original->m_file->m_fileName, uid, scratchDir, leaf, tagError, &tagStatus, trackNumber);
       if (tagStatus == TagExportStatus::Error)
         return DispatchResult::error(RpcError::IdentifyFailed,
                                      Q("could not preserve selected track tags from %1: %2").arg(original->m_file->m_fileName, tagError));
@@ -1920,20 +1930,24 @@ Server::dispatch(Rpc::Request const &request) {
       //
       // Nothing for the global row: those tags are the ones no track claims.
       std::optional<uint64_t> uid;
+      std::optional<uint64_t> trackNumber;
+      auto foundTrack = false;
 
       if (!global) {
         for (auto const &track : file->m_tracks)
           if (track->isRegular() && (track->m_id == row->m_id)) {
-            uid = track->m_properties.value(Q("uid")).toULongLong();
+            foundTrack  = true;
+            uid         = optionalUIntProperty(*track, Q("uid"));
+            trackNumber = optionalUIntProperty(*track, Q("number"));
             break;
           }
 
-        if (!uid)
+        if (!foundTrack || (!uid && !trackNumber))
           return DispatchResult::error(RpcError::UnknownObject,
                                        Q("%1 names tags for a track that is not in the file").arg(id));
       }
 
-      written = writeTagsXml(file->m_fileName, uid, into, leaf, error);
+      written = writeTagsXml(file->m_fileName, uid, into, leaf, error, nullptr, trackNumber);
     }
 
     if (!written)
