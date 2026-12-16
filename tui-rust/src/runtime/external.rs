@@ -356,6 +356,15 @@ pub fn externalize<B: ratatui::backend::Backend>(
     }
 }
 
+// Copy the bytes, including any non-UTF-8 text, without inheriting the
+// original's read-only permissions. The scratch directory is private.
+fn copy_chapter_draft(source: &Path, draft: &Path) -> std::io::Result<()> {
+    let mut input = std::fs::File::open(source)?;
+    let mut output = std::fs::File::create_new(draft)?;
+    std::io::copy(&mut input, &mut output)?;
+    Ok(())
+}
+
 fn edit_chapters_in_place<B: ratatui::backend::Backend>(
     terminal: &mut ratatui::Terminal<B>,
     scratch: &Path,
@@ -372,8 +381,8 @@ fn edit_chapters_in_place<B: ratatui::backend::Backend>(
         }
     };
     let path = into.join(file_name);
-    if let Err(error) = std::fs::copy(replacement, &path) {
-        let _ = std::fs::remove_dir(&into);
+    if let Err(error) = copy_chapter_draft(Path::new(replacement), &path) {
+        let _ = std::fs::remove_dir_all(&into);
         application.set_error(format!("{replacement}: {error}"));
         return None;
     }
@@ -467,4 +476,24 @@ fn through_editor<B: ratatui::backend::Backend>(
             None
         }
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn read_only_chapter_source_produces_a_writable_independent_draft() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("original.xml");
+    let draft = dir.path().join("draft.xml");
+    let bytes = b"<ChapterString>Ouvert\xfcre</ChapterString>";
+    std::fs::write(&source, bytes).unwrap();
+    std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o444)).unwrap();
+
+    copy_chapter_draft(&source, &draft).unwrap();
+    assert_eq!(std::fs::read(&draft).unwrap(), bytes);
+    assert!(!draft.metadata().unwrap().permissions().readonly());
+    std::fs::write(&draft, b"edited").unwrap();
+    assert_eq!(std::fs::read(&source).unwrap(), bytes);
+    assert!(source.metadata().unwrap().permissions().readonly());
 }
