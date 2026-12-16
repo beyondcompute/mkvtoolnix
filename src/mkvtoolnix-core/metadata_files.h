@@ -11,12 +11,14 @@ namespace mtx::gui::Core {
 
 QString metadataReplacementPath(Merge::Track const &row);
 
-// Copies row-owned edits (or only files under `onlyUnderDir` when non-empty)
-// alongside the destination and passes the snapshot to the serializer. A
-// failed save removes its copies and leaves the live paths.
+// Copies row-owned edits (or only files under `onlyUnderDir` when non-empty), plus
+// any explicitly tracked standalone chapter edits in `extraManagedPaths`, alongside
+// the destination and passes the snapshot to the serializer. A failed save removes its
+// copies and leaves the live paths.
 void saveWithMetadata(Merge::MuxConfigPtr const &config, QString const &target,
                       std::function<void(Merge::MuxConfigPtr const &)> const &save,
-                      QString const &onlyUnderDir = {});
+                      QString const &onlyUnderDir = {},
+                      QSet<QString> const &extraManagedPaths = {});
 
 QSet<QString> referencedMetadataDirs(QStringList const &paths, QString const &parentDir);
 QSet<QString> referencedMetadataDirs(Merge::MuxConfig const &config, QString const &parentDir);

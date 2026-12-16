@@ -35,6 +35,7 @@
 
 #include <QHash>
 #include <QJsonArray>
+#include <QSet>
 #include <QString>
 #include <QTemporaryDir>
 
@@ -90,6 +91,11 @@ public:
   QString ensureScratchTagsDir(QString &error);
   QString scratchTagsDirPath() const;
   unsigned int nextTagExportId();
+
+  // Tracks scratch-edited standalone external chapter files so persistMetadata saves
+  // copy them beside the .mtxcfg without relocating untouched user chapter imports.
+  void markStandaloneChaptersEdit(QString const &path);
+  QSet<QString> const &standaloneChaptersEdits() const;
 
   // ---- muxing -------------------------------------------------------------
   //
@@ -285,6 +291,7 @@ private:
 
   std::unique_ptr<QTemporaryDir> m_scratchTagsDir;
   unsigned int                   m_nextTagExportId{};
+  QSet<QString>                  m_standaloneChaptersEdits;
 };
 
 }

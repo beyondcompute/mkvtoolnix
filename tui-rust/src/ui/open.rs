@@ -70,7 +70,7 @@ fn surface(field: &Opening, state: &crate::model::State) -> path_box::Surface {
             format!(" append to {onto} ")
         }
     };
-    listing(field, title, None)
+    listing(field, title, field.error())
 }
 
 fn listing(field: &Opening, title: String, error: Option<&str>) -> path_box::Surface {

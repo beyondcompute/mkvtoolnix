@@ -63,6 +63,13 @@ pub fn apply(
 ) {
     let mut note: Option<app::Notice> = None;
     let brings_files = request.brings_files();
+    let opens_dialog = matches!(
+        request,
+        Request::AddFiles { .. }
+            | Request::AddAttachments { .. }
+            | Request::AppendFiles { .. }
+            | Request::OpenConfig { .. }
+    );
     let mut kept_draft: Option<PathBuf> = None;
     let mut kept_metadata_path: Option<String> = None;
 
@@ -305,9 +312,19 @@ pub fn apply(
                 select: None,
                 attachments,
             })
-            .map(Some),
+            .map(|added| {
+                if !added.notices.is_empty() {
+                    note = Some(app::Notice::Info(added.notices.join(" · ")));
+                }
+                Some(added.state)
+            }),
         Request::AddAttachments { paths } => client.ask(wire::AddAttachments { paths }).map(Some),
-        Request::StartFrom { paths } => client.ask(wire::NewConfig { paths }).map(Some),
+        Request::StartFrom { paths } => client.ask(wire::NewConfig { paths }).map(|added| {
+            if !added.notices.is_empty() {
+                note = Some(app::Notice::Info(added.notices.join(" · ")));
+            }
+            Some(added.state)
+        }),
         Request::AppendFiles { paths, target } => {
             client.ask(wire::AppendFiles { paths, target }).map(Some)
         }
@@ -500,6 +517,9 @@ pub fn apply(
 
     match reply {
         Ok(Some(state)) => {
+            if opens_dialog {
+                application.finish_opening();
+            }
             if let Some(draft) = kept_draft {
                 cleanup_draft(&draft);
             }
@@ -529,7 +549,11 @@ pub fn apply(
                         .map(|path| format!(" (edits kept at {path})"))
                 })
                 .unwrap_or_default();
-            application.set_error(format!("{}{suffix}", error.user_message()));
+            if opens_dialog && application.opening().is_some() {
+                application.fail_opening(format!("{}{suffix}", error.user_message()));
+            } else {
+                application.set_error(format!("{}{suffix}", error.user_message()));
+            }
         }
     }
 
@@ -726,8 +750,8 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
             select: Some(false),
             attachments: Vec::new(),
         }) {
-            Ok(state) => {
-                application.adopt(state);
+            Ok(added) => {
+                application.adopt(added.state);
                 measure(client, application);
                 let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
                 let text = format!("extracted & added {name} (unselected)");

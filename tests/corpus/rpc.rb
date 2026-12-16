@@ -6960,6 +6960,323 @@ scenario "merge.addFiles accepts atomic attachments with single undo and upfront
   expect(c.result("merge.state")["files"].empty?, "refused WebM addFiles left media file behind")
 end
 
+scenario "open XML classification handles USF subtitles, chapter XML imports, validation errors, and atomic undo/redo" do |c, tmp_dir|
+  ex1 = File.join(ROOT_DIR, "examples", "example-chapters-1.xml")
+  ex2 = File.join(ROOT_DIR, "examples", "example-chapters-2.xml")
+  wav = write_wav(File.join(tmp_dir, "clip.wav"), 48_000)
+  img = write_png(File.join(tmp_dir, "cover.png"))
+
+  usf1 = File.join(tmp_dir, "sub1.xml")
+  usf2 = File.join(tmp_dir, "sub2.xml")
+  [usf1, usf2].each_with_index do |path, idx|
+    File.write(path, <<~XML)
+      <?xml version="1.0" encoding="UTF-8"?>
+      <USFSubtitles version="1.0">
+        <subtitles>
+          <subtitle start="00:00:00.000" stop="00:00:01.000"><text>Line #{idx + 1}</text></subtitle>
+        </subtitles>
+      </USFSubtitles>
+    XML
+  end
+
+  # 1. Two USF XMLs -> two normal subtitle tracks, no standalone chapters row.
+  usf_only = c.result("merge.addFiles", "paths" => [ usf1, usf2 ])
+  expect(usf_only["files"].size == 2, "expected 2 USF sources: #{usf_only['files'].inspect}")
+  expect(usf_only["tracks"].none? { |t| t["type"] == "chapters" }, "USF must not become chapters row")
+
+  # 2. USF XML + chapter XML in merge.new -> USF source + standalone chapters row; destination from USF.
+  mixed_new = c.result("merge.new", "paths" => [ usf1, ex2 ])
+  expect(mixed_new["files"].size == 1, "expected 1 USF file: #{mixed_new['files'].inspect}")
+  chap = mixed_new["tracks"].find { |t| t["type"] == "chapters" }
+  expect(chap && chap["id"] == "chapters" && chap["file"].nil? && chap["entries"] == 2 && chap["name"] == "example-chapters-2.xml",
+         "expected standalone 2-entry chapters row: #{chap.inspect}")
+  expect(File.basename(mixed_new["global"]["destination"]).start_with?("sub1"),
+         "destination should follow USF media rather than chapters XML: #{mixed_new['global']['destination'].inspect}")
+  expect(mixed_new["notices"] && !mixed_new["notices"].empty?, "expected import notice: #{mixed_new.inspect}")
+
+  # 3. Media + chapter XML + attachment in one merge.addFiles -> single undo/redo toggles all three.
+  c.result("merge.new")
+  tri = c.result("merge.addFiles", "paths" => [ wav, ex2 ], "attachments" => [ img ])
+  expect(tri["files"].size == 1 && tri["tracks"].any? { |t| t["id"] == "chapters" } && tri["tracks"].any? { |t| t["type"] == "attachment" },
+         "expected media + chapters + attachment in one batch: #{tri.inspect}")
+  undone = c.result("merge.undo")
+  expect(undone["files"].empty? && undone["tracks"].empty?, "single undo must clear media, chapters, and attachment: #{undone.inspect}")
+  redone = c.result("merge.redo")
+  expect(redone["files"].size == 1 && redone["tracks"].any? { |t| t["id"] == "chapters" } && redone["tracks"].any? { |t| t["type"] == "attachment" },
+         "single redo must restore media, chapters, and attachment: #{redone.inspect}")
+
+  # 4. Chapters alone on empty workspace fails, preserves existing project on merge.new, succeeds on open project.
+  err_new_empty = c.call("merge.new", "paths" => [ ex2 ])["error"]
+  expect(err_new_empty && err_new_empty["code"] == -32602 && err_new_empty["message"].include?("media"),
+         "expected empty merge.new chapters refusal: #{err_new_empty.inspect}")
+  expect(c.result("merge.state")["files"].size == 1, "failed merge.new must preserve open project")
+
+  c.result("merge.new")
+  err_add_empty = c.call("merge.addFiles", "paths" => [ ex2 ])["error"]
+  expect(err_add_empty && err_add_empty["code"] == -32602 && err_add_empty["message"].include?("media"),
+         "expected empty addFiles chapters refusal: #{err_add_empty.inspect}")
+
+  c.result("merge.new", "paths" => [ wav ])
+  added_chap = c.result("merge.addFiles", "paths" => [ ex2 ])
+  expect(added_chap["tracks"].any? { |t| t["id"] == "chapters" && t["entries"] == 2 }, "expected imported chapters on open project")
+
+  # Reopening exact same active file alone -> notice, no extra undo step.
+  reopened_same = c.result("merge.addFiles", "paths" => [ ex2 ])
+  expect(reopened_same["notices"] && reopened_same["notices"].any? { |n| n.include?("already active") },
+         "expected already-active notice: #{reopened_same.inspect}")
+  after_undo = c.result("merge.undo")
+  expect(after_undo["tracks"].none? { |t| t["id"] == "chapters" }, "reopen no-op must not push an undo step")
+  c.result("merge.redo")
+
+  # 5. Two chapter XMLs -> atomic reject naming both, preserving state and undo.
+  err_two = c.call("merge.addFiles", "paths" => [ wav, ex1, ex2 ])["error"]
+  expect(err_two && err_two["code"] == -32602 && err_two["message"].include?("example-chapters-1.xml") && err_two["message"].include?("example-chapters-2.xml"),
+         "expected 2-chapter refusal naming both files: #{err_two.inspect}")
+  err_new_two = c.call("merge.new", "paths" => [ wav, ex1, ex2 ])["error"]
+  expect(err_new_two && err_new_two["code"] == -32602, "expected merge.new 2-chapter refusal: #{err_new_two.inspect}")
+  expect(c.result("merge.state")["files"].size == 1, "failed 2-chapter merge.new must keep existing project")
+
+  # 6. Tags XML, segment Info XML, malformed XML, empty <Chapters/>, missing <?xml?> declaration, and competing --chapters.
+  tags_xml = File.join(tmp_dir, "tags_role.xml")
+  File.write(tags_xml, "<Tags><Tag><Simple><Name>TITLE</Name><String>X</String></Simple></Tag></Tags>")
+  err_tags = c.call("merge.addFiles", "paths" => [ tags_xml ])["error"]
+  expect(err_tags && err_tags["code"] == -32602 && err_tags["message"].downcase.include?("tags"), "expected tags XML refusal: #{err_tags.inspect}")
+
+  info_xml = File.join(tmp_dir, "info_role.xml")
+  File.write(info_xml, "<Info><Title>Segment</Title></Info>")
+  err_info = c.call("merge.addFiles", "paths" => [ info_xml ])["error"]
+  expect(err_info && err_info["code"] == -32602 && err_info["message"].downcase.include?("segment-info"), "expected info XML refusal: #{err_info.inspect}")
+
+  bad_xml = File.join(tmp_dir, "malformed.xml")
+  File.write(bad_xml, "<Chapters><EditionEntry>")
+  expect(c.call("merge.addFiles", "paths" => [ bad_xml ])["error"]["code"] == -32602, "expected malformed XML refusal")
+
+  empty_chap = File.join(tmp_dir, "empty_chapters.xml")
+  File.write(empty_chap, "<?xml version=\"1.0\"?><Chapters/>")
+  expect(c.call("merge.addFiles", "paths" => [ empty_chap ])["error"]["code"] == -32602, "expected empty <Chapters/> refusal")
+
+  no_decl = File.join(tmp_dir, "no_decl.xml")
+  File.write(no_decl, File.read(ex2, encoding: "BINARY").sub(/\A<\?xml[^?]*\?>\s*/m, ""))
+  err_decl = c.call("merge.addFiles", "paths" => [ no_decl ])["error"]
+  expect(err_decl && err_decl["code"] == -32602 && err_decl["message"].include?("<?xml"), "expected missing <?xml?> refusal: #{err_decl.inspect}")
+
+  c.result("merge.set", "key" => "additional-options", "value" => "--chapters other.txt")
+  err_comp = c.call("merge.addFiles", "paths" => [ ex1 ])["error"]
+  expect(err_comp && err_comp["code"] == -32602 && err_comp["message"].include?("--chapters"), "expected competing --chapters refusal: #{err_comp.inspect}")
+end
+
+scenario "external chapter XML resolves embedded conflicts, verifies muxed counts/encoding, and guards parked edits" do |c, tmp_dir|
+  ex1 = File.join(ROOT_DIR, "examples", "example-chapters-1.xml")
+  ex2 = File.join(ROOT_DIR, "examples", "example-chapters-2.xml")
+  src_mkv = bare_mkv(tmp_dir, "with_chap.mkv", 2, ["--chapters", ex2])
+  src2_mkv = bare_mkv(tmp_dir, "second_chap.mkv", 2, ["--chapters", ex1])
+
+  # 1. Source with embedded chapters + ex2 -> embedded deselected, standalone active, notice emitted.
+  opened = c.result("merge.addFiles", "paths" => [ src_mkv, ex2 ])
+  emb = opened["tracks"].find { |t| t["type"] == "chapters" && t["file"] }
+  ext = opened["tracks"].find { |t| t["id"] == "chapters" }
+  expect(emb && emb["copy"] == false, "expected embedded chapters deselected: #{emb.inspect}")
+  expect(ext && ext["copy"] == true && ext["entries"] == 2, "expected active standalone chapters: #{ext.inspect}")
+  expect(opened["notices"] && opened["notices"].any? { |n| n.include?("deselected embedded chapters") },
+         "expected deselection notice: #{opened.inspect}")
+
+  opts = c.result("merge.buildOptions")["options"]
+  expect(opts.include?("--no-chapters") && opts.include?("--chapters") && opts.include?(ex2),
+         "expected --no-chapters and --chapters in buildOptions: #{opts.inspect}")
+
+  # Mux and extract: 1 edition, 8 atoms, 6 nested atoms, ISO-8859-1 Ouvertüre preserved.
+  out1 = File.join(tmp_dir, "single.mkv")
+  c.result("merge.set", "key" => "destination", "value" => out1)
+  c.result("merge.run")
+  outcome1 = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome1["status"] == "ok", "single mux failed: #{outcome1.inspect}")
+  extracted1, st1 = Open3.capture2(MKVEXTRACT, out1, "chapters")
+  expect(st1.success?, "mkvextract chapters failed")
+  doc1 = REXML::Document.new(extracted1)
+  editions1 = doc1.elements.to_a("//EditionEntry")
+  atoms1 = doc1.elements.to_a("//ChapterAtom")
+  nested1 = doc1.elements.to_a("//ChapterAtom/ChapterAtom")
+  expect(editions1.size == 1 && atoms1.size == 8 && nested1.size == 6,
+         "expected 1 edition, 8 atoms, 6 nested; got #{editions1.size}/#{atoms1.size}/#{nested1.size}")
+  expect(extracted1.force_encoding("UTF-8").include?("Ouvertüre"), "expected Ouvertüre title preserved:\n#{extracted1}")
+
+  # 2. Toggle embedded back ON -> mux extracts 2 editions / 16 atoms.
+  c.result("merge.setCopy", "track" => emb["id"], "copy" => true)
+  out2 = File.join(tmp_dir, "both.mkv")
+  c.result("merge.set", "key" => "destination", "value" => out2)
+  c.result("merge.run")
+  outcome2 = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome2["status"] == "ok", "both mux failed: #{outcome2.inspect}")
+  extracted2, st2 = Open3.capture2(MKVEXTRACT, out2, "chapters")
+  expect(st2.success?, "mkvextract both chapters failed")
+  doc2 = REXML::Document.new(extracted2)
+  expect(doc2.elements.to_a("//EditionEntry").size == 2 && doc2.elements.to_a("//ChapterAtom").size == 16,
+         "expected 2 editions / 16 atoms when embedded re-enabled")
+
+  # 3. Adding second source onto active standalone chapters keeps its embedded chapters selected + notice.
+  c.result("merge.setCopy", "track" => emb["id"], "copy" => false)
+  added_src2 = c.result("merge.addFiles", "paths" => [ src2_mkv ])
+  src2_id = added_src2["files"].last["id"]
+  emb2 = added_src2["tracks"].find { |t| t["file"] == src2_id && t["type"] == "chapters" }
+  expect(emb2 && emb2["copy"] == true, "expected second source embedded chapters kept selected: #{emb2.inspect}")
+  expect(added_src2["notices"] && added_src2["notices"].any? { |n| n.include?("second_chap.mkv") },
+         "expected added embedded chapters notice: #{added_src2.inspect}")
+
+  # Closing unrelated source preserves standalone chapters; closing last source clears them (undoable).
+  after_close_second = c.result("merge.removeFiles", "files" => [ src2_id ])
+  expect(after_close_second["tracks"].any? { |t| t["id"] == "chapters" }, "closing unrelated source must keep standalone chapters")
+
+  # 4. Parked embedded override guards and ownership transitions.
+  c.result("merge.new", "paths" => [ src_mkv ])
+  emb_fresh = c.result("merge.state")["tracks"].find { |t| t["type"] == "chapters" }
+  parked_path = File.join(tmp_dir, "parked_ex1.xml")
+  FileUtils.cp(ex1, parked_path)
+  c.result("merge.replaceMetadata", "track" => emb_fresh["id"], "path" => parked_path)
+  displaced = c.result("merge.addFiles", "paths" => [ ex2 ])
+  emb_parked = displaced["tracks"].find { |t| t["id"] == emb_fresh["id"] }
+  expect(emb_parked && emb_parked["overridden"] && emb_parked["copy"] == false,
+         "expected parked edited embedded chapters: #{emb_parked.inspect}")
+  expect(displaced["tracks"].any? { |t| t["id"] == "chapters" }, "expected standalone chapters row after displacing edited embedded row")
+
+  # Guards while standalone chapters active:
+  expect(c.call("merge.replaceMetadata", "track" => emb_fresh["id"], "path" => parked_path)["error"]["code"] == -32602,
+         "expected non-empty replaceMetadata on parked embedded row to fail")
+  expect(c.call("merge.setCopy", "track" => emb_fresh["id"], "copy" => true)["error"]["code"] == -32602,
+         "expected setCopy(true) on parked embedded row to fail")
+  expect(c.call("merge.editTracks", "edits" => [ { "track" => emb_fresh["id"], "copy" => true } ])["error"]["code"] == -32602,
+         "expected editTracks copy=true on parked embedded row to fail")
+  expect(c.call("merge.setCopy", "track" => "chapters", "copy" => false)["error"]["code"] == -32602,
+         "expected setCopy(false) on standalone chapters to fail")
+  expect(c.call("merge.editTracks", "edits" => [ { "track" => "chapters", "copy" => false } ])["error"]["code"] == -32602,
+         "expected editTracks on standalone chapters to fail")
+
+  # Remove standalone chapters via empty replaceMetadata, reactivate parked row cleanly.
+  removed_chap = c.result("merge.replaceMetadata", "track" => "chapters", "path" => "")
+  expect(removed_chap["tracks"].none? { |t| t["id"] == "chapters" }, "expected standalone chapters removed")
+  reactivated = c.result("merge.setCopy", "track" => emb_fresh["id"], "copy" => true)["state"]
+  emb_back = reactivated["tracks"].find { |t| t["id"] == emb_fresh["id"] }
+  expect(emb_back && emb_back["overridden"] && emb_back["copy"] == true && reactivated["tracks"].none? { |t| t["id"] == "chapters" },
+         "expected parked edit reactivated under its original row: #{reactivated.inspect}")
+
+  # Importing the same path held by a displaced parked row must not let the parked row hijack standalone ownership.
+  c.result("merge.replaceMetadata", "track" => emb_fresh["id"], "path" => parked_path)
+  c.result("merge.addFiles", "paths" => [ ex2 ])
+  reimported_parked = c.result("merge.addFiles", "paths" => [ parked_path ])
+  expect(reimported_parked["tracks"].any? { |t| t["id"] == "chapters" && t["path"] == File.expand_path(parked_path) },
+         "expected standalone row for imported parked_path: #{reimported_parked.inspect}")
+  noop_again = c.result("merge.addFiles", "paths" => [ parked_path ])
+  expect(noop_again["notices"] && noop_again["notices"].any? { |n| n.include?("already active") },
+         "expected already active notice: #{noop_again.inspect}")
+
+  # Closing the last source file clears standalone chapters, and undo restores both.
+  f0_id = c.result("merge.state")["files"].first["id"]
+  empty_after_close = c.result("merge.removeFiles", "files" => [ f0_id ])
+  expect(empty_after_close["files"].empty? && empty_after_close["tracks"].empty?,
+         "closing last file must clear standalone chapters: #{empty_after_close.inspect}")
+  restored_last = c.result("merge.undo")
+  expect(restored_last["files"].size == 1 && restored_last["tracks"].any? { |t| t["id"] == "chapters" },
+         "undo after closing last file must restore file and standalone chapters: #{restored_last.inspect}")
+end
+
+scenario "standalone chapter edits persist across save and queued CWD, unreadable files refuse mux, and WebM warns" do |c, tmp_dir|
+  ex1 = File.join(ROOT_DIR, "examples", "example-chapters-1.xml")
+  ex2 = File.join(ROOT_DIR, "examples", "example-chapters-2.xml")
+  wav = write_wav(File.join(tmp_dir, "clip.wav"), 48_000)
+
+  # 1. Untouched external import keeps original path on persistMetadata=true save.
+  c.result("merge.new", "paths" => [ wav, ex2 ])
+  untouched_proj = File.join(tmp_dir, "untouched.mtxcfg")
+  c.result("merge.save", "path" => untouched_proj, "persistMetadata" => true)
+  reopened_untouched = c.result("merge.open", "path" => untouched_proj)
+  chap_untouched = reopened_untouched["tracks"].find { |t| t["id"] == "chapters" }
+  expect(chap_untouched && chap_untouched["path"] == File.expand_path(ex2),
+         "untouched external chapters must keep original path: #{chap_untouched.inspect}")
+
+  # 2. Scratch-edited standalone chapters copy into persistMetadata asset dir and survive deleting scratch.
+  scratch_edit = File.join(tmp_dir, "scratch_chapters", "edited.xml")
+  FileUtils.mkdir_p(File.dirname(scratch_edit))
+  edited_bytes = File.read(ex2, encoding: "BINARY").sub("erster Akt".b, "Edited Act".b)
+  File.binwrite(scratch_edit, edited_bytes)
+  c.result("merge.replaceMetadata", "track" => "chapters", "path" => scratch_edit)
+  saved_proj = File.join(tmp_dir, "persisted.mtxcfg")
+  c.result("merge.save", "path" => saved_proj, "persistMetadata" => true)
+  FileUtils.rm_rf(File.dirname(scratch_edit))
+
+  reopened = c.result("merge.open", "path" => saved_proj)
+  chap_saved = reopened["tracks"].find { |t| t["id"] == "chapters" }
+  expect(chap_saved && chap_saved["entries"] == 2 && File.file?(chap_saved["path"]),
+         "expected persisted standalone chapters after scratch cleanup: #{chap_saved.inspect}")
+  expect(File.read(chap_saved["path"], encoding: "BINARY").include?("Edited Act".b), "expected Edited Act in persisted XML")
+
+  # 3. Queued job with scratch-edited standalone chapters runs from another CWD after deleting scratch.
+  dir_a = File.join(tmp_dir, "job_a")
+  dir_b = File.join(tmp_dir, "job_b")
+  state_dir = File.join(tmp_dir, "job_state")
+  FileUtils.mkdir_p([ dir_a, dir_b, state_dir ])
+  env = { "MKVTOOLNIX_GUI_STATE_DIR" => state_dir, "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(state_dir, "prefs.ini") }
+  wav_a = write_wav(File.join(dir_a, "audio.wav"), 48_000)
+  q_edit = File.join(tmp_dir, "queue_scratch", "edited_q.xml")
+  FileUtils.mkdir_p(File.dirname(q_edit))
+  File.binwrite(q_edit, edited_bytes)
+  client_a = start_client(dir_a, env)
+  begin
+    client_a.result("merge.new", "paths" => [ wav_a, ex2 ])
+    client_a.result("merge.replaceMetadata", "track" => "chapters", "path" => q_edit)
+    client_a.result("merge.set", "key" => "destination", "value" => File.join(dir_a, "queued.mkv"))
+    job = client_a.result("jobs.add", "description" => "edited standalone chapters", "startNow" => true)
+    expect(job["uuid"], "expected job uuid")
+  ensure
+    client_a.close
+  end
+  FileUtils.rm_rf(File.dirname(q_edit))
+  client_b = start_client(dir_b, env)
+  begin
+    ran = client_b.result("jobs.runPending")
+    expect(ran["ran"] == 1, "expected 1 queued job to run: #{ran.inspect}")
+    listed = client_b.result("jobs.list")["jobs"]
+    expect(listed.first && listed.first["status"] == "ok", "expected ok queued mux: #{listed.inspect}")
+  ensure
+    client_b.close
+  end
+  extracted_q, st_q = Open3.capture2(MKVEXTRACT, File.join(dir_a, "queued.mkv"), "chapters")
+  expect(st_q.success? && extracted_q.include?("Edited Act"), "expected Edited Act in queued output:\n#{extracted_q}")
+
+  # 4. Deleted external chapters file sets metadataUnread without entries and refuses merge.run preflight.
+  vanishing = File.join(tmp_dir, "vanishing.xml")
+  FileUtils.cp(ex1, vanishing)
+  c.result("merge.new", "paths" => [ wav, vanishing ])
+  File.delete(vanishing)
+  unread_state = c.result("merge.state")
+  bad_chap = unread_state["tracks"].find { |t| t["id"] == "chapters" }
+  expect(bad_chap && !bad_chap.key?("entries") && bad_chap["metadataUnread"].to_s.include?("vanishing.xml"),
+         "expected metadataUnread without entries on missing external chapters: #{bad_chap.inspect}")
+  err_run = c.call("merge.run")["error"]
+  expect(err_run && err_run["code"] == -32002 && err_run["message"].include?("vanishing.xml"),
+         "expected merge.run preflight refusal for missing external chapters: #{err_run.inspect}")
+
+  # 5. WebM mode warns when chapter attributes will be dropped (and verifies actual WebM mux if ffmpeg exists).
+  c.result("merge.new", "paths" => [ wav ])
+  c.result("merge.set", "key" => "webm", "value" => true)
+  webm_added = c.result("merge.addFiles", "paths" => [ ex1 ])
+  expect(webm_added["notices"] && webm_added["notices"].any? { |n| n.include?("WebM") && n.include?("attributes") },
+         "expected WebM chapter attribute-loss warning: #{webm_added.inspect}")
+
+  if system("which ffmpeg > /dev/null 2>&1")
+    opus_webm = File.join(tmp_dir, "opus.webm")
+    if system("ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "0.5", "-c:a", "libopus", opus_webm, out: File::NULL, err: File::NULL)
+      c.result("merge.new", "paths" => [ opus_webm, ex1 ])
+      webm_out = File.join(tmp_dir, "out_chapters.webm")
+      c.result("merge.set", "key" => "destination", "value" => webm_out)
+      c.result("merge.run")
+      webm_outcome = c.wait_for_notification("merge.finished")["params"]
+      expect(webm_outcome["status"] == "ok", "WebM mux with chapters failed: #{webm_outcome.inspect}")
+      webm_ch, st_w = Open3.capture2(MKVEXTRACT, webm_out, "chapters")
+      expect(st_w.success?, "mkvextract from WebM failed")
+      expect(REXML::Document.new(webm_ch).elements.to_a("//ChapterAtom").size == 5, "expected 5 atoms in WebM output")
+    end
+  end
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

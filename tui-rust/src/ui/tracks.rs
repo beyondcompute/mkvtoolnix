@@ -214,16 +214,20 @@ fn row_for<'a>(
             cell_style = view.theme.excluded_cell(cell_style, cursor_state);
         }
 
-        let changed = match column {
-            Column::Tags => view
-                .state
-                .tags_row_for(track)
-                .is_some_and(Track::is_overridden),
-            Column::Detail => track.is_overridden() && track.kind != "tags",
-            _ => false,
-        };
-        if changed {
-            cell_style = view.theme.changed_value(cell_style, cursor_state);
+        if *column == Column::Detail && track.is_chapters() && track.metadata_unread().is_some() {
+            cell_style = view.theme.alert_mark(cursor_state);
+        } else {
+            let changed = match column {
+                Column::Tags => view
+                    .state
+                    .tags_row_for(track)
+                    .is_some_and(Track::is_overridden),
+                Column::Detail => track.is_overridden() && track.kind != "tags",
+                _ => false,
+            };
+            if changed {
+                cell_style = view.theme.changed_value(cell_style, cursor_state);
+            }
         }
 
         // Apply `cursor_cell` after `DIM` so `cursor_cell` can clear `DIM` before reversing.
@@ -264,7 +268,9 @@ fn row_for<'a>(
         }
 
         if let Some((next, _)) = shown.get(position + 1) {
-            if *column == Column::Glyph && track.is_external_attachment() {
+            if *column == Column::Glyph
+                && (track.is_external_attachment() || track.is_external_chapters())
+            {
                 let style = if held || cursor_state != CursorState::None {
                     row
                 } else {

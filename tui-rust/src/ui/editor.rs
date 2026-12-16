@@ -346,7 +346,7 @@ pub fn lines_for(
                 fact(&mut lines, "Codec", &track.codec_display());
             }
 
-            if let Some(path) = track.attachment_path() {
+            if let Some(path) = track.attachment_path().or_else(|| track.chapters_path()) {
                 fact(&mut lines, "File", path);
             } else if state.files.len() > 1
                 && let Some(file) = state.source_of(track)
@@ -371,6 +371,12 @@ pub fn lines_for(
                         &super::elide_middle(replacement, room),
                     );
                 }
+            }
+
+            if track.is_chapters()
+                && let Some(reason) = track.metadata_unread()
+            {
+                fact(&mut lines, "Error", reason);
             }
 
             for (label, value) in track.facts() {
@@ -403,7 +409,7 @@ pub fn lines_for(
                 .collect();
             options.sort_by_key(|property| order(&property.key));
 
-            if !options.is_empty() {
+            if !options.is_empty() && !track.is_external_chapters() {
                 section(&mut lines, &mut headings, "Options");
                 let option_label = (body.width as usize).saturating_sub(8).min(18);
                 let option_value = (body.width as usize).saturating_sub(option_label);

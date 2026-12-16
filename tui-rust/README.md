@@ -9,7 +9,7 @@ mkvtui [files…]   # or `just tui [files…]` from a checkout
 The bottom bar always shows the keys active for the current focus.
 
 #### Core workflow:
-1. **`o`** — open files, folders or `.mtxcfg` projects (`Space` marks multiple).
+1. **`o`** — open files, folders, chapter XMLs or `.mtxcfg` projects (`Space` marks multiple; one chapter XML per project).
 2. **Arrows** / **`Tab`** / **`f` `t` `p` `d`** — move across panes (`Files`,
    `Tracks`, `Properties`, destination).
 3. **`Space`** — toggle (include/exclude a track or attachment);
@@ -41,11 +41,13 @@ to live output). Mouse clicks, row drags and scrollbars work throughout.
   `<source>.<lang>.<ext>` (**Extract** or **Extract & add**). Press `e` while
   running to stop.
 - **External editor & clearing (`x`, `Ctrl+X`, `Ctrl+U`):** `x` edits the
-  selected track, chapters row (flat chapter list noting nested/hidden status)
-  or tags row (editable Matroska XML, generated statistics omitted) in
-  `$EDITOR`; `Ctrl+X` edits the focused column across tracks in one batch.
-  `Ctrl+U` clears a cell or option, closes a file (in `Files`), removes an
-  added attachment or restores embedded chapters, tags or attachment names
+  selected track, chapters row (preserving XML for standalone chapter files, or
+  a flat chapter list noting nested/hidden status for embedded chapters) or tags
+  row (editable Matroska XML, generated statistics omitted) in `$EDITOR`;
+  `Ctrl+X` edits the focused column across tracks in one batch. `Ctrl+U` clears
+  a cell or option, closes a file (in `Files`), removes an added attachment or
+  standalone chapters row (without deleting the file on disk) or restores
+  embedded chapters, tags or attachment names
   ([metadata contract](../doc/frontend-decoupling/protocol.md#files-and-tracks)).
 - **Attachments and cover art (`Ctrl+O`, `c`, `v`):** `Ctrl+O` attaches any
   file from disk (`@+` added, `@` embedded); `o` also marks common fonts,
@@ -83,7 +85,7 @@ to live output). Mouse clicks, row drags and scrollbars work throughout.
 | `↳` | Track appended to the track above rather than muxed beside it |
 | Gray cell | Editable cell |
 | `²` / `³` / `⁺` | Source file index (`²` second, `³` third, `⁺` tenth+; first unmarked) |
-| `+` | Before filename: appended to the file above (`Ctrl+A` toggles) |
+| `+` | Before filename: appended to the file above (`Ctrl+A` toggles); after `@` or `§`: added attachment or external chapters |
 | `▸` | Before filename: source file of the selected track (multi-file projects) |
 | `↕` / `↑` / `↓` / `×` | Dragged row (`↑`/`↓` autoscrolling near edge, `×` blocked) |
 | `⣾` | Beside filename: background size scan in progress |

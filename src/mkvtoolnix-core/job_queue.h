@@ -81,7 +81,8 @@ public:
 
   // Saves a new job. startNow chooses between the two pending states,
   // which is the GUI's "add to queue" versus "start muxing".
-  QueuedJobPtr add(Merge::MuxConfigPtr const &config, QString const &description, bool startNow);
+  QueuedJobPtr add(Merge::MuxConfigPtr const &config, QString const &description, bool startNow,
+                   QSet<QString> const &extraManagedPaths = {});
 
   bool remove(QUuid const &uuid);
 

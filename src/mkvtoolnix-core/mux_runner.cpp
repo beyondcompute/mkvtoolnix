@@ -12,6 +12,7 @@
 #include <QRegularExpression>
 
 #include "common/qt.h"
+#include "mkvtoolnix-core/chapters_xml.h"
 #include "mkvtoolnix-core/file_extent.h"
 #include "mkvtoolnix-core/mux_runner.h"
 #include "mkvtoolnix-core/tab_policy.h"
@@ -144,6 +145,11 @@ inspectMuxInputs(Merge::MuxConfig const &config) {
     else if (extent.isIncomplete())
       incompleteMessages << describeIncompleteInput({file.m_fileName, extent});
   });
+
+  if (!config.m_chapters.trimmed().isEmpty()) {
+    if (auto checked = validateChaptersFile(config.m_chapters); !checked.ok)
+      missingMessages << checked.error;
+  }
 
   if (!incompleteMessages.isEmpty())
     incompleteMessages << QY("Confirm recovery of incomplete inputs before starting the mux.");

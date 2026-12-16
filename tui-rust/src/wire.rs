@@ -102,6 +102,29 @@ fn decode_state(value: serde_json::Value) -> Result<State, CallError> {
     state_from_wire(value).map_err(CallError::Protocol)
 }
 
+#[derive(Debug, Deserialize)]
+pub struct AddedState {
+    pub state: State,
+    #[serde(default)]
+    pub notices: Vec<String>,
+}
+
+fn decode_added_state(value: serde_json::Value) -> Result<AddedState, CallError> {
+    let notices = value
+        .get("notices")
+        .and_then(serde_json::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let state = decode_state(value)?;
+    Ok(AddedState { state, notices })
+}
+
 fn state_from_wire(value: serde_json::Value) -> Result<State, String> {
     let object = value.as_object().ok_or("merge state must be an object")?;
     for field in ["global", "files", "tracks", "measuring", "muxing", "undo", "redo"] {
@@ -680,11 +703,11 @@ methods! {
     Hello           => "core.hello",         Greeting;
     Shutdown        => "core.shutdown",      Acknowledged;
     WholeState      => "merge.state",        State, decode_state;
-    AddFiles        => "merge.addFiles",     State, decode_state;
+    AddFiles        => "merge.addFiles",     AddedState, decode_added_state;
     AddAttachments    => "merge.addAttachments",    State, decode_state;
     RemoveAttachments => "merge.removeAttachments", State, decode_state;
     InstallEncodedTrack<'_> => "merge.installEncodedTrack", StateReply<Replacement>;
-    NewConfig       => "merge.new",           State, decode_state;
+    NewConfig       => "merge.new",           AddedState, decode_added_state;
     AppendFiles     => "merge.appendFiles",  State, decode_state;
     AppendOpenFiles => "merge.appendFiles",  State, decode_state;
     UnappendFiles   => "merge.unappendFiles", State, decode_state;
@@ -755,7 +778,7 @@ mod tests {
         let mut missing = reply.clone();
         missing.as_object_mut().unwrap().remove("muxing");
         for result in [
-            AddFiles::decode_reply(missing.clone()),
+            AddFiles::decode_reply(missing.clone()).map(|r| r.state),
             MoveFiles::decode_reply(missing.clone()).map(|r| r.state),
             InstallEncodedTrack::decode_reply(serde_json::json!({"track": "t1", "state": missing.clone()}))
                 .map(|r| r.state),

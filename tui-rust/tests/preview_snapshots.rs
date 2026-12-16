@@ -4002,3 +4002,81 @@ fn ok_notice_uses_mint_banner_distinct_from_warning_notice() {
         );
     }
 }
+
+#[test]
+fn standalone_and_unreadable_chapters_and_open_inline_errors_render_cleanly() {
+    use mkvtui::app::{Action, App, Direction};
+
+    // 1. Standalone external chapters row shows `§+`, entries count, filename, `File` fact, and no `Options`.
+    let valid_json = r#"{
+        "files": [{"id": "f0", "fileName": "/dir/movie.mkv"}],
+        "tracks": [
+            {"id": "t0", "type": "video", "copy": true, "file": "f0"},
+            {
+                "id": "chapters",
+                "type": "chapters",
+                "copy": true,
+                "entries": 8,
+                "path": "/dir/ch2.xml",
+                "name": "ch2.xml",
+                "properties": {}
+            }
+        ]
+    }"#;
+    let state: mkvtui::model::State = serde_json::from_str(valid_json).expect("valid state");
+    let mut app_valid = App::new(state.clone());
+    app_valid.act(Action::MoveCursor(Direction::Down));
+    let rendered = Preview::from_app(app_valid).render(130, 24);
+    let text = rendered.lines().join("\n");
+    assert!(
+        text.contains("§+") && text.contains("chapters") && text.contains("8 entries") && text.contains("ch2.xml"),
+        "expected standalone chapters row badges and name in:\n{text}"
+    );
+    assert!(
+        text.contains("File") && text.contains("/dir/ch2.xml") && !text.contains("Options"),
+        "expected File fact and omitted Options for standalone chapters in:\n{text}"
+    );
+
+    // 2. Unreadable standalone chapters row renders `unreadable` with alert style and `Error` in Details.
+    let bad_json = r#"{
+        "files": [{"id": "f0", "fileName": "/dir/movie.mkv"}],
+        "tracks": [
+            {
+                "id": "chapters",
+                "type": "chapters",
+                "copy": true,
+                "path": "/dir/missing.xml",
+                "name": "missing.xml",
+                "metadataUnread": "no such file",
+                "properties": {}
+            }
+        ]
+    }"#;
+    let bad_state: mkvtui::model::State = serde_json::from_str(bad_json).expect("bad state");
+    let theme = Theme::dark();
+    let bad_rendered = Preview::new(bad_state).theme(theme).render(130, 24);
+    let bad_lines = bad_rendered.lines();
+    let row_y = find_row(&bad_lines, "unreadable") as u16;
+    let cell_x = column_of(&bad_lines[row_y as usize], "unreadable").expect("unreadable cell") as u16;
+    let base = ratatui::buffer::Cell::EMPTY.style();
+    assert_eq!(
+        bad_rendered.buffer[(cell_x, row_y)].style(),
+        base.patch(theme.alert_mark(mkvtui::theme::CursorState::Focused)),
+        "expected alert style on unreadable detail cell"
+    );
+    let bad_text = bad_lines.join("\n");
+    assert!(
+        bad_text.contains("Error") && bad_text.contains("no such file"),
+        "expected Error detail in inspector:\n{bad_text}"
+    );
+
+    // 3. Open dialog renders inline error from fail_opening while keeping marks visible.
+    let mut app = App::new(state);
+    app.act(Action::Open);
+    app.fail_opening("Only one external chapter file is allowed");
+    let open_text = Preview::from_app(app).render(100, 24).lines().join("\n");
+    assert!(
+        open_text.contains("Only one external chapter file is allowed"),
+        "expected inline open error in modal:\n{open_text}"
+    );
+}

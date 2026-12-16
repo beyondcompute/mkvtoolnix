@@ -37,8 +37,9 @@
 #include "common/version.h"
 #include "common/xml/ebml_tags_converter.h"
 #include "mkvtoolnix-core/attachments.h"
-#include "mkvtoolnix-core/cover_art.h"
 #include "mkvtoolnix-core/chapters.h"
+#include "mkvtoolnix-core/chapters_xml.h"
+#include "mkvtoolnix-core/cover_art.h"
 #include "mkvtoolnix-core/destination.h"
 #include "mkvtoolnix-core/file_extent.h"
 #include "mkvtoolnix-core/drop_rules.h"
@@ -254,6 +255,80 @@ metadataReplacementActive(Merge::MuxConfig const &config,
   return !replacement.isEmpty()
       && !row.m_muxThis
       && sameMetadataPath(metadataReplacementTarget(config, row), replacement);
+}
+
+bool
+hasActiveChaptersOwner(Merge::MuxConfig const &config) {
+  auto ownsFile = [&config](Merge::SourceFile const &file) {
+    return std::any_of(file.m_tracks.begin(), file.m_tracks.end(), [&config](auto const &track) {
+      return track->isChapters() && metadataReplacementActive(config, *track);
+    });
+  };
+  for (auto const &file : config.m_files) {
+    if (ownsFile(*file))
+      return true;
+    for (auto const &appended : file->m_appendedFiles)
+      if (ownsFile(*appended))
+        return true;
+    for (auto const &part : file->m_additionalParts)
+      if (ownsFile(*part))
+        return true;
+  }
+  return false;
+}
+
+bool
+hasStandaloneChapters(Merge::MuxConfig const &config) {
+  return !config.m_chapters.trimmed().isEmpty() && !hasActiveChaptersOwner(config);
+}
+
+bool
+hasCompetingChaptersOption(Merge::MuxConfig const &config) {
+  for (auto const &token : Merge::activeAdditionalOptionTokens(config))
+    if ((token == Q("--chapters")) || token.startsWith(Q("--chapters=")))
+      return true;
+  return false;
+}
+
+struct PreparedOpenInputs {
+  QStringList mediaPaths;
+  QString chapterPath;
+  bool webmLosesChapterAttributes{};
+};
+
+std::optional<PreparedOpenInputs>
+classifyOpenInputs(QStringList const &paths,
+                   bool classifyXml,
+                   QString &error) {
+  PreparedOpenInputs prepared;
+  QStringList chapterPaths;
+
+  for (auto const &path : paths) {
+    if (classifyXml && hasXmlExtension(path)) {
+      auto classified = classifyOpenXml(path);
+      if ((classified.role == XmlRole::Invalid) || (classified.role == XmlRole::Unsupported)) {
+        error = classified.error;
+        return {};
+      }
+      if (classified.role == XmlRole::Chapters) {
+        chapterPaths << path;
+        prepared.webmLosesChapterAttributes = classified.webmLosesAttributes;
+        continue;
+      }
+    }
+    prepared.mediaPaths << path;
+  }
+
+  if (chapterPaths.size() > 1) {
+    error = Q("Only one external chapter file is allowed. Unmark one to continue: %1")
+              .arg(chapterPaths.join(Q(", ")));
+    return {};
+  }
+
+  if (!chapterPaths.isEmpty())
+    prepared.chapterPath = QFileInfo{chapterPaths.first()}.absoluteFilePath();
+
+  return prepared;
 }
 
 std::optional<uint64_t>
@@ -606,6 +681,23 @@ stateObject(Session const &session,
       tracks << describeTrack(session, *appended);
   }
 
+  if (hasStandaloneChapters(config)) {
+    QJsonObject chap;
+    chap[Q("id")]         = Q("chapters");
+    chap[Q("type")]       = Q("chapters");
+    chap[Q("copy")]       = true;
+    chap[Q("path")]       = config.m_chapters;
+    chap[Q("name")]       = QFileInfo{config.m_chapters}.fileName();
+    chap[Q("properties")] = QJsonObject{};
+
+    if (auto checked = validateChaptersFile(config.m_chapters); checked.ok)
+      chap[Q("entries")] = static_cast<qint64>(checked.atomCount);
+    else
+      chap[Q("metadataUnread")] = checked.error;
+
+    tracks << chap;
+  }
+
   // The files carried inside the source files -- fonts for a subtitle track, cover
   // art -- which are not in `m_tracks` and so were in no list a front-end could
   // read. They have ids like every other row (refreshIds mints them), they take
@@ -741,6 +833,98 @@ effectiveCopy(Merge::MuxConfig const &config,
 void
 refreshDestination(Merge::MuxConfig &config) {
   applyDestination(config, computeDestination(config, config.m_destination, false, DestinationEnv::defaults()));
+}
+
+void
+applyImportedChapters(Merge::MuxConfig &config,
+                      QString const &chapterPath,
+                      bool webmLosesAttributes,
+                      QJsonArray &notices) {
+  auto hadPrevious = !config.m_chapters.trimmed().isEmpty();
+  auto prevName    = QFileInfo{config.m_chapters}.fileName();
+  auto nextName    = QFileInfo{chapterPath}.fileName();
+
+  QStringList deselectedSources;
+  auto deselectFileChapters = [&deselectedSources, &chapterPath](Merge::SourceFile const &file) {
+    for (auto const &track : file.m_tracks) {
+      if (!track->isChapters())
+        continue;
+      if (!track->m_tags.isEmpty() && sameMetadataPath(track->m_tags, chapterPath))
+        track->m_tags.clear();
+      if (track->m_muxThis) {
+        setMuxThis(*track, false);
+        auto name = QFileInfo{file.m_fileName}.fileName();
+        if (!deselectedSources.contains(name))
+          deselectedSources << name;
+      }
+    }
+  };
+  for (auto const &file : config.m_files) {
+    deselectFileChapters(*file);
+    for (auto const &appended : file->m_appendedFiles)
+      deselectFileChapters(*appended);
+    for (auto const &part : file->m_additionalParts)
+      deselectFileChapters(*part);
+  }
+
+  config.m_chapters = chapterPath;
+  if (!deselectedSources.isEmpty())
+    refreshDestination(config);
+
+  if (hadPrevious && !deselectedSources.isEmpty())
+    notices << Q("replaced %1 with %2 — deselected embedded chapters from %3 (Space to include both, u to undo)")
+                 .arg(prevName, nextName, deselectedSources.join(Q(", ")));
+  else if (hadPrevious)
+    notices << Q("replaced %1 with %2").arg(prevName, nextName);
+  else if (!deselectedSources.isEmpty())
+    notices << Q("imported %1 — deselected embedded chapters from %2 (Space to include both, u to undo)")
+                 .arg(nextName, deselectedSources.join(Q(", ")));
+  else
+    notices << Q("imported chapters from %1").arg(nextName);
+
+  if (effectiveWebmMode(config) && webmLosesAttributes)
+    notices << Q("WebM drops unsupported chapter attributes (such as hidden flags or skip types) on mux");
+}
+
+void
+noteAddedEmbeddedChapters(Merge::MuxConfig const &config,
+                          QVector<Merge::SourceFilePtr> const &added,
+                          QJsonArray &notices) {
+  if (!hasStandaloneChapters(config) || added.isEmpty())
+    return;
+
+  QStringList sourcesWithChapters;
+  auto inspect = [&sourcesWithChapters](Merge::SourceFile const &file) {
+    if (std::any_of(file.m_tracks.begin(), file.m_tracks.end(),
+                    [](auto const &track) { return track->isChapters() && track->m_muxThis; })) {
+      auto name = QFileInfo{file.m_fileName}.fileName();
+      if (!sourcesWithChapters.contains(name))
+        sourcesWithChapters << name;
+    }
+  };
+  for (auto const &file : added) {
+    inspect(*file);
+    for (auto const &appended : file->m_appendedFiles)
+      inspect(*appended);
+  }
+
+  if (!sourcesWithChapters.isEmpty())
+    notices << Q("%1 also has embedded chapters alongside %2 — Space on a chapters row to exclude")
+                 .arg(sourcesWithChapters.join(Q(", ")), QFileInfo{config.m_chapters}.fileName());
+}
+
+void
+deselectAllTracks(QVector<Merge::SourceFilePtr> const &files) {
+  std::function<void(Merge::SourceFile const &)> clearFile = [&](Merge::SourceFile const &file) {
+    for (auto const &track : file.m_tracks)
+      setMuxThis(*track, false);
+    for (auto const &attached : file.m_attachedFiles)
+      setMuxThis(*attached, false);
+    for (auto const &appended : file.m_appendedFiles)
+      clearFile(*appended);
+  };
+  for (auto const &file : files)
+    clearFile(*file);
 }
 
 bool
@@ -1113,7 +1297,15 @@ Server::dispatch(Rpc::Request const &request) {
     // The same thing merge.open means, by the same mechanism: a starting point
     // is whatever the stack was cleared over.
     QString error;
-    auto identified = identifyAll(command->paths, error);
+    auto prepared = classifyOpenInputs(command->paths, true, error);
+    if (!prepared)
+      return DispatchResult::error(RpcError::InvalidParams, error);
+
+    if (!prepared->chapterPath.isEmpty() && prepared->mediaPaths.isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams,
+                                   Q("Mark a media file too — chapters need an open project."));
+
+    auto identified = identifyAll(prepared->mediaPaths, error);
 
     // Before the reset, so a mistyped path costs nothing. The configuration that
     // is open outlives a merge.new that could not be carried out, exactly as it
@@ -1128,8 +1320,16 @@ Server::dispatch(Rpc::Request const &request) {
     if (!identified->isEmpty())
       openFiles(*m_session.config, *identified);
 
+    QJsonArray notices;
+    if (!prepared->chapterPath.isEmpty())
+      applyImportedChapters(*m_session.config, prepared->chapterPath,
+                            prepared->webmLosesChapterAttributes, notices);
+
     m_session.refreshIds();
-    return DispatchResult::ok(stateObject(m_session, true));
+    auto state = stateObject(m_session, true);
+    if (!notices.isEmpty())
+      state[Q("notices")] = notices;
+    return DispatchResult::ok(state);
   }
 
   if (auto const *command = std::get_if<Rpc::Open>(&request)) {
@@ -1176,10 +1376,12 @@ Server::dispatch(Rpc::Request const &request) {
 
     try {
       auto scratchDir = m_session.scratchTagsDirPath();
+      auto const &chaptersEdits = m_session.standaloneChaptersEdits();
       if (command->persistMetadata || !scratchDir.isEmpty()) {
         saveWithMetadata(m_session.config, path, [&path](auto const &snapshot) {
           snapshot->save(path);
-        }, command->persistMetadata ? QString{} : scratchDir);
+        }, command->persistMetadata ? QString{} : scratchDir,
+           command->persistMetadata ? chaptersEdits : QSet<QString>{});
         m_session.config->m_configFileName = path;
       } else
         m_session.config->save(path);
@@ -1439,7 +1641,19 @@ Server::dispatch(Rpc::Request const &request) {
     // is what lets a redo put back the same objects, with the ids and the ticks
     // they had, instead of reading them off the disk a second time.
     auto before = Snapshot::of(*m_session.config);
-    auto const &paths = command->paths;
+    QString error;
+    auto prepared = classifyOpenInputs(command->paths, command->select, error);
+    if (!prepared)
+      return DispatchResult::error(RpcError::InvalidParams, error);
+
+    if (!prepared->chapterPath.isEmpty()) {
+      if (m_session.config->m_files.isEmpty() && prepared->mediaPaths.isEmpty())
+        return DispatchResult::error(RpcError::InvalidParams,
+                                     Q("Mark a media file too — chapters need an open project."));
+      if (hasCompetingChaptersOption(*m_session.config))
+        return DispatchResult::error(RpcError::InvalidParams,
+                                     Q("Active additional options already pass --chapters; clear it before importing a chapters file."));
+    }
 
     QList<Merge::AttachmentPtr> additions;
     if (!command->attachments.isEmpty()) {
@@ -1457,36 +1671,48 @@ Server::dispatch(Rpc::Request const &request) {
       }
     }
 
-    QString error;
-    auto identified = identifyAll(paths, error);
+    auto identified = identifyAll(prepared->mediaPaths, error);
 
     if (!identified)
       return DispatchResult::error(RpcError::IdentifyFailed, error);
 
-    openFiles(*m_session.config, *identified);
-    if (!command->select) {
-      std::function<void(Merge::SourceFile const &)> deselectTracks = [&](auto const &file) {
-        for (auto const &track : file.m_tracks)
-          setMuxThis(*track, false);
-        for (auto const &attached : file.m_attachedFiles)
-          setMuxThis(*attached, false);
-        for (auto const &appended : file.m_appendedFiles)
-          deselectTracks(*appended);
-      };
-      for (auto const &file : *identified)
-        deselectTracks(*file);
-      refreshDestination(*m_session.config);
+    if (identified->isEmpty() && additions.isEmpty() && !prepared->chapterPath.isEmpty()
+        && !m_session.config->m_chapters.trimmed().isEmpty()
+        && sameMetadataPath(m_session.config->m_chapters, prepared->chapterPath)) {
+      auto state = stateObject(m_session, true);
+      state[Q("notices")] = QJsonArray{Q("%1 is already active").arg(QFileInfo{prepared->chapterPath}.fileName())};
+      return DispatchResult::ok(state);
+    }
+
+    if (!identified->isEmpty()) {
+      openFiles(*m_session.config, *identified);
+      if (!command->select) {
+        deselectAllTracks(*identified);
+        refreshDestination(*m_session.config);
+      }
     }
 
     if (!additions.isEmpty())
       m_session.config->m_attachments << additions;
 
-    auto label = !additions.isEmpty()      ? Q("opening files and attachments")
-               : identified->size() > 1    ? Q("opening files")
-               :                             Q("opening a file");
+    QJsonArray notices;
+    if (!prepared->chapterPath.isEmpty())
+      applyImportedChapters(*m_session.config, prepared->chapterPath,
+                            prepared->webmLosesChapterAttributes, notices);
+    else
+      noteAddedEmbeddedChapters(*m_session.config, *identified, notices);
+
+    auto label = !prepared->chapterPath.isEmpty() && identified->isEmpty() && additions.isEmpty() ? Q("opening chapters")
+               : !prepared->chapterPath.isEmpty()                                                   ? Q("opening files and chapters")
+               : !additions.isEmpty()                                                               ? Q("opening files and attachments")
+               : identified->size() > 1                                                             ? Q("opening files")
+               :                                                                                      Q("opening a file");
     m_session.recordUndo(label, before, *m_session.config);
     m_session.refreshIds();
-    return DispatchResult::ok(stateObject(m_session, true));
+    auto state = stateObject(m_session, true);
+    if (!notices.isEmpty())
+      state[Q("notices")] = notices;
+    return DispatchResult::ok(state);
   }
 
   if (auto const *command = std::get_if<Rpc::InstallEncodedTrack>(&request)) {
@@ -2058,7 +2284,30 @@ Server::dispatch(Rpc::Request const &request) {
   }
 
   if (auto const *command = std::get_if<Rpc::ReplaceMetadata>(&request)) {
-    auto const &id = command->track;
+    auto const &id   = command->track;
+    auto const &path = command->path;
+
+    if (id == Q("chapters")) {
+      if (!hasStandaloneChapters(*m_session.config))
+        return DispatchResult::error(RpcError::UnknownObject, Q("no standalone chapters row"));
+
+      if (path.isEmpty()) {
+        auto before = Snapshot::of(*m_session.config);
+        m_session.config->m_chapters.clear();
+        m_session.recordUndo(Q("removing chapters"), before, *m_session.config);
+        return DispatchResult::ok(stateObject(m_session));
+      }
+
+      if (auto checked = validateChaptersFile(path); !checked.ok)
+        return DispatchResult::error(RpcError::InvalidParams, checked.error);
+
+      auto before = Snapshot::of(*m_session.config);
+      auto absPath = QFileInfo{path}.absoluteFilePath();
+      m_session.config->m_chapters = absPath;
+      m_session.markStandaloneChaptersEdit(absPath);
+      m_session.recordUndo(Q("editing chapters"), before, *m_session.config);
+      return DispatchResult::ok(stateObject(m_session));
+    }
 
     auto row = m_session.track(id);
     if (!row)
@@ -2068,7 +2317,11 @@ Server::dispatch(Rpc::Request const &request) {
     if (!slot)
       return DispatchResult::error(RpcError::InvalidParams, Q("%1 is not a chapters or tags row").arg(id));
 
-    auto const &path = command->path;
+    if (!path.isEmpty() && row->isChapters() && hasStandaloneChapters(*m_session.config))
+      return DispatchResult::error(RpcError::InvalidParams,
+                                   Q("External chapters '%1' are active; edit the external chapters row or remove it first.")
+                                     .arg(QFileInfo{m_session.config->m_chapters}.fileName()));
+
     if (!path.isEmpty()) {
       QString error;
       if (!metadataEntries(*row, path, error))
@@ -2105,13 +2358,22 @@ Server::dispatch(Rpc::Request const &request) {
 
   if (auto const *command = std::get_if<Rpc::SetCopy>(&request)) {
     auto const webm = effectiveWebmMode(*m_session.config);
+    auto const standaloneChapters = hasStandaloneChapters(*m_session.config);
     QList<EditableRow> tracks;
     for (auto const &id : command->tracks) {
+      if (id == Q("chapters") && standaloneChapters)
+        return DispatchResult::error(RpcError::InvalidParams,
+                                     Q("External chapters cannot be toggled off; remove them instead."));
       auto row = findEditableRow(m_session, id);
       if (!row)
         return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
       if (command->copy && webm && isAttachmentRow(*row))
         return DispatchResult::error(RpcError::InvalidParams, Q("WebM does not support attachments"));
+      if (command->copy && standaloneChapters)
+        if (auto const *track = std::get_if<Merge::Track *>(&*row);
+            track && (*track)->isChapters() && !(*track)->m_tags.isEmpty())
+          return DispatchResult::error(RpcError::InvalidParams,
+                                       Q("Remove external chapters first before reactivating edited embedded chapters."));
       tracks << *row;
     }
 
@@ -2337,15 +2599,24 @@ Server::dispatch(Rpc::Request const &request) {
   if (auto const *command = std::get_if<Rpc::EditTracks>(&request)) {
     auto &config    = *m_session.config;
     auto const webm = effectiveWebmMode(config);
+    auto const standaloneChapters = hasStandaloneChapters(config);
     QList<TrackPropertyEdit> properties;
     QList<EditableRow> rows;
     for (auto const &edit : command->edits) {
+      if (edit.track == Q("chapters") && standaloneChapters)
+        return DispatchResult::error(RpcError::InvalidParams,
+                                     Q("External chapters cannot be edited in column mode."));
       auto row = findEditableRow(m_session, edit.track);
       if (!row)
         return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(edit.track));
 
       if (auto copy = std::get_if<Rpc::TrackEdit::Copy>(&edit.change); copy && copy->copy && webm && isAttachmentRow(*row))
         return DispatchResult::error(RpcError::InvalidParams, Q("WebM does not support attachments"));
+      if (auto copy = std::get_if<Rpc::TrackEdit::Copy>(&edit.change); copy && copy->copy && standaloneChapters)
+        if (auto const *track = std::get_if<Merge::Track *>(&*row);
+            track && (*track)->isChapters() && !(*track)->m_tags.isEmpty())
+          return DispatchResult::error(RpcError::InvalidParams,
+                                       Q("Remove external chapters first before reactivating edited embedded chapters."));
 
       rows << *row;
       if (auto property = std::get_if<Rpc::TrackEdit::Property>(&edit.change))
@@ -2683,7 +2954,8 @@ Server::dispatch(Rpc::Request const &request) {
 
     auto job = queue.add(m_session.config,
                          command->description,
-                         command->startNow);
+                         command->startNow,
+                         m_session.standaloneChaptersEdits());
     return DispatchResult::ok(describeJob(*job));
   }
 

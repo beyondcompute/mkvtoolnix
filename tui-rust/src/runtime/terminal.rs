@@ -207,6 +207,7 @@ pub fn interactive(
     encoders: app::Encoders,
     state: State,
     opening_directory: Option<String>,
+    startup_notice: Option<String>,
     mode: theme::Mode,
     measure: bool,
     scratch: &Path,
@@ -274,6 +275,9 @@ pub fn interactive(
     stage.app.measuring(measure);
     if !signals::requested() && !stage.app.state.files.is_empty() {
         session::measure(&mut client, &mut stage.app);
+    }
+    if let Some(notice) = startup_notice {
+        stage.app.set_notice(notice);
     }
 
     const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(60);

@@ -993,3 +993,121 @@ fn set_many_preserves_editor_draft_on_rpc_error_and_cleans_up_on_success() {
         );
     });
 }
+
+#[test]
+fn external_chapters_xml_import_retry_undo_redo_and_remove_against_core() {
+    with_core!(client, scratch, {
+        let wav = scratch.join("clip.wav");
+        common::write_wav(&wav, 4_800);
+
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("examples");
+        let ch1 = scratch.join("example-chapters-1.xml");
+        let ch2 = scratch.join("example-chapters-2.xml");
+        std::fs::copy(examples.join("example-chapters-1.xml"), &ch1).expect("copy ex1");
+        std::fs::copy(examples.join("example-chapters-2.xml"), &ch2).expect("copy ex2");
+
+        let mut app = App::starting_from(
+            State::default(),
+            Some(format!("{}/", scratch.display())),
+        );
+        app.knows_media(mkvtui::session::media_extensions(&mut client));
+        let mut encoder = None;
+        let mut reordering = None;
+
+        app.act(Action::Open);
+        let mark_by_name = |app: &mut App, name: &str| {
+            let idx = app
+                .opening()
+                .unwrap()
+                .matches()
+                .iter()
+                .position(|entry| entry.name == name)
+                .unwrap_or_else(|| panic!("missing {name} in open dialog"));
+            app.point_in_opening(idx);
+            app.key_in_opening(crossterm::event::KeyCode::Char(' '), crossterm::event::KeyModifiers::NONE);
+        };
+
+        mark_by_name(&mut app, "clip.wav");
+        mark_by_name(&mut app, "example-chapters-1.xml");
+        mark_by_name(&mut app, "example-chapters-2.xml");
+
+        let failed_req = app
+            .key_in_opening(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::NONE)
+            .expect("Enter commits AddFiles");
+        mkvtui::session::apply(&mut client, &mut encoder, &mut app, failed_req, &mut reordering);
+
+        // Two chapter XMLs are rejected atomically, keeping Open + all 3 marks intact.
+        let field = app.opening().expect("Open must remain open after 2-chapters error");
+        assert_eq!(field.marked(), 3);
+        assert!(
+            field
+                .error()
+                .is_some_and(|msg| msg.contains("Only one external chapter file")),
+            "unexpected error: {:?}",
+            field.error()
+        );
+        assert!(app.state.files.is_empty());
+
+        // Unmark example-chapters-1.xml and retry -> adds WAV + standalone chapters in one undo step.
+        mark_by_name(&mut app, "example-chapters-1.xml");
+        assert_eq!(app.opening().unwrap().marked(), 2);
+        let ok_req = app
+            .key_in_opening(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::NONE)
+            .expect("Enter retries AddFiles");
+        mkvtui::session::apply(&mut client, &mut encoder, &mut app, ok_req, &mut reordering);
+
+        assert!(app.opening().is_none(), "Open must close on success");
+        assert_eq!(app.state.files.len(), 1);
+        let chap = app
+            .state
+            .tracks
+            .iter()
+            .find(|t| t.is_external_chapters())
+            .expect("standalone chapters row");
+        assert_eq!(chap.entries(), Some(2));
+        assert!(chap.chapters_path().is_some_and(|p| p.ends_with("example-chapters-2.xml")));
+        assert!(
+            app.message().is_some_and(|m| m.contains("imported")),
+            "expected import notice, got {:?}",
+            app.message()
+        );
+
+        // Undo removes both WAV and standalone chapters; Redo restores both.
+        mkvtui::session::apply(&mut client, &mut encoder, &mut app, Request::Undo, &mut reordering);
+        assert!(app.state.files.is_empty());
+        assert!(!app.state.tracks.iter().any(|t| t.is_chapters()));
+
+        mkvtui::session::apply(&mut client, &mut encoder, &mut app, Request::Redo, &mut reordering);
+        assert_eq!(app.state.files.len(), 1);
+        assert!(app.state.tracks.iter().any(|t| t.is_external_chapters()));
+
+        // Selecting standalone chapters and pressing ClearCell (`Ctrl+U`) removes it, Undo restores it.
+        let chap_idx = app
+            .rows()
+            .iter()
+            .position(|row| {
+                row.track()
+                    .and_then(|i| app.state.track(i))
+                    .is_some_and(|t| t.is_external_chapters())
+            })
+            .expect("chapters row in app.rows()");
+        app.act(Action::Focus(Pane::Tracks));
+        while app.current_track().map(|t| t.id.as_str()) != Some("chapters") {
+            let step = if chap_idx > app.tracks.cursor() {
+                Direction::Down
+            } else {
+                Direction::Up
+            };
+            app.act(Action::MoveCursor(step));
+        }
+        let remove_req = app.act(Action::ClearCell).expect("Ctrl+U removes standalone chapters");
+        mkvtui::session::apply(&mut client, &mut encoder, &mut app, remove_req, &mut reordering);
+        assert!(!app.state.tracks.iter().any(|t| t.is_chapters()));
+
+        mkvtui::session::apply(&mut client, &mut encoder, &mut app, Request::Undo, &mut reordering);
+        assert!(app.state.tracks.iter().any(|t| t.is_external_chapters()));
+    });
+}

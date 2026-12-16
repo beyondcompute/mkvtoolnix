@@ -504,6 +504,7 @@ impl App {
             .filter(|track| {
                 let appended = track.stream().is_some_and(|stream| stream.appended());
                 !track.generated_cover()
+                    && !track.is_external_chapters()
                     && property.applies_to(&track.kind)
                     && !(appended && property.skip_when_appended)
             })
@@ -656,6 +657,15 @@ impl App {
                 Some(track) if track.is_attachment() => "edit attachment",
                 _ => "edit track",
             },
+
+            Action::ClearCell
+                if self.focus == Focus::Tracks
+                    && self
+                        .current_track()
+                        .is_some_and(crate::model::Track::is_external_chapters) =>
+            {
+                "remove"
+            }
 
             Action::ClearCell
                 if self.focus == Focus::Tracks
@@ -822,7 +832,7 @@ impl App {
 
             Action::EditRow => match self.current_track()? {
                 track if track.is_chapters() => Some(Transition::Ask(Request::Externalize(
-                    Target::Chapters(track.file.clone()?),
+                    Target::Chapters(track.id.clone()),
                 ))),
                 track if track.is_tags_row() => Some(Transition::Ask(Request::Externalize(
                     Target::Tags(track.id.clone()),
@@ -912,7 +922,9 @@ impl App {
 
             Action::ClearCell => {
                 if self.focus == Focus::Tracks
-                    && let Some(track) = self.current_track().filter(|track| track.is_overridden())
+                    && let Some(track) = self
+                        .current_track()
+                        .filter(|track| track.is_external_chapters() || track.is_overridden())
                 {
                     return Some(Transition::Ask(Request::ReplaceMetadata {
                         track: track.id.clone(),
@@ -993,7 +1005,9 @@ impl App {
             Action::Redo => self.state.redo.can.then_some(Transition::Ask(Request::Redo)),
 
             Action::ToggleCopy => match (self.focus, self.current_track()) {
-                (Focus::Tracks, Some(track)) if !track.generated_cover() => {
+                (Focus::Tracks, Some(track))
+                    if !track.generated_cover() && !track.is_external_chapters() =>
+                {
                     Some(Transition::Ask(Request::SetCopy {
                         track: track.id.clone(),
                         copy: !track.copy,

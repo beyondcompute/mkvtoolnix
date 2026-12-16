@@ -183,7 +183,7 @@ impl Column {
 
     /// Whether `track` can be edited in this column.
     pub fn is_editable_for(self, track: &crate::model::Track) -> bool {
-        if !self.is_editable() || track.generated_cover() {
+        if !self.is_editable() || track.generated_cover() || track.is_external_chapters() {
             return false;
         }
 

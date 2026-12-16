@@ -468,6 +468,7 @@ impl Host for StubHost {
                 }
             }
             Request::StartFrom { .. } | Request::AddFiles { .. } | Request::OpenConfig { .. } => {
+                application.finish_opening();
                 self.push_undo();
                 let which = self.next_id % 3;
                 self.next_id += 1;
@@ -1848,13 +1849,16 @@ fn tui_stage_live_core_invariants() {
         } else {
             vec![fixtures[0].clone(), fixtures[3].clone()]
         };
-        let state = c_ref.ask(wire::NewConfig { paths }).map_err(|e| {
-            TestCaseError::fail(common::format_client_error(
-                "merge.new failed",
-                &mut c_ref,
-                &e,
-            ))
-        })?;
+        let state = c_ref
+            .ask(wire::NewConfig { paths })
+            .map_err(|e| {
+                TestCaseError::fail(common::format_client_error(
+                    "merge.new failed",
+                    &mut c_ref,
+                    &e,
+                ))
+            })?
+            .state;
 
         let mut app = App::starting_from(state, Some(scratch.path().to_string_lossy().into_owned()));
         app.learn_schema(schema.clone());

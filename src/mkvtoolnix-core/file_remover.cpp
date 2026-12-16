@@ -227,6 +227,7 @@ removeFiles(Merge::MuxConfig &config,
   if (closing && config.m_files.isEmpty()) {
     config.m_firstInputFileName.clear();
     config.m_attachments.clear();
+    config.m_chapters.clear();
   }
 }
 

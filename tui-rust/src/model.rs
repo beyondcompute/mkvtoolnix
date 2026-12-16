@@ -157,6 +157,8 @@ impl State {
             self.describe_track(owner)
         } else if track.entries().is_some() {
             track.entries_display()
+        } else if track.is_chapters() && track.metadata_unread().is_some() {
+            "unreadable".to_owned()
         } else {
             track.detail()
         }
@@ -409,7 +411,10 @@ pub struct Track {
 enum What {
     Stream(Box<StreamFields>),
     Tags { track_id: Option<u64>, entries: u64 },
-    Counted { entries: u64 },
+    Counted {
+        entries: Option<u64>,
+        path: Option<String>,
+    },
     Attached {
         name: String,
         original_name: Option<String>,
@@ -564,7 +569,8 @@ impl<'de> Deserialize<'de> for Track {
                 entries: wire.entries.unwrap_or_default(),
             },
             "chapters" | "global-tags" => What::Counted {
-                entries: wire.entries.unwrap_or_default(),
+                entries: wire.entries,
+                path: wire.path,
             },
             "attachment" => What::Attached {
                 name: wire.name,
@@ -781,6 +787,8 @@ impl Track {
             }
         } else if let What::Attached { name, .. } = &self.what {
             parts.push(name.clone());
+        } else if let Some(path) = self.chapters_path() {
+            parts.push(path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned());
         }
 
         parts.join(" ")
@@ -793,11 +801,14 @@ impl Track {
             .unwrap_or_default()
     }
 
-    /// Track name or attachment filename for the Name column.
+    /// Track name, attachment filename, or external chapters filename for the Name column.
     pub fn name_display(&self) -> String {
         match &self.what {
             What::Stream(stream) => stream.name.clone(),
             What::Attached { name, .. } => name.clone(),
+            What::Counted {
+                path: Some(path), ..
+            } => path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned(),
             _ => String::new(),
         }
     }
@@ -954,7 +965,8 @@ impl Track {
     /// Entry count for chapters, tags, and global-tags rows (`None` for streams and attachments).
     pub fn entries(&self) -> Option<u64> {
         match self.what {
-            What::Tags { entries, .. } | What::Counted { entries } => Some(entries),
+            What::Tags { entries, .. } => Some(entries),
+            What::Counted { entries, .. } => entries,
             What::Stream(_) | What::Attached { .. } | What::Other => None,
         }
     }
@@ -1013,6 +1025,19 @@ impl Track {
 
     pub fn is_chapters(&self) -> bool {
         self.kind == "chapters"
+    }
+
+    /// Disk path for standalone external chapters (`global.chapters` without an embedded owner).
+    pub fn chapters_path(&self) -> Option<&str> {
+        match &self.what {
+            What::Counted { path, .. } if self.is_chapters() => path.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Whether this row represents standalone external chapters backed by a file (`Ctrl+U` removes it).
+    pub fn is_external_chapters(&self) -> bool {
+        self.chapters_path().is_some()
     }
 
     /// Whether this track has an external per-packet timestamps file attached.

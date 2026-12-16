@@ -65,7 +65,8 @@ impl Harness {
         let mut core = core;
         let state: State = core
             .ask(wire::NewConfig { paths: source_paths })
-            .expect("merge.new initial sources");
+            .expect("merge.new initial sources")
+            .state;
         let mut app = App::new(state);
         app.learn_encoders(Encoders::Ready {
             encoders: vec![Encoder {
@@ -189,7 +190,8 @@ fn removing_target_via_undo_or_close_during_inflight_encode_recovers_cleanly() {
             select: None,
             attachments: Vec::new(),
         })
-        .expect("add FileB");
+        .expect("add FileB")
+        .state;
     h.stage.app.adopt(added);
     h.stage.render(&mut h.terminal).expect("render");
 

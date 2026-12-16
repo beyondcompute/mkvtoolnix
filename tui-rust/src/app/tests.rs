@@ -3013,7 +3013,7 @@ use unicode_segmentation::UnicodeSegmentation;
         app.tracks.move_to(1, 3, 6);
         assert_eq!(
             app.act(Action::EditRow),
-            Some(Request::Externalize(Target::Chapters("f0".to_owned()))),
+            Some(Request::Externalize(Target::Chapters("t1".to_owned()))),
             "a chapters row did not reach its chapters"
         );
 
@@ -4862,5 +4862,51 @@ use unicode_segmentation::UnicodeSegmentation;
             field.query().ends_with("My Movie"),
             "space was swallowed while typing unmatched path: {:?}",
             field.query()
+        );
+    }
+
+    #[test]
+    fn standalone_chapters_row_uses_remove_for_clear_skips_copy_and_routes_edit_by_id() {
+        let json = r#"{
+            "files": [{"id": "f0", "fileName": "/a.mkv"}],
+            "tracks": [
+                {"id": "t0", "type": "audio", "copy": true, "file": "f0"},
+                {
+                    "id": "chapters",
+                    "type": "chapters",
+                    "copy": true,
+                    "entries": 8,
+                    "path": "/tmp/ex2.xml",
+                    "name": "ex2.xml",
+                    "properties": {}
+                }
+            ]
+        }"#;
+        let mut app = App::new(serde_json::from_str(json).expect("fixture"));
+        app.learn_schema(a_schema());
+        app.set_editable_columns(vec![crate::layout::Column::Copy, crate::layout::Column::Name]);
+
+        assert_eq!(
+            app.rows_for_column("copy")
+                .into_iter()
+                .map(|t| t.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["t0"]
+        );
+
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!(app.current_track().map(|t| t.id.as_str()), Some("chapters"));
+        assert!(!app.is_available(Action::ToggleCopy));
+        assert_eq!(app.reads_as(Action::ClearCell), ("remove", true));
+        assert_eq!(
+            app.act(Action::ClearCell),
+            Some(Request::ReplaceMetadata {
+                track: "chapters".to_owned(),
+                path: String::new(),
+            })
+        );
+        assert_eq!(
+            app.act(Action::EditRow),
+            Some(Request::Externalize(Target::Chapters("chapters".to_owned())))
         );
     }

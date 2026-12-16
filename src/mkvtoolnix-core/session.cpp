@@ -2,6 +2,8 @@
 
 #include "common/kax_info.h"
 
+#include <QDir>
+
 #include "common/qt.h"
 #include "mkvtoolnix-core/file_extent.h"
 #include "mkvtoolnix-core/session.h"
@@ -165,6 +167,7 @@ Session::reset() {
   m_globalTagErrors.clear();
   m_tagReadErrors.clear();
   m_scratchTagsDir.reset();
+  m_standaloneChaptersEdits.clear();
   {
     std::lock_guard<std::mutex> lock{m_measurementsMutex};
     m_measurements.clear();
@@ -620,6 +623,18 @@ Session::scratchTagsDirPath()
 unsigned int
 Session::nextTagExportId() {
   return ++m_nextTagExportId;
+}
+
+void
+Session::markStandaloneChaptersEdit(QString const &path) {
+  if (!path.isEmpty())
+    m_standaloneChaptersEdits.insert(QDir::fromNativeSeparators(QDir::cleanPath(path)));
+}
+
+QSet<QString> const &
+Session::standaloneChaptersEdits()
+  const {
+  return m_standaloneChaptersEdits;
 }
 
 }

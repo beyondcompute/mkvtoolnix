@@ -53,20 +53,23 @@ settings.
 
 | method | answers |
 |---|---|
-| `merge.new {paths?}` | discards it and starts over, optionally from these files |
+| `merge.new {paths?}` | discards it and starts over, optionally from these files (returns state plus optional `notices` when importing external chapter XML) |
 | `merge.open {path}` | loads a `.mtxcfg` after checking its structure |
 | `merge.save {path, persistMetadata?}` | atomically writes one, or answers an error without replacing the previous file. Refuses paths that point to an open source file |
 | `merge.state` | the whole state, display-shaped |
 | `merge.buildOptions` | the mkvmerge command line it would run |
 | `merge.validate` | wraps `findErrorInStructure`, never `verifyStructure` |
-| `merge.run {overwrite?, allowIncomplete?}` | starts a mux and returns `{started, state}` |
+| `merge.run {overwrite?, allowIncomplete?}` | validates inputs and standalone `chapters`, starts a mux, and returns `{started, state}` |
 | `merge.abort` | asks the running mux to stop and returns `{stopping, state}` |
 | `merge.extractSubtitle {track, path, overwrite?}` | extracts a text subtitle track to disk and returns `{started, state}` |
 | `merge.abortExtract` | asks the running subtitle extraction to stop and returns `{stopping, state}` |
 
 With `persistMetadata: true`, saving copies edited chapter and tag files used
-by metadata rows into a directory beside the project and writes those paths
-into the `.mtxcfg` file so saved projects do not rely on a temporary directory.
+by metadata rows — plus scratch-edited standalone chapters installed through
+`merge.replaceMetadata` — into a directory beside the project and writes those
+paths into the `.mtxcfg` file so saved projects do not rely on a temporary
+directory. Untouched external chapter XMLs imported via `merge.addFiles` or
+`merge.new` stay referenced by their original disk path.
 Reused managed assets already living in a metadata directory beside the target
 are verified readable before overwriting the target, and previously published
 project metadata directories are retained on ordinary saves so overwriting one
@@ -144,7 +147,12 @@ global tags are read once per source file. `copy` stays `true` while an edit is
 active even though the core suppresses the embedded content underneath. Closing
 the last row owning a shared chapters or global-tags edit clears that edit from
 the configuration; paths set directly through `merge.set` remain independent of
-source rows.
+source rows. When `global.chapters` is set without an active embedded owner,
+`tracks` emits a standalone row (`id: "chapters"`, `type: "chapters"`,
+`copy: true`, `path`, `name`, `entries` omitted beside `metadataUnread` when
+missing or invalid, and no `file`). Closing one source file keeps standalone
+chapters; closing the last source clears `chapters` alongside `attachments`
+(undoable).
 
 Structural edits return `merge.state` (either directly or as `state`).
 Frontends should replace their local snapshot from it rather than patching
@@ -155,7 +163,7 @@ and destination.
 
 | method | answers |
 |---|---|
-| `merge.addFiles {paths, select?, attachments?}` | identifies and adds (`select` defaults to `true`), optionally validating and attaching `attachments` upfront in one undo step; returns the state |
+| `merge.addFiles {paths, select?, attachments?}` | identifies and adds (`select` defaults to `true`), validating optional `attachments` and external chapter XML upfront in one undo step; returns state plus optional `notices` |
 | `merge.installEncodedTrack {track, path}` | validates a replacement file that is new to the project, installs it for a standalone audio track (refusing `short`/`sparse` sources), and returns `{track, state}` with the replacement’s ID |
 | `merge.appendFiles {paths?, files?, target, continues?}` | appends rather than muxing beside |
 | `merge.unappendFiles {files}` | an appended file becomes one of its own |
@@ -209,6 +217,20 @@ hidden, and disabled entries — with `at` (`00:00:00.000` simple format),
 `alsoCalled`. Strip editor notes and pass only `CHAPTERxx=` and
 `CHAPTERxxNAME=` lines to `merge.replaceMetadata`.
 
+When `select` is `true`, `merge.addFiles` and `merge.new` inspect `.xml` inputs
+upfront: `USFSubtitles` remains an ordinary subtitle source, one Matroska
+`<Chapters>` XML (requiring an `<?xml ...?>` declaration and at least one atom)
+sets `global.chapters`, `<Tags>` or segment `<Info>` XMLs are refused with `-32602`,
+and two or more chapter XMLs, invalid chapters, chapters-only on an empty
+project, or a competing `--chapters` token in `additional-options` abort
+atomically without changing state or Undo history. Importing chapters
+auto-deselects selected embedded chapters in the same undo step, adding media
+onto active standalone chapters keeps newly added embedded chapters selected
+with a notice, reopening the exact same active chapters file alone returns state
+with a notice and no Undo entry, and WebM mode warns when chapter attributes such
+as hidden flags or skip types are dropped on mux. `select: false` uses the
+plain media identification path.
+
 `merge.viewAttachment` writes a read-only preview into `into`, choosing a safe
 filename and deriving type/extension from the file bytes rather than untrusted
 source metadata (supports fonts, common raster images, PDF, and plain text; see
@@ -230,13 +252,22 @@ selected tracks receive copies targeting their output UIDs (see the
 
 | method | answers |
 |---|---|
-| `merge.replaceMetadata {track, path}` | atomically replaces that chapters/tags row; an empty path restores it; returns state |
+| `merge.replaceMetadata {track, path}` | atomically replaces that chapters/tags row (or edits/removes standalone `track: "chapters"` when `path` is empty); returns state |
 | `merge.setCopy {track?, tracks?, copy, continues?}` | `{applied, state}` with final effective values in request order, or one value for a single row |
 | `merge.setTrack {tracks, props, continues?}` | `{applied, skipped, state}` |
 | `merge.editTracks {edits}` | applies a document of track edits as one undo step and returns `{applied, skipped, state}` |
 | `merge.set {key, value, continues?}` | one global, with `{key, value, state}` containing the stored value |
 | `merge.trackSchema` | the 16 track properties, their kinds and what they apply to |
 | `merge.globalSchema` | the globals, their kinds, and their current values |
+
+`merge.replaceMetadata` also accepts `track: "chapters"` when standalone
+external chapters are active, validating the edited file and marking it managed
+for `persistMetadata: true` saves and queued jobs, or clearing `global.chapters`
+when `path` is `""`. While standalone external chapters occupy `global.chapters`,
+`merge.replaceMetadata` (non-empty) on embedded chapters rows and
+`merge.setCopy`/`merge.editTracks` reactivating `copy` on parked edited embedded
+chapters are refused (`-32602`), and `merge.setCopy`/`merge.editTracks` cannot
+toggle or batch-edit `"chapters"` directly.
 
 `merge.set` accepts JSON strings for `string`, `path`, `enum`, and `language`
 properties; booleans or `"yes"`/`"no"`/`"true"`/`"false"` for booleans; and

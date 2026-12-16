@@ -8,7 +8,7 @@
 pub enum Target {
     /// Every property of a single track row, by track id.
     Row(String),
-    /// The chapters inside a source file, by file id.
+    /// Chapters row (embedded or standalone external), by track id.
     Chapters(String),
     /// One property across every applicable row, by `merge.setTrack` key.
     Column(String),

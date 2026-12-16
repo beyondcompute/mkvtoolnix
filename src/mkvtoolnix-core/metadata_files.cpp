@@ -51,6 +51,14 @@ canonicalOrCleanDir(QString const &dirPath) {
 }
 
 bool
+isManagedMetadataPath(QString const &path) {
+  if (path.isEmpty())
+    return false;
+
+  return QFileInfo{path}.absoluteDir().dirName().startsWith(Q("mkvtoolnix-metadata-"));
+}
+
+bool
 isPathInsideDir(QString const &filePath,
                 QString const &rootDir) {
   if (filePath.isEmpty() || rootDir.isEmpty())
@@ -75,7 +83,8 @@ void
 saveWithMetadata(Merge::MuxConfigPtr const &config,
                  QString const &target,
                  std::function<void(Merge::MuxConfigPtr const &)> const &save,
-                 QString const &onlyUnderDir) {
+                 QString const &onlyUnderDir,
+                 QSet<QString> const &extraManagedPaths) {
   auto eachTrack = [](Merge::MuxConfig const &mux, auto const &visit) {
     auto walk = [&visit](auto const &self, Merge::SourceFile const &file) -> void {
       for (auto const &track : file.m_tracks)
@@ -87,6 +96,10 @@ saveWithMetadata(Merge::MuxConfigPtr const &config,
     };
     for (auto const &file : mux.m_files)
       walk(walk, *file);
+  };
+
+  auto normalizeKey = [](QString const &path) {
+    return QDir::fromNativeSeparators(QDir::cleanPath(path));
   };
 
   QSet<QString> editedPaths;
@@ -103,6 +116,13 @@ saveWithMetadata(Merge::MuxConfigPtr const &config,
     if (track.isRegular())
       collectPath(track.m_tags);
   });
+  if (!config->m_chapters.isEmpty()) {
+    auto key = normalizeKey(config->m_chapters);
+    if (extraManagedPaths.contains(key)
+        || isManagedMetadataPath(config->m_chapters)
+        || (!onlyUnderDir.isEmpty() && isPathInsideDir(config->m_chapters, onlyUnderDir)))
+      collectPath(config->m_chapters);
+  }
 
   if (editedPaths.isEmpty()) {
     save(config);
@@ -138,10 +158,6 @@ saveWithMetadata(Merge::MuxConfigPtr const &config,
   QTemporaryDir assets{parent.filePath(Q("mkvtoolnix-metadata-XXXXXX"))};
   if (!assets.isValid())
     throw Util::ProcessX{to_utf8(QY("Creating a directory for the project's metadata in '%1' failed: %2").arg(parent.path(), assets.errorString()))};
-
-  auto normalizeKey = [](QString const &path) {
-    return QDir::fromNativeSeparators(QDir::cleanPath(path));
-  };
 
   QHash<QString, QString> copies;
   for (auto const &path : pathsToCopy) {

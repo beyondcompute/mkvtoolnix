@@ -119,7 +119,8 @@ impl Harness {
                 select: None,
                 attachments: Vec::new(),
             })
-            .ok()?;
+            .ok()?
+            .state;
 
         let mut app = App::new(state);
         app.learn_encoders(encoders);
@@ -1147,7 +1148,8 @@ fn reencode_preserves_audio_sync_offset_and_does_not_double_single_container_off
             select: None,
             attachments: Vec::new(),
         })
-        .expect("add audio_2s.mka");
+        .expect("add audio_2s.mka")
+        .state;
     harness.app.adopt(added);
 
     let direct_out = scratch.path().join("direct.mkv");

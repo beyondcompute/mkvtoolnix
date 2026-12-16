@@ -176,12 +176,44 @@ pub fn externalize<B: ratatui::backend::Backend>(
             });
         }
 
-        Target::Chapters(file) => {
-            let row = application.state.tracks.iter().find(|track| {
-                track.is_chapters() && track.file.as_deref() == Some(file.as_str())
-            })?;
+        Target::Chapters(track_id) => {
+            let row = application
+                .state
+                .tracks
+                .iter()
+                .find(|track| track.id == *track_id && track.is_chapters())?;
             let row_id = row.id.clone();
+            let external_source = row.chapters_path().map(str::to_owned);
 
+            if let Some(source) = external_source {
+                let file_name = std::path::Path::new(&source)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or("edited.xml");
+                return edit_chapters_in_place(
+                    terminal,
+                    scratch,
+                    application,
+                    row_id,
+                    &source,
+                    file_name,
+                );
+            }
+
+            if application
+                .state
+                .tracks
+                .iter()
+                .any(crate::model::Track::is_external_chapters)
+            {
+                application.set_notice(
+                    "edit the external chapters row, or Ctrl+U to remove it first".to_owned(),
+                );
+                return None;
+            }
+
+            let file = row.file.clone()?;
             let text = if row.is_overridden() {
                 let replacement = row.replacement().to_owned();
                 if let Some(ext) = has_chapters_extension(&replacement) {
@@ -191,7 +223,7 @@ pub fn externalize<B: ratatui::backend::Backend>(
                         application,
                         row_id,
                         &replacement,
-                        ext,
+                        &format!("edited.{ext}"),
                     );
                 }
                 let content = match std::fs::read_to_string(&replacement) {
@@ -208,12 +240,12 @@ pub fn externalize<B: ratatui::backend::Backend>(
                         application,
                         row_id,
                         &replacement,
-                        "xml",
+                        "edited.xml",
                     );
                 }
                 content
             } else {
-                let answer = match client.ask(wire::ChaptersOf { file: file.clone() }) {
+                let answer = match client.ask(wire::ChaptersOf { file }) {
                     Ok(answer) => answer,
                     Err(error) => {
                         application.set_error(describe(client, error));
@@ -330,7 +362,7 @@ fn edit_chapters_in_place<B: ratatui::backend::Backend>(
     application: &mut app::App,
     row_id: String,
     replacement: &str,
-    ext: &str,
+    file_name: &str,
 ) -> Option<Request> {
     let into = match unique_edit_dir(scratch, "chapters") {
         Ok(into) => into,
@@ -339,7 +371,7 @@ fn edit_chapters_in_place<B: ratatui::backend::Backend>(
             return None;
         }
     };
-    let path = into.join(format!("edited.{ext}"));
+    let path = into.join(file_name);
     if let Err(error) = std::fs::copy(replacement, &path) {
         let _ = std::fs::remove_dir(&into);
         application.set_error(format!("{replacement}: {error}"));

@@ -302,7 +302,8 @@ absolutizeConfigPaths(Merge::MuxConfig &config) {
 QueuedJobPtr
 JobQueue::add(Merge::MuxConfigPtr const &config,
               QString const &description,
-              bool startNow) {
+              bool startNow,
+              QSet<QString> const &extraManagedPaths) {
   auto job         = std::make_shared<QueuedJob>();
   job->uuid        = QUuid::createUuid();
   job->status      = startNow ? QueuedJob::Status::PendingAuto : QueuedJob::Status::PendingManual;
@@ -319,7 +320,7 @@ JobQueue::add(Merge::MuxConfigPtr const &config,
   saveWithMetadata(frozen, job->queueFiles.first(), [&job](auto const &snapshot) {
     job->config = snapshot;
     saveJob(*job);
-  });
+  }, QString{}, extraManagedPaths);
   m_jobs << job;
 
   // Retain the GUI's entries for job types this process cannot load or run.

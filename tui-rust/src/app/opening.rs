@@ -43,6 +43,7 @@ pub struct Opening {
     pub(super) allow_attachments: bool,
     /// Marked absolute file paths in selection order.
     pub(super) marked: Vec<MarkedFile>,
+    pub(super) error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -82,6 +83,7 @@ impl Opening {
             files,
             allow_attachments,
             marked: Vec::new(),
+            error: None,
         };
         field.relist();
         field
@@ -101,6 +103,10 @@ impl Opening {
 
     pub fn query(&self) -> &str {
         self.query.as_str()
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
     }
 
     pub fn role(&self, entry: &crate::paths::Entry) -> EntryRole {
@@ -261,6 +267,7 @@ impl Opening {
     }
 
     fn relist(&mut self) {
+        self.error = None;
         let query = self.query.as_str();
         self.matches = match &self.files {
             OpeningFiles::Media(media) => crate::paths::matching(query, 201, media),
@@ -307,6 +314,7 @@ impl Opening {
     }
 
     pub(crate) fn step(&mut self, down: bool) {
+        self.error = None;
         if self.matches.is_empty() {
             return;
         }
@@ -324,6 +332,7 @@ impl Opening {
     }
 
     fn jump(&mut self, end: bool) {
+        self.error = None;
         if self.matches.is_empty() {
             return;
         }
@@ -332,6 +341,7 @@ impl Opening {
     }
 
     fn page(&mut self, down: bool) {
+        self.error = None;
         if self.matches.is_empty() {
             return;
         }
@@ -349,6 +359,7 @@ impl Opening {
     }
 
     pub(crate) fn point(&mut self, entry: usize) -> bool {
+        self.error = None;
         if self.matches.is_empty() {
             return false;
         }
@@ -645,6 +656,22 @@ impl App {
         self.mode.opening()
     }
 
+    pub fn finish_opening(&mut self) {
+        if matches!(self.mode, Mode::Opening(_)) {
+            self.remember_opening();
+            self.mode = Mode::Browsing;
+        }
+    }
+
+    pub fn fail_opening(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        if let Mode::Opening(field) = &mut self.mode {
+            field.error = Some(message);
+        } else {
+            self.set_error(message);
+        }
+    }
+
     pub fn key_in_opening(
         &mut self,
         key: crossterm::event::KeyCode,
@@ -700,6 +727,7 @@ impl App {
         let Mode::Opening(field) = &mut self.mode else {
             return false;
         };
+        field.error = None;
         let Some(entry) = field.chosen().cloned() else {
             return false;
         };
@@ -728,6 +756,7 @@ impl App {
         let Mode::Opening(field) = &mut self.mode else {
             return false;
         };
+        field.error = None;
 
         !std::mem::take(&mut field.marked).is_empty()
     }
@@ -766,6 +795,7 @@ impl App {
     }
 
     fn commit_opening(&mut self) -> Option<Request> {
+        let has_open_project = self.facts.open();
         let (has_marked, chosen_role) = match &self.mode {
             Mode::Opening(field) => (
                 !field.marked.is_empty(),
@@ -792,39 +822,37 @@ impl App {
             }
         }
 
-        self.remember_opening();
-
-        let Mode::Opening(field) = std::mem::take(&mut self.mode) else {
+        let Mode::Opening(field) = &mut self.mode else {
             return None;
         };
 
         if !field.marked.is_empty() {
             let mut media = Vec::new();
             let mut attachments = Vec::new();
-            for item in field.marked {
+            for item in &field.marked {
                 if item.attachment {
-                    attachments.push(item.path);
+                    attachments.push(item.path.clone());
                 } else {
-                    media.push(item.path);
+                    media.push(item.path.clone());
                 }
             }
 
             return match field.what {
                 Opens::Attachments => Some(Request::AddAttachments { paths: attachments }),
-                Opens::After(target) => (!media.is_empty()).then_some(Request::AppendFiles {
+                Opens::After(ref target) => (!media.is_empty()).then_some(Request::AppendFiles {
                     paths: media,
-                    target,
+                    target: target.clone(),
                 }),
                 Opens::Beside => match (media.is_empty(), attachments.is_empty()) {
                     (false, _) => Some(Request::AddFiles {
                         paths: media,
                         attachments,
                     }),
-                    (true, false) if self.facts.open() => {
+                    (true, false) if has_open_project => {
                         Some(Request::AddAttachments { paths: attachments })
                     }
                     (true, false) => {
-                        self.set_notice("open a media file first to attach files".to_owned());
+                        field.error = Some("open a media file first to attach files".to_owned());
                         None
                     }
                     (true, true) => None,
@@ -838,10 +866,11 @@ impl App {
         }
 
         if crate::paths::is_configuration(&path) && matches!(field.what, Opens::Beside) {
-            if !self.facts.open() {
+            if !has_open_project {
                 return Some(Request::OpenConfig { path });
             }
 
+            self.remember_opening();
             let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
             self.mode = Mode::Confirming(Confirm {
                 question: format!("{name} replaces everything open — continue?"),
@@ -855,10 +884,10 @@ impl App {
 
         match field.what {
             Opens::Beside if matches!(chosen_role, Some(EntryRole::Attachment)) => {
-                if self.facts.open() {
+                if has_open_project {
                     Some(Request::AddAttachments { paths: vec![path] })
                 } else {
-                    self.set_notice("open a media file first to attach files".to_owned());
+                    field.error = Some("open a media file first to attach files".to_owned());
                     None
                 }
             }
@@ -867,9 +896,9 @@ impl App {
                 attachments: Vec::new(),
             }),
             Opens::Attachments => Some(Request::AddAttachments { paths: vec![path] }),
-            Opens::After(target) => Some(Request::AppendFiles {
+            Opens::After(ref target) => Some(Request::AppendFiles {
                 paths: vec![path],
-                target,
+                target: target.clone(),
             }),
         }
     }
@@ -923,6 +952,7 @@ mod tests {
             files: OpeningFiles::Media(std::collections::HashSet::new()),
             allow_attachments: false,
             marked: Vec::new(),
+            error: None,
         }
     }
 
@@ -1864,14 +1894,17 @@ mod tests {
         let rows: Vec<String> = empty_app.opening().unwrap().matches().iter().map(|e| e.name.clone()).collect();
         let idx = |name: &str| rows.iter().position(|n| n == name).expect(name);
 
-        // Attachment-only on empty workspace is refused visibly.
+        // Attachment-only on empty workspace stays open with an inline error.
         empty_app.point_in_opening(idx("notes.txt"));
         assert_eq!(empty_app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE), None);
-        assert!(empty_app.opening().is_none());
+        assert!(empty_app.opening().is_some());
         assert!(
-            empty_app.message().is_some_and(|m| m.contains("open a media file first")),
-            "expected notice for attachment-only on empty workspace, got {:?}",
-            empty_app.message()
+            empty_app
+                .opening()
+                .and_then(|field| field.error())
+                .is_some_and(|m| m.contains("open a media file first")),
+            "expected inline error for attachment-only on empty workspace, got {:?}",
+            empty_app.opening().and_then(|field| field.error())
         );
 
         // Re-open, mark a.mkv + font.ttf + b.srt + try marking junk.nfo and proj.mtxcfg.
@@ -1953,6 +1986,74 @@ mod tests {
         assert!(opening_keys_row(webm_app.opening().unwrap()).contains("WebM: no attachments"));
         assert_eq!(webm_app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE), None);
         assert!(webm_app.message().is_some_and(|m| m.contains("WebM")));
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn opening_retains_query_cursor_and_marks_across_errors_and_clears_error_on_edit() {
+        let directory = scratch("open-error-retain");
+        for name in ["a.mkv", "b.mkv", "example-chapters-1.xml"] {
+            std::fs::write(directory.join(name), b"x").expect("fixture");
+        }
+        let media_set: std::collections::HashSet<String> =
+            ["mkv", "xml"].into_iter().map(str::to_owned).collect();
+
+        let mut app = App::starting_from(
+            crate::preview::sample_state(),
+            Some(format!("{}/", directory.display())),
+        );
+        app.knows_media(media_set);
+        app.act(Action::Open);
+
+        let rows: Vec<String> = app
+            .opening()
+            .unwrap()
+            .matches()
+            .iter()
+            .map(|e| e.name.clone())
+            .collect();
+        let idx = |name: &str| rows.iter().position(|n| n == name).expect(name);
+
+        app.point_in_opening(idx("a.mkv"));
+        app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        app.point_in_opening(idx("b.mkv"));
+        app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        app.point_in_opening(idx("example-chapters-1.xml"));
+        let query_before = app.opening().unwrap().query().to_owned();
+
+        // Submitting RPC keeps Mode::Opening alive until finish_opening/fail_opening arrives.
+        let req = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(matches!(req, Some(Request::AddFiles { .. })));
+        assert!(app.opening().is_some());
+
+        app.fail_opening("Only one external chapter file is allowed");
+        let field = app.opening().expect("opening must stay open after error");
+        assert_eq!(field.error(), Some("Only one external chapter file is allowed"));
+        assert_eq!(field.marked(), 2);
+        assert_eq!(field.query(), query_before);
+        assert_eq!(
+            field.chosen().map(|e| e.name.as_str()),
+            Some("example-chapters-1.xml")
+        );
+
+        // Moving cursor clears the inline error without losing marks.
+        app.key_in_opening(KeyCode::Up, KeyModifiers::NONE);
+        let field = app.opening().unwrap();
+        assert_eq!(field.error(), None);
+        assert_eq!(field.marked(), 2);
+
+        // Toggling a mark or typing also clears any inline error.
+        app.fail_opening("bad selection");
+        app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        assert_eq!(app.opening().unwrap().error(), None);
+
+        app.fail_opening("bad selection");
+        app.key_in_opening(KeyCode::Char('z'), KeyModifiers::NONE);
+        assert_eq!(app.opening().unwrap().error(), None);
+
+        app.finish_opening();
+        assert!(app.opening().is_none());
 
         let _ = std::fs::remove_dir_all(&directory);
     }
