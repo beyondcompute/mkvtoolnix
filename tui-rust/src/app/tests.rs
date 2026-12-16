@@ -1225,7 +1225,13 @@ use unicode_segmentation::UnicodeSegmentation;
             row
         };
 
-        // Browsing a listing: every browsing key is offered.
+        // Browsing a listing: starts on `..`, then steps onto a media file.
+        let parent_row = agrees(app.opening().expect("an open box"));
+        assert_eq!(
+            parent_row,
+            "enter go up  ctrl+u up  tab complete  esc cancel"
+        );
+        app.key_in_opening(KeyCode::Down, KeyModifiers::NONE);
         let row = agrees(app.opening().expect("an open box"));
         assert_eq!(
             row,
@@ -1234,21 +1240,20 @@ use unicode_segmentation::UnicodeSegmentation;
 
         // Marking changes what enter, space and esc are called, and drops the browsing keys the row no longer has room to be about.
         app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
-        app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
         // Cursor stepped onto unmarked `two.mkv`, so `space` marks it.
         let row = agrees(app.opening().expect("an open box"));
-        assert_eq!(row, "1 marked  enter open it  space mark  esc clear");
+        assert_eq!(row, "1 media  enter open it  space mark  esc clear");
 
         // Stepping back onto marked `one.mkv` switches the hint to `unmark`.
         app.key_in_opening(KeyCode::Up, KeyModifiers::NONE);
         let row = agrees(app.opening().expect("an open box"));
-        assert_eq!(row, "1 marked  enter open it  space unmark  esc clear");
+        assert_eq!(row, "1 media  enter open it  space unmark  esc clear");
 
         // Stepping down onto `two.mkv` and marking it leaves the cursor on marked `two.mkv` (last entry).
         app.key_in_opening(KeyCode::Down, KeyModifiers::NONE);
         app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
         let row = agrees(app.opening().expect("an open box"));
-        assert_eq!(row, "2 marked  enter open them  space unmark  esc clear");
+        assert_eq!(row, "2 media  enter open them  space unmark  esc clear");
 
         // And a typed path with no completion under it opens what is typed.
         app.key_in_opening(KeyCode::Esc, KeyModifiers::NONE);

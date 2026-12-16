@@ -117,6 +117,7 @@ impl Harness {
             .ask(mkvtui::wire::AddFiles {
                 paths: vec![source.to_string_lossy().into_owned()],
                 select: None,
+                attachments: Vec::new(),
             })
             .ok()?;
 
@@ -1144,6 +1145,7 @@ fn reencode_preserves_audio_sync_offset_and_does_not_double_single_container_off
         .ask(mkvtui::wire::AddFiles {
             paths: vec![audio_2s.to_string_lossy().into_owned()],
             select: None,
+            attachments: Vec::new(),
         })
         .expect("add audio_2s.mka");
     harness.app.adopt(added);

@@ -125,6 +125,8 @@ pub struct AddFiles {
     pub paths: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub select: Option<bool>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<String>,
 }
 
 /// Extracts a text subtitle track to `path` (`merge.extractSubtitle`).

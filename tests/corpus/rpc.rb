@@ -6921,6 +6921,45 @@ scenario "automatic destination follows the top file across batch add, increment
          "setCopy overwrote manual destination")
 end
 
+scenario "merge.addFiles accepts atomic attachments with single undo and upfront WebM/file validation" do |c, tmp_dir|
+  wav = write_wav(File.join(tmp_dir, "clip.wav"), 48_000)
+  img = write_png(File.join(tmp_dir, "cover.png"))
+  missing_att = File.join(tmp_dir, "missing.png")
+  empty_att = File.join(tmp_dir, "empty.txt")
+  File.write(empty_att, "")
+
+  # 1. Invalid attachment aborts merge.addFiles before adding the media file.
+  err_missing = c.call("merge.addFiles", "paths" => [ wav ], "attachments" => [ missing_att ])["error"]
+  expect(err_missing && err_missing["code"] == -32602, "expected InvalidParams for missing attachment: #{err_missing.inspect}")
+  expect(c.result("merge.state")["files"].empty?, "failed addFiles left files behind")
+
+  err_empty = c.call("merge.addFiles", "paths" => [ wav ], "attachments" => [ empty_att ])["error"]
+  expect(err_empty && err_empty["code"] == -32602, "expected InvalidParams for empty attachment: #{err_empty.inspect}")
+  expect(c.result("merge.state")["files"].empty?, "failed addFiles with empty attachment left files behind")
+
+  # 2. Valid media + attachment adds both atomically, and one undo/redo toggles both.
+  added = c.result("merge.addFiles", "paths" => [ wav ], "attachments" => [ img ])
+  expect(added["files"].size == 1, "expected 1 media file: #{added['files'].inspect}")
+  att = added["tracks"].find { |t| t["type"] == "attachment" }
+  expect(att && att["name"] == "cover.png", "expected cover.png attachment in #{added['tracks'].inspect}")
+
+  undone = c.result("merge.undo")
+  expect(undone["files"].empty? && undone["tracks"].none? { |t| t["type"] == "attachment" },
+         "single undo must revert both media and attachment: #{undone.inspect}")
+
+  redone = c.result("merge.redo")
+  expect(redone["files"].size == 1 && redone["tracks"].any? { |t| t["type"] == "attachment" && t["name"] == "cover.png" },
+         "single redo must restore both media and attachment: #{redone.inspect}")
+
+  # 3. WebM mode refuses addFiles with attachments upfront without adding the media file.
+  c.result("merge.new")
+  c.result("merge.set", "key" => "webm", "value" => true)
+  err_webm = c.call("merge.addFiles", "paths" => [ wav ], "attachments" => [ img ])["error"]
+  expect(err_webm && err_webm["code"] == -32602 && err_webm["message"].include?("WebM"),
+         "expected WebM attachment refusal: #{err_webm.inspect}")
+  expect(c.result("merge.state")["files"].empty?, "refused WebM addFiles left media file behind")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

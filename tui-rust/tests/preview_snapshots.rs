@@ -305,7 +305,10 @@ fn marks_in_the_open_box_number_themselves_and_renumber() {
             .collect()
     };
 
-    // Nothing marked: no ticks in the box, and the footer offers `space mark` rather than a count.
+    // Step off `..` onto `A.mkv`: nothing marked, no ticks, and the footer offers `space mark` rather than a count.
+    preview
+        .app_mut()
+        .key_in_opening(KeyCode::Down, KeyModifiers::NONE);
     let initial_text = preview.render(80, 24).lines();
     assert!(
         initial_text.iter().any(|line| line.contains("space mark")),
@@ -321,13 +324,11 @@ fn marks_in_the_open_box_number_themselves_and_renumber() {
         "something is ticked already"
     );
 
-    // Space steps past `..`, which is walked into rather than marked.
     let space = |preview: &mut Preview| {
         preview
             .app_mut()
             .key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
     };
-    space(&mut preview);
 
     // One marked is a tick and nothing beside it: a set of one has no order.
     space(&mut preview);
@@ -343,7 +344,7 @@ fn marks_in_the_open_box_number_themselves_and_renumber() {
     assert!(
         one_marked
             .iter()
-            .any(|line| line.contains("1 marked") && line.contains("esc clear")),
+            .any(|line| line.contains("1 media") && line.contains("esc clear")),
         "the count and what esc now means are not both said:\n{}",
         one_marked.join("\n")
     );

@@ -298,6 +298,7 @@ fn the_requests_the_app_sends_are_the_ones_the_core_answers() {
             &mut app,
             Request::AddFiles {
                 paths: vec![paths[2].clone()],
+                attachments: Vec::new(),
             },
         );
         assert_eq!(app.state.files.len(), 3, "added file missing: {:?}", app.message());

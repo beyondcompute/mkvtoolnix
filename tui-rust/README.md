@@ -47,8 +47,9 @@ to live output). Mouse clicks, row drags and scrollbars work throughout.
   `Ctrl+U` clears a cell or option, closes a file (in `Files`), removes an
   added attachment or restores embedded chapters, tags or attachment names
   ([metadata contract](../doc/frontend-decoupling/protocol.md#files-and-tracks)).
-- **Attachments and cover art (`Ctrl+O`, `c`, `v`):** `Ctrl+O` attaches files
-  from disk (`@+` added, `@` embedded). On an included JPEG or PNG in a
+- **Attachments and cover art (`Ctrl+O`, `c`, `v`):** `Ctrl+O` attaches any
+  file from disk (`@+` added, `@` embedded); `o` also marks common fonts,
+  images and text files with `+` to attach alongside media. On an included JPEG or PNG in a
   Matroska project, `c` assigns or generates the four cover slots (poster, small
   poster, landscape, small landscape) with rename preview (**Will rename**) and
   applies as one undo step. `v` opens a read-only preview on the local desktop

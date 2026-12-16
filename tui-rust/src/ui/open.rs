@@ -49,11 +49,11 @@ pub fn render_image_picker(
     )
 }
 
-/// Superscript mark position when more than one file is marked.
+/// Superscript mark position when more than one media file is marked.
 fn order_of(field: &Opening, entry: &crate::paths::Entry) -> Option<&'static str> {
-    let at = field.mark_of(entry)?;
+    let at = field.media_mark_of(entry)?;
 
-    (field.marked() > 1).then(|| crate::model::superscript(at))
+    (field.marked_media() > 1).then(|| crate::model::superscript(at))
 }
 
 fn surface(field: &Opening, state: &crate::model::State) -> path_box::Surface {
@@ -93,22 +93,30 @@ fn listing(field: &Opening, title: String, error: Option<&str>) -> path_box::Sur
             .matches()
             .iter()
             .enumerate()
-            .map(|(at, entry)| path_box::Row {
-                shown: entry.shown(),
-                chosen: field.is_chosen(at),
-                marked: field.is_marked(entry),
-                apart: !entry.directory && crate::paths::is_configuration(&entry.name),
-                kind: if entry.directory {
-                    if entry.name == ".." {
-                        path_box::RowKind::Parent
+            .map(|(at, entry)| {
+                let attachment_marked = field.is_marked_attachment(entry);
+                let media_marked = field.media_mark_of(entry).is_some();
+                path_box::Row {
+                    shown: entry.shown(),
+                    chosen: field.is_chosen(at),
+                    marked: media_marked,
+                    attachment_marked,
+                    attachable_dim: field.attachable_dim(entry),
+                    apart: !entry.directory && crate::paths::is_configuration(&entry.name),
+                    kind: if entry.directory {
+                        if entry.name == ".." {
+                            path_box::RowKind::Parent
+                        } else {
+                            path_box::RowKind::Directory
+                        }
                     } else {
-                        path_box::RowKind::Directory
-                    }
-                } else {
-                    path_box::RowKind::File
-                },
-                order: order_of(field, entry),
-                dim: field.dims(entry),
+                        path_box::RowKind::File
+                    },
+                    order: order_of(field, entry),
+                    badge: (attachment_marked && matches!(field.what(), Opens::Beside))
+                        .then_some(" attachment! "),
+                    dim: field.dims(entry),
+                }
             })
             .collect(),
         at: field.at(),

@@ -145,9 +145,12 @@ fn surface(field: &Saving) -> path_box::Surface {
             shown: "../".to_owned(),
             chosen: field.is_chosen(0),
             marked: false,
+            attachment_marked: false,
+            attachable_dim: false,
             apart: false,
             kind: path_box::RowKind::Parent,
             order: None,
+            badge: None,
             dim: false,
         })
         .into_iter()
@@ -160,6 +163,8 @@ fn surface(field: &Saving) -> path_box::Surface {
                     shown: entry.shown(),
                     chosen: field.is_chosen(at + parent_offset),
                     marked: false,
+                    attachment_marked: false,
+                    attachable_dim: false,
                     apart: false,
                     kind: if entry.directory {
                         path_box::RowKind::Directory
@@ -167,6 +172,7 @@ fn surface(field: &Saving) -> path_box::Surface {
                         path_box::RowKind::File
                     },
                     order: None,
+                    badge: None,
                     dim: false,
                 }),
         )

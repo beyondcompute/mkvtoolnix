@@ -304,6 +304,35 @@ impl Theme {
         self.plain_only(style, Modifier::BOLD)
     }
 
+    /// Muted green tint for unmarked attachable files in Open (distinct from grey junk).
+    pub fn attachable_dim(&self) -> Style {
+        match self.mode {
+            Mode::Dark | Mode::Light => Style::default().fg(Color::Indexed(65)),
+            Mode::Plain => Style::default().add_modifier(Modifier::DIM | Modifier::ITALIC),
+        }
+    }
+
+    /// Solid background block for the 1-cell `+` attachment mark in Open and Attach.
+    pub fn attachment_mark(&self, chosen: bool) -> Style {
+        match self.mode {
+            Mode::Dark => Style::default()
+                .bg(self.kind_attachment)
+                .fg(Color::Indexed(232))
+                .add_modifier(Modifier::BOLD),
+            Mode::Light => Style::default()
+                .bg(self.kind_attachment)
+                .fg(Color::Indexed(231))
+                .add_modifier(Modifier::BOLD),
+            Mode::Plain if chosen => Style::default().add_modifier(Modifier::BOLD),
+            Mode::Plain => Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD),
+        }
+    }
+
+    /// Right-aligned ` Attachment! ` pill on marked attachment rows in Open.
+    pub fn attachment_tag(&self, chosen: bool) -> Style {
+        self.attachment_mark(chosen)
+    }
+
     /// Pane border, bold and accented when the pane has focus.
     pub fn border(&self, focused: bool) -> Style {
         match focused {
@@ -1186,9 +1215,21 @@ mod contrast {
                         CursorState::Focused,
                     ),
                 ),
+                ("attachment mark (idle)", theme.attachment_mark(false)),
+                ("attachment mark (chosen)", theme.attachment_mark(true)),
+                ("attachment tag (idle)", theme.attachment_tag(false)),
+                ("attachment tag (chosen)", theme.attachment_tag(true)),
             ] {
                 assert_style_contrast(which, name, style);
             }
+
+            assert_contrast(
+                which,
+                "attachable dim",
+                fg_of(theme.attachable_dim()),
+                ground,
+                3.0,
+            );
 
             for kind in KINDS {
                 for cursor in [CursorState::Idle, CursorState::Focused] {
@@ -1690,6 +1731,11 @@ mod tests {
                 "cursor_cell(reversed)".into(),
                 theme.cursor_cell(theme.normal(), false),
             ),
+            ("attachable_dim".into(), theme.attachable_dim()),
+            ("attachment_mark(false)".into(), theme.attachment_mark(false)),
+            ("attachment_mark(true)".into(), theme.attachment_mark(true)),
+            ("attachment_tag(false)".into(), theme.attachment_tag(false)),
+            ("attachment_tag(true)".into(), theme.attachment_tag(true)),
         ];
 
         for age in [0, Theme::ARRIVAL_MS / 3, Theme::ARRIVAL_MS, u128::MAX] {

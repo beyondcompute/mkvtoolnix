@@ -163,7 +163,9 @@ decodeRequest(QString const &method,
   if (method == Q("identify.file"))
     return Identify{p.text(Q("path"))};
   if (method == Q("merge.addFiles"))
-    return AddFiles{p.list(Q("paths")), p.has(Q("select")) ? p.flag(Q("select"), true) : true};
+    return AddFiles{p.list(Q("paths")),
+                    p.has(Q("select")) ? p.flag(Q("select"), true) : true,
+                    p.has(Q("attachments")) ? p.list(Q("attachments"), true) : QStringList{}};
   if (method == Q("merge.installEncodedTrack"))
     return InstallEncodedTrack{p.text(Q("track")), p.text(Q("path"))};
   if (method == Q("merge.appendFiles")) {

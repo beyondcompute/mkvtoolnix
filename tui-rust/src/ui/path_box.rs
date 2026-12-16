@@ -25,12 +25,15 @@ pub struct Row {
     pub shown: String,
     pub chosen: bool,
     pub marked: bool,
+    pub attachment_marked: bool,
+    pub attachable_dim: bool,
     /// Highlighted in a distinct hue (e.g. `.mtxcfg` configuration files in Open).
     pub apart: bool,
     /// File row, child directory (`■`), or parent directory (`↑`).
     pub kind: RowKind,
     /// Superscript position in an ordered multi-file selection.
     pub order: Option<&'static str>,
+    pub badge: Option<&'static str>,
     pub dim: bool,
 }
 
@@ -266,6 +269,8 @@ fn build_body(
             }
             let style = if row.chosen {
                 theme.text_entry()
+            } else if row.attachable_dim {
+                theme.attachable_dim()
             } else if row.dim {
                 theme.dim()
             } else if row.apart {
@@ -293,15 +298,38 @@ fn build_body(
                 }
             };
 
-            let marks_width = super::display_width(&marks);
-            let entry_room = (width as usize).saturating_sub(marks_width);
+            let marks_width = if row.attachment_marked {
+                3
+            } else {
+                super::display_width(&marks)
+            };
+            let badge_gap = 2usize;
+            let badge_text = row.badge.filter(|badge| {
+                (width as usize) >= marks_width + 12 + badge_gap + super::display_width(badge)
+            });
+            let badge_cost =
+                badge_text.map_or(0, |badge| badge_gap + super::display_width(badge));
+            let entry_room = (width as usize).saturating_sub(marks_width + badge_cost);
             let shown = super::elide_middle(&row.shown, entry_room);
-            let used = marks_width + super::display_width(&shown);
-            lines.push(Line::from(vec![
-                Span::styled(marks, mark_style),
-                Span::styled(shown, style),
-                Span::styled(" ".repeat((width as usize).saturating_sub(used)), style),
-            ]));
+            let used = marks_width + super::display_width(&shown) + badge_cost;
+            let pad = " ".repeat((width as usize).saturating_sub(used));
+
+            let mut spans = Vec::with_capacity(6);
+            if row.attachment_marked {
+                spans.push(Span::styled(" ", style));
+                spans.push(Span::styled("+", theme.attachment_mark(row.chosen)));
+                spans.push(Span::styled(" ", style));
+            } else {
+                spans.push(Span::styled(marks, mark_style));
+            }
+            spans.push(Span::styled(shown, style));
+            if let Some(badge) = badge_text {
+                spans.push(Span::styled(format!("{pad}  "), style));
+                spans.push(Span::styled(badge, theme.attachment_tag(row.chosen)));
+            } else {
+                spans.push(Span::styled(pad, style));
+            }
+            lines.push(Line::from(spans));
         }
     }
     lines.resize_with(list_end, Line::default);
@@ -546,10 +574,13 @@ mod tests {
             rows: vec![Row {
                 order: None,
                 marked: false,
+                attachment_marked: false,
+                attachable_dim: false,
                 chosen: true,
                 dim: false,
                 apart: false,
                 kind: RowKind::File,
+                badge: None,
                 shown: "file.mkv".into(),
             }],
             at: 0,
@@ -576,10 +607,13 @@ mod tests {
             rows: vec![Row {
                 order: None,
                 marked: false,
+                attachment_marked: false,
+                attachable_dim: false,
                 chosen: false,
                 dim: false,
                 apart: false,
                 kind: RowKind::File,
+                badge: None,
                 shown: "12345".into(),
             }],
             at: 0,
@@ -621,5 +655,67 @@ mod tests {
             Some('['),
             "second button drifted from button_positions: {rendered:?} vs {positions:?}"
         );
+    }
+
+    #[test]
+    fn marked_attachment_row_renders_plus_block_and_flush_badge() {
+        for (theme, which) in [(Theme::dark(), "dark"), (Theme::light(), "light")] {
+            let surface = Surface {
+                title: " open ".into(),
+                fields_before: Vec::new(),
+                empty: String::new(),
+                rows: vec![Row {
+                    order: None,
+                    marked: false,
+                    attachment_marked: true,
+                    attachable_dim: false,
+                    chosen: true,
+                    dim: false,
+                    apart: false,
+                    kind: RowKind::File,
+                    badge: Some(" attachment! "),
+                    shown: "poster.jpg".into(),
+                }],
+                at: 0,
+                error: None,
+                actions: Vec::new(),
+                footer: "esc cancel".into(),
+            };
+
+            let placement = Placement {
+                area: Rect::new(0, 0, 50, 10),
+                inner: Rect::new(1, 1, 40, 8),
+                fields: 0,
+                from: 0,
+                capacity: 1,
+                shown: 1,
+                gap: false,
+                status: false,
+                actions: false,
+            };
+            let (lines, _) = build_body(&surface, &theme, &placement);
+            let rendered: String = lines[0].spans.iter().map(|s| s.content.as_ref()).collect();
+            assert_eq!(crate::ui::display_width(&rendered), 40, "{which}: {rendered:?}");
+            assert!(rendered.starts_with(" + poster.jpg"), "{which}: {rendered:?}");
+            assert!(rendered.ends_with(" attachment! "), "{which}: {rendered:?}");
+
+            let plus_span = &lines[0].spans[1];
+            assert_eq!(plus_span.content, "+");
+            assert_eq!(plus_span.style, theme.attachment_mark(true), "{which}");
+            let badge_span = lines[0].spans.last().expect("badge span");
+            assert_eq!(badge_span.content, " attachment! ");
+            assert_eq!(badge_span.style, theme.attachment_tag(true), "{which}");
+
+            // Narrow box omits the right-aligned badge rather than crushing the filename.
+            let narrow = Placement {
+                area: Rect::new(0, 0, 26, 10),
+                inner: Rect::new(1, 1, 24, 8),
+                ..placement
+            };
+            let (narrow_lines, _) = build_body(&surface, &theme, &narrow);
+            let narrow_rendered: String = narrow_lines[0].spans.iter().map(|s| s.content.as_ref()).collect();
+            assert_eq!(crate::ui::display_width(&narrow_rendered), 24);
+            assert!(!narrow_rendered.contains("attachment!"), "{which}: {narrow_rendered:?}");
+        }
     }
 }

@@ -26,7 +26,7 @@ pub use encoding::{
     Source, encode_keys_row, widest_encode_keys_row,
 };
 pub use log::{Log, LogPosition, Message, Severity};
-pub use opening::{ImagePickerOutcome, Opening, Opens, opening_keys_row};
+pub use opening::{EntryRole, ImagePickerOutcome, Opening, Opens, opening_keys_row};
 pub use saving::{DirectoryName, Saving, saving_keys_row};
 pub use surface::SurfaceBinding;
 pub(crate) use surface::{find_surface_action, surface_keys_row, surface_plain};

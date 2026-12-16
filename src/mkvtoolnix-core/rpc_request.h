@@ -45,6 +45,7 @@ struct AddFiles {
   static constexpr bool changesConfiguration = true;
   QStringList paths;
   bool select{true};
+  QStringList attachments;
 };
 
 struct InstallEncodedTrack {

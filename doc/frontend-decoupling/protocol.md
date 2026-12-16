@@ -155,7 +155,7 @@ and destination.
 
 | method | answers |
 |---|---|
-| `merge.addFiles {paths, select?}` | identifies and adds (`select` defaults to `true`); returns the state |
+| `merge.addFiles {paths, select?, attachments?}` | identifies and adds (`select` defaults to `true`), optionally validating and attaching `attachments` upfront in one undo step; returns the state |
 | `merge.installEncodedTrack {track, path}` | validates a replacement file that is new to the project, installs it for a standalone audio track (refusing `short`/`sparse` sources), and returns `{track, state}` with the replacement’s ID |
 | `merge.appendFiles {paths?, files?, target, continues?}` | appends rather than muxing beside |
 | `merge.unappendFiles {files}` | an appended file becomes one of its own |

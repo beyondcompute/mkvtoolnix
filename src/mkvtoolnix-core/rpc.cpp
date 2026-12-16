@@ -1441,6 +1441,22 @@ Server::dispatch(Rpc::Request const &request) {
     auto before = Snapshot::of(*m_session.config);
     auto const &paths = command->paths;
 
+    QList<Merge::AttachmentPtr> additions;
+    if (!command->attachments.isEmpty()) {
+      if (effectiveWebmMode(*m_session.config))
+        return DispatchResult::error(RpcError::InvalidParams, Q("WebM does not support attachments"));
+
+      for (auto const &path : command->attachments) {
+        QFileInfo info{path};
+        if (!info.isFile() || !info.isReadable() || (info.size() <= 0))
+          return DispatchResult::error(RpcError::InvalidParams, Q("Cannot attach %1").arg(path));
+        auto prep = prepareAttachment(*m_session.config, info.absoluteFilePath(), true);
+        if (!prep.attachment)
+          return DispatchResult::error(RpcError::InvalidParams, Q("Attachment %1 exceeds the Matroska size limit").arg(path));
+        additions << prep.attachment;
+      }
+    }
+
     QString error;
     auto identified = identifyAll(paths, error);
 
@@ -1461,7 +1477,14 @@ Server::dispatch(Rpc::Request const &request) {
         deselectTracks(*file);
       refreshDestination(*m_session.config);
     }
-    m_session.recordUndo(identified->size() > 1 ? Q("opening files") : Q("opening a file"), before, *m_session.config);
+
+    if (!additions.isEmpty())
+      m_session.config->m_attachments << additions;
+
+    auto label = !additions.isEmpty()      ? Q("opening files and attachments")
+               : identified->size() > 1    ? Q("opening files")
+               :                             Q("opening a file");
+    m_session.recordUndo(label, before, *m_session.config);
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session, true));
   }

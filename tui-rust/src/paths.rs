@@ -360,6 +360,18 @@ pub fn taken(typed: &str, entry: &Entry) -> String {
     }
 }
 
+/// Whether `path` has a common attachment extension for Open (`o`): fonts, images, or plain text/notes.
+pub fn is_attachable(path: &str) -> bool {
+    Path::new(path).extension().is_some_and(|extension| {
+        [
+            "ttf", "otf", "ttc", "woff", "woff2", "jpg", "jpeg", "png", "webp", "gif", "bmp",
+            "tif", "tiff", "svg", "txt", "md", "pdf",
+        ]
+        .iter()
+        .any(|known| extension.eq_ignore_ascii_case(known))
+    })
+}
+
 /// Whether `path` has the `.mtxcfg` extension.
 pub fn is_configuration(path: &str) -> bool {
     Path::new(path)

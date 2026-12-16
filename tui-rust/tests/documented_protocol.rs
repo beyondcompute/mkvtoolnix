@@ -99,6 +99,7 @@ fn sent() -> Vec<(&'static str, &'static str, Value)> {
             wire::AddFiles {
                 paths: vec!["a.mkv".to_owned()],
                 select: Some(false),
+                attachments: vec!["Poster.png".to_owned()],
             }
         ),
         entry!(

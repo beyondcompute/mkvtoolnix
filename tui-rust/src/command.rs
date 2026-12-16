@@ -38,6 +38,7 @@ pub enum Request {
     /// Add files muxed in parallel with existing inputs.
     AddFiles {
         paths: Vec<String>,
+        attachments: Vec<String>,
     },
     AddAttachments {
         paths: Vec<String>,
@@ -189,7 +190,8 @@ mod tests {
         let path = || "/media/incoming/Show.mkv".to_owned();
 
         assert!(Request::AddFiles {
-            paths: vec![path()]
+            paths: vec![path()],
+            attachments: Vec::new(),
         }
         .brings_files());
         assert!(Request::AppendFiles {

@@ -13,6 +13,22 @@ pub enum Opens {
     After(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryRole {
+    Parent,
+    Directory,
+    Project,
+    Media,
+    Attachment,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct MarkedFile {
+    pub(super) path: String,
+    pub(super) attachment: bool,
+}
+
 /// State of the Open / Append file browser dialog.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Opening {
@@ -24,8 +40,9 @@ pub struct Opening {
     pub(super) row_chosen: bool,
     pub(super) what: Opens,
     pub(super) files: OpeningFiles,
+    pub(super) allow_attachments: bool,
     /// Marked absolute file paths in selection order.
-    pub(super) marked: Vec<String>,
+    pub(super) marked: Vec<MarkedFile>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -49,7 +66,12 @@ pub enum ImagePickerOutcome {
 }
 
 impl Opening {
-    pub(super) fn new(query: String, what: Opens, files: OpeningFiles) -> Self {
+    pub(super) fn new(
+        query: String,
+        what: Opens,
+        files: OpeningFiles,
+        allow_attachments: bool,
+    ) -> Self {
         let mut field = Self {
             query: TextField::with_value(query),
             matches: Vec::new(),
@@ -58,6 +80,7 @@ impl Opening {
             row_chosen: false,
             what,
             files,
+            allow_attachments,
             marked: Vec::new(),
         };
         field.relist();
@@ -73,29 +96,91 @@ impl Opening {
     }
 
     pub fn cover_images_in(directory: String) -> Self {
-        Self::new(directory, Opens::Beside, OpeningFiles::CoverImages)
+        Self::new(directory, Opens::Beside, OpeningFiles::CoverImages, false)
     }
 
     pub fn query(&self) -> &str {
         self.query.as_str()
     }
 
+    pub fn role(&self, entry: &crate::paths::Entry) -> EntryRole {
+        if entry.directory {
+            return if entry.name == ".." {
+                EntryRole::Parent
+            } else {
+                EntryRole::Directory
+            };
+        }
+
+        if matches!(self.what, Opens::Attachments) {
+            return EntryRole::Attachment;
+        }
+        if matches!(self.files, OpeningFiles::CoverImages) {
+            return EntryRole::Media;
+        }
+        if crate::paths::is_configuration(&entry.name) {
+            return EntryRole::Project;
+        }
+        if entry.media {
+            return EntryRole::Media;
+        }
+        if matches!(self.what, Opens::Beside)
+            && self.allow_attachments
+            && crate::paths::is_attachable(&entry.name)
+        {
+            return EntryRole::Attachment;
+        }
+
+        EntryRole::Other
+    }
+
+    pub fn can_mark(&self, entry: &crate::paths::Entry) -> bool {
+        matches!(self.role(entry), EntryRole::Media | EntryRole::Attachment)
+    }
+
     pub fn marked(&self) -> usize {
         self.marked.len()
     }
 
-    pub fn is_marked(&self, entry: &crate::paths::Entry) -> bool {
-        self.mark_of(entry).is_some()
+    pub fn marked_media(&self) -> usize {
+        self.marked.iter().filter(|item| !item.attachment).count()
     }
 
-    /// 1-based position of `entry` in the marked list.
-    pub fn mark_of(&self, entry: &crate::paths::Entry) -> Option<usize> {
+    pub fn marked_attachments(&self) -> usize {
+        self.marked.iter().filter(|item| item.attachment).count()
+    }
+
+    fn marked_entry(&self, entry: &crate::paths::Entry) -> Option<&MarkedFile> {
+        let path = self.absolute(entry)?;
+        self.marked.iter().find(|marked| marked.path == path)
+    }
+
+    pub fn is_marked(&self, entry: &crate::paths::Entry) -> bool {
+        self.marked_entry(entry).is_some()
+    }
+
+    pub fn is_marked_attachment(&self, entry: &crate::paths::Entry) -> bool {
+        self.marked_entry(entry).is_some_and(|item| item.attachment)
+    }
+
+    /// 1-based position of `entry` among marked media files (never for attachments).
+    pub fn media_mark_of(&self, entry: &crate::paths::Entry) -> Option<usize> {
         let path = self.absolute(entry)?;
 
         self.marked
             .iter()
-            .position(|marked| *marked == path)
+            .filter(|item| !item.attachment)
+            .position(|marked| marked.path == path)
             .map(|at| at + 1)
+    }
+
+    pub fn blocked_attachment(&self, entry: &crate::paths::Entry) -> bool {
+        !entry.directory
+            && matches!(self.what, Opens::Beside)
+            && !self.allow_attachments
+            && !crate::paths::is_configuration(&entry.name)
+            && !entry.media
+            && crate::paths::is_attachable(&entry.name)
     }
 
     pub(super) fn absolute(&self, entry: &crate::paths::Entry) -> Option<String> {
@@ -124,7 +209,16 @@ impl Opening {
     }
 
     pub fn dims(&self, entry: &crate::paths::Entry) -> bool {
-        !entry.directory && !entry.media
+        matches!(self.role(entry), EntryRole::Other)
+            || (matches!(self.role(entry), EntryRole::Attachment)
+                && matches!(self.what, Opens::Beside)
+                && !self.is_marked(entry))
+    }
+
+    pub fn attachable_dim(&self, entry: &crate::paths::Entry) -> bool {
+        matches!(self.role(entry), EntryRole::Attachment)
+            && matches!(self.what, Opens::Beside)
+            && !self.is_marked(entry)
     }
 
     pub fn chosen(&self) -> Option<&crate::paths::Entry> {
@@ -444,23 +538,48 @@ pub(super) const OPENING_KEYS: &[SurfaceBinding<OpeningAction>] = &[
 
 pub(super) fn opening_label(action: OpeningAction, field: &Opening) -> Option<&'static str> {
     let marked = field.marked();
+    let media = field.marked_media();
+    let attachments = field.marked_attachments();
     let cover_images = matches!(field.files, OpeningFiles::CoverImages);
+    let chosen_role = field.chosen().map(|entry| field.role(entry));
+
     Some(match action {
         OpeningAction::Commit if cover_images => "choose image",
-        OpeningAction::Commit if marked == 1 => "open it",
-        OpeningAction::Commit if marked > 1 => "open them",
-        OpeningAction::Commit if field.chosen().is_none() => "open what is typed",
-        OpeningAction::Commit => "open",
+        OpeningAction::Commit if marked > 0 => match (field.what(), media, attachments) {
+            (Opens::Attachments, _, _) => "attach",
+            (Opens::Beside, 0, _) => "attach",
+            (Opens::Beside, _, 0) if media == 1 => "open it",
+            (Opens::Beside, _, 0) => "open them",
+            (Opens::Beside, _, _) => "open & attach",
+            (Opens::After(_), 1, _) => "append it",
+            (Opens::After(_), _, _) => "append them",
+        },
+        OpeningAction::Commit => match chosen_role {
+            None => "open what is typed",
+            Some(EntryRole::Parent) => "go up",
+            Some(EntryRole::Directory) => "open dir",
+            Some(EntryRole::Project) => "load project",
+            Some(EntryRole::Attachment) => "attach",
+            Some(EntryRole::Media) => match field.what() {
+                Opens::After(_) => "append",
+                _ => "open",
+            },
+            Some(EntryRole::Other) => return None,
+        },
 
         OpeningAction::Leave if marked > 0 => "clear",
         OpeningAction::Leave => "cancel",
 
         OpeningAction::Mark if cover_images => return None,
-        OpeningAction::Mark if field.chosen().is_none() => return None,
-        OpeningAction::Mark if field.chosen().is_some_and(|entry| field.is_marked(entry)) => {
+        OpeningAction::Mark
+            if field
+                .chosen()
+                .is_some_and(|entry| field.is_marked(entry)) =>
+        {
             "unmark"
         }
-        OpeningAction::Mark => "mark",
+        OpeningAction::Mark if field.chosen().is_some_and(|entry| field.can_mark(entry)) => "mark",
+        OpeningAction::Mark => return None,
 
         OpeningAction::Upwards | OpeningAction::Complete if marked > 0 => return None,
         OpeningAction::Upwards if field.chosen().is_none() => return None,
@@ -477,10 +596,23 @@ pub(super) fn opening_label(action: OpeningAction, field: &Opening) -> Option<&'
 
 pub fn opening_keys_row(field: &Opening) -> String {
     let keys = surface_keys_row(OPENING_KEYS, |action| opening_label(action, field));
-    match field.marked() {
-        0 => keys,
-        many => format!("{many} marked  {keys}"),
-    }
+    let media = field.marked_media();
+    let attachments = field.marked_attachments();
+    let prefix = match (field.what(), media, attachments) {
+        (_, 0, 0) => {
+            return if field.chosen().is_some_and(|entry| field.blocked_attachment(entry)) {
+                format!("WebM: no attachments  {keys}")
+            } else {
+                keys
+            };
+        }
+        (Opens::Attachments, _, _) => format!("{} marked", field.marked()),
+        (_, m, 0) => format!("{m} media"),
+        (_, 0, 1) => "1 attach".to_owned(),
+        (_, 0, a) => format!("{a} attach"),
+        (_, m, a) => format!("{m} media · {a} attach"),
+    };
+    format!("{prefix}  {keys}")
 }
 
 impl App {
@@ -490,12 +622,23 @@ impl App {
             .clone()
             .unwrap_or_else(crate::paths::current_directory);
 
+        let allow_attachments = match what {
+            Opens::Beside => self.supports_cover_art && !self.state.global.is_webm_output(),
+            Opens::Attachments => true,
+            Opens::After(_) => false,
+        };
+
         let media = if matches!(what, Opens::Attachments) {
             std::collections::HashSet::new()
         } else {
             self.media.clone()
         };
-        self.mode = Mode::Opening(Opening::new(query, what, OpeningFiles::Media(media)));
+        self.mode = Mode::Opening(Opening::new(
+            query,
+            what,
+            OpeningFiles::Media(media),
+            allow_attachments,
+        ));
     }
 
     pub fn opening(&self) -> Option<&Opening> {
@@ -561,12 +704,18 @@ impl App {
             return false;
         };
 
+        let role = field.role(&entry);
+        let markable = matches!(role, EntryRole::Media | EntryRole::Attachment);
         if let Some(path) = field.absolute(&entry) {
-            match field.marked.iter().position(|marked| *marked == path) {
+            match field.marked.iter().position(|marked| marked.path == path) {
                 Some(at) => {
                     field.marked.remove(at);
                 }
-                None => field.marked.push(path),
+                None if markable => field.marked.push(MarkedFile {
+                    path,
+                    attachment: role == EntryRole::Attachment,
+                }),
+                None => {}
             }
         }
 
@@ -617,8 +766,11 @@ impl App {
     }
 
     fn commit_opening(&mut self) -> Option<Request> {
-        let has_marked = match &self.mode {
-            Mode::Opening(field) => !field.marked.is_empty(),
+        let (has_marked, chosen_role) = match &self.mode {
+            Mode::Opening(field) => (
+                !field.marked.is_empty(),
+                field.chosen().map(|entry| field.role(entry)),
+            ),
             _ => return None,
         };
 
@@ -627,6 +779,12 @@ impl App {
                 return None;
             };
             if field.walk_if_directory() {
+                return None;
+            }
+            if matches!(chosen_role, Some(EntryRole::Other)) {
+                if field.chosen().is_some_and(|entry| field.blocked_attachment(entry)) {
+                    self.set_notice("WebM does not allow attachments".to_owned());
+                }
                 return None;
             }
             if field.chosen_path().is_empty() {
@@ -640,21 +798,46 @@ impl App {
             return None;
         };
 
-        let paths = if !field.marked.is_empty() {
-            field.marked
-        } else {
-            let path = field.chosen_path();
-            if path.is_empty() {
-                return None;
+        if !field.marked.is_empty() {
+            let mut media = Vec::new();
+            let mut attachments = Vec::new();
+            for item in field.marked {
+                if item.attachment {
+                    attachments.push(item.path);
+                } else {
+                    media.push(item.path);
+                }
             }
-            vec![path]
-        };
 
-        if paths.len() == 1
-            && crate::paths::is_configuration(&paths[0])
-            && matches!(field.what, Opens::Beside)
-        {
-            let path = paths.into_iter().next().expect("checked len == 1");
+            return match field.what {
+                Opens::Attachments => Some(Request::AddAttachments { paths: attachments }),
+                Opens::After(target) => (!media.is_empty()).then_some(Request::AppendFiles {
+                    paths: media,
+                    target,
+                }),
+                Opens::Beside => match (media.is_empty(), attachments.is_empty()) {
+                    (false, _) => Some(Request::AddFiles {
+                        paths: media,
+                        attachments,
+                    }),
+                    (true, false) if self.facts.open() => {
+                        Some(Request::AddAttachments { paths: attachments })
+                    }
+                    (true, false) => {
+                        self.set_notice("open a media file first to attach files".to_owned());
+                        None
+                    }
+                    (true, true) => None,
+                },
+            };
+        }
+
+        let path = field.chosen_path();
+        if path.is_empty() {
+            return None;
+        }
+
+        if crate::paths::is_configuration(&path) && matches!(field.what, Opens::Beside) {
             if !self.facts.open() {
                 return Some(Request::OpenConfig { path });
             }
@@ -670,11 +853,25 @@ impl App {
             return None;
         }
 
-        Some(match field.what {
-            Opens::Beside => Request::AddFiles { paths },
-            Opens::Attachments => Request::AddAttachments { paths },
-            Opens::After(target) => Request::AppendFiles { paths, target },
-        })
+        match field.what {
+            Opens::Beside if matches!(chosen_role, Some(EntryRole::Attachment)) => {
+                if self.facts.open() {
+                    Some(Request::AddAttachments { paths: vec![path] })
+                } else {
+                    self.set_notice("open a media file first to attach files".to_owned());
+                    None
+                }
+            }
+            Opens::Beside => Some(Request::AddFiles {
+                paths: vec![path],
+                attachments: Vec::new(),
+            }),
+            Opens::Attachments => Some(Request::AddAttachments { paths: vec![path] }),
+            Opens::After(target) => Some(Request::AppendFiles {
+                paths: vec![path],
+                target,
+            }),
+        }
     }
 }
 
@@ -724,6 +921,7 @@ mod tests {
             row_chosen: false,
             what: Opens::Beside,
             files: OpeningFiles::Media(std::collections::HashSet::new()),
+            allow_attachments: false,
             marked: Vec::new(),
         }
     }
@@ -1040,7 +1238,7 @@ mod tests {
 
         // Order is the order they were marked in, because appending is ordered -- part two before part three is the whole point of appending.
         let request = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
-        let Some(Request::AddFiles { paths }) = request else {
+        let Some(Request::AddFiles { paths, .. }) = request else {
             panic!("expected an add, got {request:?}")
         };
         assert_eq!(paths.len(), 2, "enter took something other than the marks");
@@ -1086,7 +1284,7 @@ mod tests {
 
         app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
         let request = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
-        let Some(Request::AddFiles { paths }) = request else {
+        let Some(Request::AddFiles { paths, .. }) = request else {
             panic!("expected an add, got {request:?}")
         };
         assert_eq!(paths.len(), 2, "two directories, two files");
@@ -1261,7 +1459,7 @@ mod tests {
 
         let beside = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
         assert!(
-            matches!(&beside, Some(Request::AddFiles { paths }) if paths[0].ends_with("part2.mkv")),
+            matches!(&beside, Some(Request::AddFiles { paths, .. }) if paths[0].ends_with("part2.mkv")),
             "opening did not add: {beside:?}"
         );
 
@@ -1408,7 +1606,7 @@ mod tests {
 
         let request = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
         assert!(
-            matches!(&request, Some(Request::AddFiles { paths }) if paths == &[at.join("not-there.mkv").to_string_lossy()]),
+            matches!(&request, Some(Request::AddFiles { paths, .. }) if paths == &[at.join("not-there.mkv").to_string_lossy()]),
             "enter did not take the typed path: {request:?}"
         );
 
@@ -1557,7 +1755,7 @@ mod tests {
 
         let request = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
         assert!(
-            matches!(&request, Some(Request::AddFiles { paths }) if paths.len() == 1 && paths[0].ends_with("/a.mkv")),
+            matches!(&request, Some(Request::AddFiles { paths, .. }) if paths.len() == 1 && paths[0].ends_with("/a.mkv")),
             "expected marked a.mkv to be added, got {request:?}"
         );
         assert!(
@@ -1572,11 +1770,11 @@ mod tests {
         app.point_in_opening(0); // `..`
         let request = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
         assert!(
-            matches!(&request, Some(Request::AddFiles { paths }) if paths.len() == 1 && paths[0].ends_with("/a.mkv")),
+            matches!(&request, Some(Request::AddFiles { paths, .. }) if paths.len() == 1 && paths[0].ends_with("/a.mkv")),
             "expected marked a.mkv to be added when cursor is on .., got {request:?}"
         );
 
-        // Marking a single `.mtxcfg` while cursor moves onto `c.mkv` routes to OpenConfig confirmation.
+        // Space does not mark `.mtxcfg`; pressing Enter directly on `.mtxcfg` prompts to replace open configuration.
         app.act(Action::Open);
         app.point_in_opening(3); // b.mtxcfg
         assert_eq!(
@@ -1584,12 +1782,14 @@ mod tests {
             Some("b.mtxcfg")
         );
         app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        assert_eq!(app.opening().unwrap().marked(), 0, ".mtxcfg must not be markable");
+        app.point_in_opening(3); // b.mtxcfg
         assert_eq!(app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE), None);
         assert!(
             app.mode()
                 .confirming()
                 .is_some_and(|c| c.question().contains("b.mtxcfg")),
-            "marked .mtxcfg should prompt to replace open configuration"
+            "hovered .mtxcfg should prompt to replace open configuration"
         );
 
         let _ = std::fs::remove_dir_all(&directory);
@@ -1608,7 +1808,7 @@ mod tests {
         typed(&mut app, "definitely-not-a-real-file-12345.mkv");
 
         let request = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
-        let Some(Request::AddFiles { paths }) = request else {
+        let Some(Request::AddFiles { paths, .. }) = request else {
             panic!("expected AddFiles, got {request:?}");
         };
         assert_eq!(paths.len(), 1);
@@ -1633,5 +1833,127 @@ mod tests {
         typed(&mut app, "/foo/bar/../");
         control(&mut app, 'u');
         assert_eq!(app.opening().unwrap().query(), "/");
+    }
+
+    #[test]
+    fn open_classifies_marks_and_commits_media_and_narrow_attachments() {
+        for ext in ["ttf", "otf", "ttc", "woff", "woff2", "jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff", "svg", "txt", "md", "pdf"] {
+            assert!(crate::paths::is_attachable(&format!("file.{ext}")), "{ext} should be attachable");
+        }
+        for ext in ["nfo", "zip", "mkv", "srt", "mtxcfg"] {
+            assert!(!crate::paths::is_attachable(&format!("file.{ext}")), "{ext} must not be in narrow attachables");
+        }
+
+        let directory = scratch("open-mixed-attach");
+        for name in ["a.mkv", "b.srt", "font.ttf", "junk.nfo", "notes.txt", "proj.mtxcfg"] {
+            std::fs::write(directory.join(name), b"x").expect("fixture file");
+        }
+
+        let media_set: std::collections::HashSet<String> = ["mkv", "srt"].into_iter().map(str::to_owned).collect();
+
+        // Empty workspace: mixing media + attachments works in one Request::AddFiles,
+        // while attachment-only closes with a helpful notice instead of hiding attachments behind welcome screen.
+        let mut empty_app = App::starting_from(
+            crate::model::State::default(),
+            Some(format!("{}/", directory.display())),
+        );
+        empty_app.learn_cover_art(true);
+        empty_app.knows_media(media_set.clone());
+        empty_app.act(Action::Open);
+
+        let rows: Vec<String> = empty_app.opening().unwrap().matches().iter().map(|e| e.name.clone()).collect();
+        let idx = |name: &str| rows.iter().position(|n| n == name).expect(name);
+
+        // Attachment-only on empty workspace is refused visibly.
+        empty_app.point_in_opening(idx("notes.txt"));
+        assert_eq!(empty_app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE), None);
+        assert!(empty_app.opening().is_none());
+        assert!(
+            empty_app.message().is_some_and(|m| m.contains("open a media file first")),
+            "expected notice for attachment-only on empty workspace, got {:?}",
+            empty_app.message()
+        );
+
+        // Re-open, mark a.mkv + font.ttf + b.srt + try marking junk.nfo and proj.mtxcfg.
+        empty_app.act(Action::Open);
+        empty_app.point_in_opening(idx("a.mkv"));
+        empty_app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        empty_app.point_in_opening(idx("font.ttf"));
+        empty_app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        empty_app.point_in_opening(idx("b.srt"));
+        empty_app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        empty_app.point_in_opening(idx("junk.nfo"));
+        empty_app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        empty_app.point_in_opening(idx("proj.mtxcfg"));
+        empty_app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+
+        let field = empty_app.opening().unwrap();
+        assert_eq!(field.marked_media(), 2);
+        assert_eq!(field.marked_attachments(), 1);
+        assert_eq!(field.media_mark_of(&field.matches()[idx("a.mkv")]), Some(1));
+        assert_eq!(field.media_mark_of(&field.matches()[idx("b.srt")]), Some(2));
+        assert_eq!(field.media_mark_of(&field.matches()[idx("font.ttf")]), None);
+        assert!(field.is_marked_attachment(&field.matches()[idx("font.ttf")]));
+        assert!(!field.is_marked(&field.matches()[idx("junk.nfo")]));
+        assert!(!field.is_marked(&field.matches()[idx("proj.mtxcfg")]));
+        assert!(opening_keys_row(field).contains("2 media · 1 attach"));
+        assert!(opening_keys_row(field).contains("enter open & attach"));
+
+        let req = empty_app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
+        let Some(Request::AddFiles { paths, attachments }) = req else {
+            panic!("expected AddFiles with media + attachments, got {req:?}");
+        };
+        assert_eq!(paths.len(), 2);
+        assert!(paths[0].ends_with("a.mkv") && paths[1].ends_with("b.srt"));
+        assert_eq!(attachments.len(), 1);
+        assert!(attachments[0].ends_with("font.ttf"));
+
+        // Open Matroska workspace: single hovered attachment Enter commits AddAttachments, WebM refuses.
+        let mut open_app = App::starting_from(
+            crate::preview::sample_state(),
+            Some(format!("{}/", directory.display())),
+        );
+        open_app.learn_cover_art(true);
+        open_app.knows_media(media_set.clone());
+        open_app.act(Action::Open);
+        open_app.point_in_opening(idx("notes.txt"));
+        let req2 = open_app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(
+            matches!(&req2, Some(Request::AddAttachments { paths }) if paths.len() == 1 && paths[0].ends_with("notes.txt")),
+            "expected AddAttachments on open workspace, got {req2:?}"
+        );
+
+        // Append mode (`a`): requires Files focus; attachments are not markable.
+        open_app.act(Action::Focus(crate::app::Pane::Files));
+        open_app.act(Action::Append);
+        open_app.point_in_opening(idx("font.ttf"));
+        assert!(!open_app.opening().unwrap().can_mark(&open_app.opening().unwrap().matches()[idx("font.ttf")]));
+        assert_eq!(open_app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE), None);
+
+        // Attach mode (`Ctrl+O`): allows marking even junk.nfo without media order numbers.
+        open_app.key_in_opening(KeyCode::Esc, KeyModifiers::NONE);
+        open_app.act(Action::OpenAttachments);
+        open_app.point_in_opening(idx("junk.nfo"));
+        open_app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        let att_field = open_app.opening().unwrap();
+        assert_eq!(att_field.marked_media(), 0);
+        assert_eq!(att_field.marked_attachments(), 1);
+        assert_eq!(att_field.media_mark_of(&att_field.matches()[idx("junk.nfo")]), None);
+        let req3 = open_app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(matches!(&req3, Some(Request::AddAttachments { paths }) if paths[0].ends_with("junk.nfo")));
+
+        // WebM mode blocks attachment marking and Enter in `o`.
+        let mut webm_state = crate::preview::sample_state();
+        webm_state.global.effective_webm = true;
+        let mut webm_app = App::starting_from(webm_state, Some(format!("{}/", directory.display())));
+        webm_app.learn_cover_art(true);
+        webm_app.knows_media(media_set);
+        webm_app.act(Action::Open);
+        webm_app.point_in_opening(idx("font.ttf"));
+        assert!(opening_keys_row(webm_app.opening().unwrap()).contains("WebM: no attachments"));
+        assert_eq!(webm_app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE), None);
+        assert!(webm_app.message().is_some_and(|m| m.contains("WebM")));
+
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

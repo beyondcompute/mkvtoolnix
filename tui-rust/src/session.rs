@@ -299,10 +299,11 @@ pub fn apply(
             }
         },
 
-        Request::AddFiles { paths } => client
+        Request::AddFiles { paths, attachments } => client
             .ask(wire::AddFiles {
                 paths,
                 select: None,
+                attachments,
             })
             .map(Some),
         Request::AddAttachments { paths } => client.ask(wire::AddAttachments { paths }).map(Some),
@@ -723,6 +724,7 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
         match client.ask(wire::AddFiles {
             paths: vec![path.clone()],
             select: Some(false),
+            attachments: Vec::new(),
         }) {
             Ok(state) => {
                 application.adopt(state);
