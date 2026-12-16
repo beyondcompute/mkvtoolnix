@@ -175,6 +175,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Option<super::Bar>
         offset,
         rows,
         pane.lines.len(),
+        focused,
     );
     super::overflow_marks(
         frame,

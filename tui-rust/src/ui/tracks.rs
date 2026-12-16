@@ -786,6 +786,7 @@ pub fn render(
         offset,
         height,
         listed.len(),
+        focused,
     );
 
     let rule_row = match view.layout.tracks_header {

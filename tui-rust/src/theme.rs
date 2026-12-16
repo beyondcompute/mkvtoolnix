@@ -58,6 +58,9 @@ pub struct Theme {
     empty_focused_text: Color,
     /// Border colour for unfocused panes.
     border_idle: Color,
+    /// Foreground colour of the scrollbar thumb when its pane has focus or not.
+    scrollbar_thumb_focused: Color,
+    scrollbar_thumb_idle: Color,
     /// Captions, borders, and secondary labels.
     secondary: Color,
     /// Caption over an editable column.
@@ -118,6 +121,8 @@ impl Theme {
             empty_focused_text: Color::Indexed(236),
             divider: Color::Indexed(231),
             border_idle: Color::Indexed(240),
+            scrollbar_thumb_focused: Color::Indexed(37),
+            scrollbar_thumb_idle: Color::Indexed(244),
             secondary: Color::Indexed(245),
             heading: Color::Indexed(245),
             accent: Color::Indexed(45),
@@ -165,6 +170,8 @@ impl Theme {
             empty_focused_text: Color::Indexed(252),
             divider: Color::Indexed(231),
             border_idle: Color::Indexed(250),
+            scrollbar_thumb_focused: Color::Indexed(66),
+            scrollbar_thumb_idle: Color::Indexed(246),
             secondary: Color::Indexed(241),
             heading: Color::Indexed(241),
             accent: Color::Indexed(23),
@@ -211,6 +218,8 @@ impl Theme {
             empty_focused_text: reset,
             divider: reset,
             border_idle: reset,
+            scrollbar_thumb_focused: reset,
+            scrollbar_thumb_idle: reset,
             secondary: reset,
             heading: reset,
             accent: reset,
@@ -355,8 +364,20 @@ impl Theme {
         self.plain_only(style, Modifier::REVERSED)
     }
 
-    pub fn scrollbar_thumb(&self) -> Style {
-        self.normal().add_modifier(Modifier::BOLD)
+    /// Scrollbar thumb (`║`) coloured to harmonize with the pane border when focused
+    /// and stay subdued when unfocused.
+    pub fn scrollbar_thumb(&self, focused: bool) -> Style {
+        let color = if focused {
+            self.scrollbar_thumb_focused
+        } else {
+            self.scrollbar_thumb_idle
+        };
+        let style = Style::default().fg(color);
+        if focused {
+            style.add_modifier(Modifier::BOLD)
+        } else {
+            style
+        }
     }
 
     /// Mark and colour of a log line of the given severity.
@@ -1703,7 +1724,8 @@ mod tests {
             ("border(true)".into(), theme.border(true)),
             ("border(false)".into(), theme.border(false)),
             ("progress_fill".into(), theme.progress_fill()),
-            ("scrollbar_thumb".into(), theme.scrollbar_thumb()),
+            ("scrollbar_thumb(false)".into(), theme.scrollbar_thumb(false)),
+            ("scrollbar_thumb(true)".into(), theme.scrollbar_thumb(true)),
             ("held_row".into(), theme.held_row()),
             ("active_control".into(), theme.active_control()),
             ("text_entry".into(), theme.text_entry()),
@@ -1973,5 +1995,24 @@ mod tests {
         );
         assert_eq!(mode, Some(Mode::Light));
         assert_eq!(idx, 3, "trailing DA1 chunk should be drained before exit");
+    }
+
+    #[test]
+    fn scrollbar_thumb_distinguishes_focus_in_every_theme() {
+        for theme in [Theme::dark(), Theme::light(), Theme::plain()] {
+            let focused = theme.scrollbar_thumb(true);
+            let idle = theme.scrollbar_thumb(false);
+            assert_ne!(
+                focused,
+                idle,
+                "scrollbar thumb should distinguish focus in {:?} mode",
+                theme.mode()
+            );
+            assert!(
+                focused.add_modifier.contains(Modifier::BOLD),
+                "focused scrollbar thumb should carry BOLD in {:?} mode",
+                theme.mode()
+            );
+        }
     }
 }

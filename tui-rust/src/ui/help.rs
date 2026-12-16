@@ -384,6 +384,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<Page> {
                 offset,
                 body_rows,
                 lines.len(),
+                true,
             );
         }
     }

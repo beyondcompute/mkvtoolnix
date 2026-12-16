@@ -150,6 +150,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             window(setup.at(), setup.choices().len(), most),
             listed,
             setup.choices().len(),
+            true,
         );
     }
 }

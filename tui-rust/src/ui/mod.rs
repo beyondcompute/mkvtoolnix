@@ -683,6 +683,7 @@ pub fn scrollbar(
     offset: usize,
     rows: usize,
     total: usize,
+    focused: bool,
 ) -> Option<Bar> {
     let area = scroll_track(
         frame,
@@ -693,6 +694,7 @@ pub fn scrollbar(
         offset,
         rows,
         total,
+        focused,
     )?;
 
     Some(Bar {
@@ -715,12 +717,13 @@ pub fn scroll_track(
     offset: usize,
     rows: usize,
     total: usize,
+    focused: bool,
 ) -> Option<Rect> {
     if rows == 0 || total <= rows || area.width == 0 {
         return None;
     }
 
-    let thumb_style = theme.scrollbar_thumb();
+    let thumb_style = theme.scrollbar_thumb(focused);
     let thumb = thumb(rows, total, offset);
     let x = area.x + area.width - 1;
     let first = area.y + 1 + header_height;

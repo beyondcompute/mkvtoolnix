@@ -223,6 +223,7 @@ pub fn render(
         offset,
         rows,
         total,
+        focused,
     );
     super::overflow_marks(
         frame,
