@@ -86,6 +86,55 @@ impl TextField {
         self.caret = (self.caret + 1).min(self.len());
     }
 
+    pub fn step_word(&mut self, right: bool) {
+        if right {
+            self.step_word_right();
+        } else {
+            self.step_word_left();
+        }
+    }
+
+    pub fn step_word_left(&mut self) {
+        self.caret = self.word_left();
+    }
+
+    pub fn step_word_right(&mut self) {
+        let graphemes: Vec<&str> = self.value.graphemes(true).collect();
+        let mut pos = self.caret.min(graphemes.len());
+        while pos < graphemes.len() && !is_word_grapheme(graphemes[pos]) {
+            pos += 1;
+        }
+        while pos < graphemes.len() && is_word_grapheme(graphemes[pos]) {
+            pos += 1;
+        }
+        self.caret = pos;
+    }
+
+    pub fn delete_word_backward(&mut self) {
+        self.caret = self.caret.min(self.len());
+        let target = self.word_left();
+        if target == self.caret {
+            return;
+        }
+        let from = self.byte_at(target);
+        let to = self.byte_at(self.caret);
+        self.value.replace_range(from..to, "");
+        self.caret = target;
+    }
+
+    fn word_left(&self) -> usize {
+        let caret = self.caret.min(self.len());
+        let graphemes: Vec<&str> = self.value.graphemes(true).take(caret).collect();
+        let mut pos = caret;
+        while pos > 0 && !is_word_grapheme(graphemes[pos - 1]) {
+            pos -= 1;
+        }
+        while pos > 0 && is_word_grapheme(graphemes[pos - 1]) {
+            pos -= 1;
+        }
+        pos
+    }
+
     pub fn jump(&mut self, end: bool) {
         if end {
             self.end();
@@ -112,8 +161,17 @@ impl TextField {
 
         match (code, modifiers) {
             (KeyCode::Char('u'), KeyModifiers::CONTROL) => self.clear(),
+            (KeyCode::Backspace, KeyModifiers::ALT) | (KeyCode::Char('w'), KeyModifiers::CONTROL) => {
+                self.delete_word_backward();
+            }
             (KeyCode::Backspace, KeyModifiers::NONE) => self.backspace(),
             (KeyCode::Delete, KeyModifiers::NONE) => self.delete(),
+            (KeyCode::Left, KeyModifiers::ALT) | (KeyCode::Char('b'), KeyModifiers::ALT) => {
+                self.step_word_left();
+            }
+            (KeyCode::Right, KeyModifiers::ALT) | (KeyCode::Char('f'), KeyModifiers::ALT) => {
+                self.step_word_right();
+            }
             (KeyCode::Left, KeyModifiers::NONE) => self.step_left(),
             (KeyCode::Right, KeyModifiers::NONE) => self.step_right(),
             (KeyCode::Home, KeyModifiers::NONE) => self.home(),
@@ -143,4 +201,8 @@ pub(super) fn graphemes_before(value: &str, byte: usize) -> usize {
         .grapheme_indices(true)
         .filter(|(from, _)| *from < byte)
         .count()
+}
+
+fn is_word_grapheme(grapheme: &str) -> bool {
+    grapheme.chars().any(char::is_alphanumeric)
 }

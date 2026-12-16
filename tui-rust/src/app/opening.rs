@@ -972,7 +972,6 @@ mod tests {
             directory_error: None,
             validation_error: None,
             creating: None,
-            typed: false,
             spot: Spot::Field,
         };
         field.spot = Spot::Button(0);

@@ -943,7 +943,6 @@ use unicode_segmentation::UnicodeSegmentation;
             directory_error: None,
             validation_error: None,
             creating: None,
-            typed: false,
             spot: Spot::Field,
         };
         field.relist();
@@ -1093,9 +1092,9 @@ use unicode_segmentation::UnicodeSegmentation;
         assert!(app.mode().confirming().is_none());
     }
 
-    /// `alt+backspace` walks up a directory in both path boxes.
+    /// `alt+backspace` shaves words in destination/save while walking up a directory in open.
     #[test]
-    fn alt_backspace_goes_up_a_directory_in_both_boxes() {
+    fn alt_backspace_shaves_words_in_saving_and_drops_components_in_open() {
         use crossterm::event::{KeyCode, KeyModifiers};
 
         let root = tempfile::tempdir().expect("a temporary parent");
@@ -1111,20 +1110,32 @@ use unicode_segmentation::UnicodeSegmentation;
             .expect("a state")
         };
 
-        // The destination box: up a directory, and the file name is not the component that gets erased.
+        // The destination box: Alt+Backspace shaves one word from the name without jumping up first.
         let mut app = App::new(state());
         app.act(Action::EditDestination);
         app.key_in_saving(KeyCode::Backspace, KeyModifiers::ALT);
 
+        let inner_dir = format!("{}/", inner.display());
+        let field = app.saving().expect("still open");
+        assert_eq!(field.directory(), inner_dir, "first alt+backspace left inner/");
+        assert_eq!(field.name(), "out.");
+
+        app.key_in_saving(KeyCode::Backspace, KeyModifiers::ALT);
+        let field = app.saving().expect("still open");
+        assert_eq!(field.directory(), inner_dir, "second alt+backspace left inner/");
+        assert_eq!(field.name(), "");
+
+        // Once the name is empty, Alt+Backspace crosses the trailing separator to drop `inner/`.
+        app.key_in_saving(KeyCode::Backspace, KeyModifiers::ALT);
         let field = app.saving().expect("still open");
         assert_eq!(
             field.directory(),
             format!("{}/", root.path().display()),
-            "alt+backspace did not go up a directory"
+            "third alt+backspace did not drop parent directory name"
         );
-        assert_eq!(field.name(), "out.mkv", "it erased the file name");
+        assert_eq!(field.name(), "");
 
-        // And the open box, where it drops the last component of what is typed.
+        // And the open box still drops the last path component.
         let mut app = App::new(state());
         app.act(Action::Open);
         app.key_in_opening(KeyCode::Char('u'), KeyModifiers::CONTROL);
@@ -1137,12 +1148,116 @@ use unicode_segmentation::UnicodeSegmentation;
             "alt+backspace did not drop the last component"
         );
 
-        // Plain backspace still removes one character, in both.
+        // Plain backspace still removes one character.
         app.key_in_opening(KeyCode::Backspace, KeyModifiers::NONE);
         assert!(
             !app.opening().expect("still open").query().ends_with('/'),
             "plain backspace was taken for the modified one"
         );
+    }
+
+    #[test]
+    fn word_navigation_and_delete_work_in_text_field_saving_new_dir_and_prompts() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        use super::text::TextField;
+
+        // 1. TextField boundaries: media filenames, delimiters, punctuation-only, and combining graphemes.
+        let mut field = TextField::with_value("Tears of Steel (1).mkv");
+        field.step_word_left();
+        assert_eq!(field.caret(), "Tears of Steel (1).".len());
+        field.step_word_left();
+        assert_eq!(field.caret(), "Tears of Steel (".len());
+        field.step_word_left();
+        assert_eq!(field.caret(), "Tears of ".len());
+        field.step_word_right();
+        assert_eq!(field.caret(), "Tears of Steel".len());
+        field.delete_word_backward();
+        assert_eq!(field.as_str(), "Tears of  (1).mkv");
+
+        let mut snake = TextField::with_value("my_movie_1080p.mkv");
+        assert!(snake.apply_edit_key(KeyCode::Char('b'), KeyModifiers::ALT));
+        assert_eq!(snake.caret(), "my_movie_1080p.".len());
+        assert!(snake.apply_edit_key(KeyCode::Char('w'), KeyModifiers::CONTROL));
+        assert_eq!(snake.as_str(), "my_movie_mkv");
+        assert!(snake.apply_edit_key(KeyCode::Char('f'), KeyModifiers::ALT));
+        assert_eq!(snake.caret(), "my_movie_mkv".len());
+
+        let mut punct = TextField::with_value("  --..  ");
+        punct.step_word_left();
+        assert_eq!(punct.caret(), 0);
+        punct.step_word_right();
+        assert_eq!(punct.caret(), 8);
+        punct.delete_word_backward();
+        assert_eq!(punct.as_str(), "");
+
+        // Combining grapheme counts as one cluster for caret position.
+        let mut combined = TextField::with_value("cafe\u{0301} bar");
+        combined.step_word_left();
+        assert_eq!(combined.caret(), 5);
+        combined.step_word_left();
+        assert_eq!(combined.caret(), 0);
+        combined.step_word_right();
+        assert_eq!(combined.caret(), 4);
+        assert!(combined.apply_edit_key(KeyCode::Backspace, KeyModifiers::ALT));
+        assert_eq!(combined.as_str(), " bar");
+        assert_eq!(combined.caret(), 0);
+
+        // 2. Saving (`d` and `s` and `new dir`), including returning focus from list rows.
+        let root = tempfile::tempdir().expect("temp dir");
+        let dir = root.path().join("movies");
+        std::fs::create_dir(&dir).expect("dir");
+        let dest = dir.join("Tears of Steel (1).mkv").to_string_lossy().into_owned();
+        let mut app = app_with_destination(&dest);
+        app.act(Action::EditDestination);
+        // Move focus into the directory list (`../`), then Alt+Left returns to Spot::Field.
+        app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
+        assert!(!app.saving().unwrap().on_field());
+        app.key_in_saving(KeyCode::Left, KeyModifiers::ALT);
+        assert!(app.saving().unwrap().on_field());
+        assert_eq!(app.saving().unwrap().name(), "Tears of Steel (1).mkv");
+        app.key_in_saving(KeyCode::Char('b'), KeyModifiers::ALT);
+        app.key_in_saving(KeyCode::Backspace, KeyModifiers::ALT);
+        assert_eq!(app.saving().unwrap().name(), "Tears of 1).mkv");
+        app.key_in_saving(KeyCode::Char('f'), KeyModifiers::ALT);
+        app.key_in_saving(KeyCode::Char('w'), KeyModifiers::CONTROL);
+        assert_eq!(app.saving().unwrap().name(), "Tears of ).mkv");
+        // Ctrl+U still goes up a directory in Saving.
+        app.key_in_saving(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        assert_eq!(app.saving().unwrap().directory(), format!("{}/", root.path().display()));
+
+        // `new dir` sub-box inside Saving supports word step & word delete.
+        app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
+        type_saving(&mut app, "season one");
+        app.key_in_saving(KeyCode::Left, KeyModifiers::ALT);
+        app.key_in_saving(KeyCode::Backspace, KeyModifiers::ALT);
+        assert_eq!(
+            app.saving().unwrap().creating_directory().map(DirectoryName::value),
+            Some("one")
+        );
+
+        // `s` (Save Configuration) shaves words in filename without altering directory.
+        let mut save_app = app_with_destination(&dest);
+        save_app.act(Action::Save);
+        let save_dir = save_app.saving().unwrap().directory().to_owned();
+        type_saving(&mut save_app, " my_project");
+        save_app.key_in_saving(KeyCode::Char('w'), KeyModifiers::CONTROL);
+        assert_eq!(save_app.saving().unwrap().directory(), save_dir);
+        assert!(save_app.saving().unwrap().name().ends_with("my_"));
+
+        // 3. Inline Prompt (`Name` and `Properties` value prompt).
+        let mut prompt_app = app_with(1, &["video"]);
+        prompt_app.learn_schema(options_schema());
+        on_property(&mut prompt_app, "delay");
+        assert!(prompt_app.act(Action::Edit).is_none());
+        for ch in "100ms, 200ms".chars() {
+            prompt_app.key_in_prompt(KeyCode::Char(ch), KeyModifiers::NONE);
+        }
+        prompt_app.key_in_prompt(KeyCode::Left, KeyModifiers::ALT);
+        prompt_app.key_in_prompt(KeyCode::Backspace, KeyModifiers::ALT);
+        assert_eq!(prompt_app.prompt().map(Prompt::value), Some("200ms"));
+        prompt_app.key_in_prompt(KeyCode::Right, KeyModifiers::ALT);
+        prompt_app.key_in_prompt(KeyCode::Char('w'), KeyModifiers::CONTROL);
+        assert_eq!(prompt_app.prompt().map(Prompt::value), Some(""));
     }
 
     /// `ctrl+u` walks up a directory here as it does in the open box, and never
@@ -1714,11 +1829,10 @@ use unicode_segmentation::UnicodeSegmentation;
         );
     }
 
-    /// The listing narrows to what is typed, and only to what is typed: a
-    /// directory is how you reach the place you are saving into, so filtering
-    /// those by the output's file name would hide the way there.
+    /// The listing keeps showing all directories and matching outputs in the
+    /// directory while editing the filename, so existing files stay visible as reference.
     #[test]
-    fn the_destination_list_narrows_as_the_name_is_typed() {
+    fn the_destination_list_stays_full_while_the_name_is_edited() {
         use crossterm::event::{KeyCode, KeyModifiers};
 
         let root = tempfile::tempdir().expect("a temporary parent");
@@ -1746,15 +1860,14 @@ use unicode_segmentation::UnicodeSegmentation;
                 .collect()
         };
 
-        // Opening shows the directory: the name in the field was suggested, not typed, and filtering on it would open onto a list of nothing.
         assert_eq!(names(&app), vec!["archive", "alpha.mkv", "beta.mkv"]);
 
-        // Typing narrows the files and never the directories.
+        // Typing or editing the filename keeps existing output files visible (no prefix filtering).
         for _ in 0.."out.mkv".chars().count() {
             app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
         }
         type_saving(&mut app, "al");
-        assert_eq!(names(&app), vec!["archive", "alpha.mkv"]);
+        assert_eq!(names(&app), vec!["archive", "alpha.mkv", "beta.mkv"]);
         assert_eq!(
             app.saving().expect("a destination box").directory(),
             format!("{}/", root.path().display()),

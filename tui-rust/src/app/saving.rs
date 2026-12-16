@@ -17,8 +17,6 @@ pub struct Saving {
     pub(super) directory_error: Option<String>,
     pub(super) validation_error: Option<String>,
     pub(super) creating: Option<DirectoryName>,
-    /// Whether the filename has been edited since entering the current directory.
-    pub(super) typed: bool,
     pub(super) spot: Spot,
 }
 
@@ -237,6 +235,20 @@ impl Saving {
         self.sync_from_field();
     }
 
+    fn backspace_word(&mut self) {
+        self.validation_error = None;
+        if let Some(creating) = &mut self.creating {
+            creating.field.delete_word_backward();
+            creating.error = None;
+            self.spot = Spot::Field;
+            return;
+        }
+
+        self.spot = Spot::Field;
+        self.field.delete_word_backward();
+        self.sync_from_field();
+    }
+
     fn delete(&mut self) {
         self.validation_error = None;
         if let Some(creating) = &mut self.creating {
@@ -272,7 +284,6 @@ impl Saving {
                 self.name = name;
             }
         }
-        self.typed = true;
         self.relist();
     }
 
@@ -286,7 +297,6 @@ impl Saving {
 
     fn walk_to(&mut self, directory: String) {
         self.directory = directory;
-        self.typed = false;
         self.relist();
         self.sync_to_field();
     }
@@ -307,6 +317,12 @@ impl Saving {
             self.spot = Spot::Field;
         }
         self.active_field_mut().step(right);
+    }
+
+    fn step_word(&mut self, right: bool) {
+        self.validation_error = None;
+        self.spot = Spot::Field;
+        self.active_field_mut().step_word(right);
     }
 
     fn jump_caret(&mut self, end: bool) {
@@ -345,12 +361,8 @@ impl Saving {
             return;
         }
 
-        let prefix = match self.typed {
-            true => self.name.clone(),
-            false => String::new(),
-        };
         let purpose = self.purpose.clone();
-        let query = if prefix.starts_with('.') {
+        let query = if self.name.starts_with('.') {
             format!("{directory}.")
         } else {
             directory
@@ -361,15 +373,13 @@ impl Saving {
             &std::collections::HashSet::new(),
             |entry| {
                 if entry.directory {
-                    return !prefix.starts_with('.')
-                        || crate::paths::starts_with_prefix(&entry.name, &prefix);
+                    return true;
                 }
-                let worth_replacing = match purpose {
+                match purpose {
                     SavingPurpose::Configuration => crate::paths::is_configuration(&entry.name),
                     SavingPurpose::Destination => crate::paths::is_output_container(&entry.name),
                     SavingPurpose::ExtractSubtitle { .. } => crate::paths::is_subtitle_file(&entry.name),
-                };
-                worth_replacing && crate::paths::starts_with_prefix(&entry.name, &prefix)
+                }
             },
         );
         self.truncated = self.matches.len() > 200;
@@ -516,12 +526,14 @@ pub(super) enum SavingAction {
     Step(bool),
     Page(bool),
     Sideways(bool),
+    StepWord(bool),
     Cycle(bool),
     Jump(bool),
     Upwards,
     NewDirectory,
     Clear,
     Backspace,
+    BackspaceWord,
     Delete,
 }
 
@@ -583,14 +595,34 @@ pub(super) const SAVING_KEYS: &[SurfaceBinding<SavingAction>] = &[
         SavingAction::Backspace,
         None,
     ),
-    surface_plain(crossterm::event::KeyCode::Delete, SavingAction::Delete, None),
-    surface_ctrl('u', SavingAction::Upwards, Some("ctrl+u")),
-    surface_ctrl('w', SavingAction::Upwards, None),
     surface_key(
         crossterm::event::KeyCode::Backspace,
         crossterm::event::KeyModifiers::ALT,
-        SavingAction::Upwards,
+        SavingAction::BackspaceWord,
     ),
+    surface_ctrl('w', SavingAction::BackspaceWord, None),
+    surface_key(
+        crossterm::event::KeyCode::Left,
+        crossterm::event::KeyModifiers::ALT,
+        SavingAction::StepWord(false),
+    ),
+    surface_key(
+        crossterm::event::KeyCode::Right,
+        crossterm::event::KeyModifiers::ALT,
+        SavingAction::StepWord(true),
+    ),
+    surface_key(
+        crossterm::event::KeyCode::Char('b'),
+        crossterm::event::KeyModifiers::ALT,
+        SavingAction::StepWord(false),
+    ),
+    surface_key(
+        crossterm::event::KeyCode::Char('f'),
+        crossterm::event::KeyModifiers::ALT,
+        SavingAction::StepWord(true),
+    ),
+    surface_plain(crossterm::event::KeyCode::Delete, SavingAction::Delete, None),
+    surface_ctrl('u', SavingAction::Upwards, Some("ctrl+u")),
     surface_ctrl('u', SavingAction::Clear, Some("ctrl+u")),
     surface_plain(
         crossterm::event::KeyCode::Esc,
@@ -650,7 +682,6 @@ impl App {
             directory_error: None,
             validation_error: None,
             creating: None,
-            typed: false,
             spot: Spot::Field,
         };
         field.relist();
@@ -683,7 +714,6 @@ impl App {
             directory_error: None,
             validation_error: None,
             creating: None,
-            typed: false,
             spot: Spot::Field,
         };
         field.relist();
@@ -719,7 +749,6 @@ impl App {
             directory_error: None,
             validation_error: None,
             creating: None,
-            typed: false,
             spot: Spot::Field,
         };
         field.relist();
@@ -779,10 +808,12 @@ impl App {
                     SavingAction::Step(down) => field.step(down),
                     SavingAction::Page(down) => field.page(down),
                     SavingAction::Sideways(right) => field.sideways(right),
+                    SavingAction::StepWord(right) => field.step_word(right),
                     SavingAction::Cycle(forwards) => field.cycle(forwards),
                     SavingAction::Jump(end) => field.jump_caret(end),
                     SavingAction::Clear => field.clear(),
                     SavingAction::Backspace => field.backspace(),
+                    SavingAction::BackspaceWord => field.backspace_word(),
                     SavingAction::Delete => field.delete(),
                     SavingAction::Activate
                     | SavingAction::Upwards

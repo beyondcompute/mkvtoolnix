@@ -1,6 +1,6 @@
 use crate::command::Request;
 
-use super::surface::{SurfaceBinding, find_surface_action, surface_ctrl, surface_plain};
+use super::surface::{SurfaceBinding, find_surface_action, surface_ctrl, surface_key, surface_plain};
 use super::text::TextField;
 use super::{Action, Anchor, App, Cell, Direction, Focus, Mode};
 
@@ -11,8 +11,10 @@ enum PromptAction {
     Commit,
     Clear,
     Backspace,
+    BackspaceWord,
     Delete,
     Step(bool),
+    StepWord(bool),
     Jump(bool),
 }
 
@@ -20,14 +22,40 @@ const PROMPT_KEYS: &[SurfaceBinding<PromptAction>] = &[
     surface_plain(crossterm::event::KeyCode::Esc, PromptAction::Cancel, None),
     surface_plain(crossterm::event::KeyCode::Enter, PromptAction::Commit, None),
     surface_ctrl('u', PromptAction::Clear, None),
+    surface_ctrl('w', PromptAction::BackspaceWord, None),
     surface_plain(
         crossterm::event::KeyCode::Backspace,
         PromptAction::Backspace,
         None,
     ),
+    surface_key(
+        crossterm::event::KeyCode::Backspace,
+        crossterm::event::KeyModifiers::ALT,
+        PromptAction::BackspaceWord,
+    ),
     surface_plain(crossterm::event::KeyCode::Delete, PromptAction::Delete, None),
     surface_plain(crossterm::event::KeyCode::Left, PromptAction::Step(false), None),
     surface_plain(crossterm::event::KeyCode::Right, PromptAction::Step(true), None),
+    surface_key(
+        crossterm::event::KeyCode::Left,
+        crossterm::event::KeyModifiers::ALT,
+        PromptAction::StepWord(false),
+    ),
+    surface_key(
+        crossterm::event::KeyCode::Right,
+        crossterm::event::KeyModifiers::ALT,
+        PromptAction::StepWord(true),
+    ),
+    surface_key(
+        crossterm::event::KeyCode::Char('b'),
+        crossterm::event::KeyModifiers::ALT,
+        PromptAction::StepWord(false),
+    ),
+    surface_key(
+        crossterm::event::KeyCode::Char('f'),
+        crossterm::event::KeyModifiers::ALT,
+        PromptAction::StepWord(true),
+    ),
     surface_plain(crossterm::event::KeyCode::Home, PromptAction::Jump(false), None),
     surface_plain(crossterm::event::KeyCode::End, PromptAction::Jump(true), None),
 ];
@@ -324,8 +352,10 @@ impl App {
                 PromptAction::Commit => return self.commit_prompt(),
                 PromptAction::Clear
                 | PromptAction::Backspace
+                | PromptAction::BackspaceWord
                 | PromptAction::Delete
                 | PromptAction::Step(_)
+                | PromptAction::StepWord(_)
                 | PromptAction::Jump(_) => {
                     if let Some(prompt) = self.prompt_mut() {
                         let _ = prompt.field.apply_edit_key(key, modifiers);
