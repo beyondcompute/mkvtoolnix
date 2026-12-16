@@ -58,8 +58,6 @@ pub struct Hint {
     pub key: &'static str,
     pub label: &'static str,
     pub available: bool,
-    /// Milliseconds this hint has been available, for the band arrival animation.
-    pub age_ms: u128,
     pub scope: crate::app::Scope,
     pub rank: crate::app::Rank,
     pub handover: bool,

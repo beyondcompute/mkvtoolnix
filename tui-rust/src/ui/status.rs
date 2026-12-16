@@ -195,8 +195,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
             let (key_style, label_style) = if available {
                 match entry.handover {
                     true => {
-                        let arriving = view.theme.handover_arriving(entry.age_ms);
-                        (arriving, arriving)
+                        let handover = view.theme.handover();
+                        (handover, handover)
                     }
                     false => (view.theme.heading(), view.theme.normal()),
                 }
@@ -557,7 +557,6 @@ mod tests {
     fn a_hint_is_measured_in_cells_not_characters() {
         let wide = Hint {
             key: "x",
-            age_ms: u128::MAX,
             label: "日本語音声",
             available: true,
             scope: Scope::Global,
@@ -567,7 +566,6 @@ mod tests {
         };
         let plain = Hint {
             key: "x",
-            age_ms: u128::MAX,
             label: "abcde",
             available: true,
             scope: Scope::Global,
@@ -762,7 +760,6 @@ mod tests {
             .into_iter()
             .filter(|(_, actions)| actions != &[crate::app::Action::CycleLog])
             .map(|(key, actions)| Hint {
-                age_ms: u128::MAX,
                 key,
                 label: actions[0].label(),
                 available: true,
@@ -826,46 +823,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_band_eases_in_and_then_stops_changing() {
-        use crate::theme::Theme;
-
-        for (which, theme) in [("dark", Theme::dark()), ("light", Theme::light())] {
-            let at = |age| theme.handover_arriving(age).bg;
-
-            assert_eq!(at(0), None, "{which}: the band is there on the first frame");
-
-            let settled = theme.handover().bg;
-            for age in [Theme::ARRIVAL_MS, Theme::ARRIVAL_MS * 4, u128::MAX] {
-                assert_eq!(at(age), settled, "{which}: still moving at {age}");
-            }
-
-            let between: Vec<Option<ratatui::style::Color>> = (1..20)
-                .map(|n| at(Theme::ARRIVAL_MS * n / 20))
-                .filter(|ground| ground.is_some() && *ground != settled)
-                .collect();
-
-            assert!(
-                !between.is_empty(),
-                "{which}: the band appears whole rather than arriving"
-            );
-
-            let walked: Vec<Option<ratatui::style::Color>> =
-                (0..=20).map(|n| at(Theme::ARRIVAL_MS * n / 20)).collect();
-            let mut seen = Vec::new();
-            for ground in walked {
-                if seen.last() != Some(&ground) {
-                    assert!(!seen.contains(&ground), "{which}: {ground:?} came back");
-                    seen.push(ground);
-                }
-            }
-        }
-    }
-
     fn hint(key: &'static str, scope: Scope, available: bool) -> Hint {
         Hint {
             key,
-            age_ms: u128::MAX,
             label: "does",
             available,
             scope,

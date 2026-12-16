@@ -98,8 +98,6 @@ pub struct Theme {
     alert_background: Color,
     /// Foreground text inside an active `accent`-backed control.
     accent_text: Color,
-    /// Background stops easing a newly available `handover` band in (empty: no fade).
-    arrival_ramp: &'static [Color],
     /// Track-kind glyph colours on the theme's own ground.
     kind_video: Color,
     kind_audio: Color,
@@ -144,12 +142,6 @@ impl Theme {
             alert_text: Color::Indexed(224),
             alert_background: Color::Indexed(52),
             accent_text: Color::Indexed(232),
-            arrival_ramp: &[
-                Color::Indexed(235),
-                Color::Indexed(237),
-                Color::Indexed(239),
-                Color::Indexed(241),
-            ],
             kind_video: Color::Indexed(213),
             kind_audio: Color::Indexed(80),
             kind_subtitles: Color::Indexed(221),
@@ -193,7 +185,6 @@ impl Theme {
             alert_text: Color::Indexed(88),
             alert_background: Color::Indexed(224),
             accent_text: Color::Indexed(231),
-            arrival_ramp: &[Color::Indexed(254), Color::Indexed(253)],
             kind_video: Color::Indexed(90),
             kind_audio: Color::Indexed(23),
             kind_subtitles: Color::Indexed(58),
@@ -241,7 +232,6 @@ impl Theme {
             alert_text: reset,
             alert_background: reset,
             accent_text: reset,
-            arrival_ramp: &[],
             kind_video: reset,
             kind_audio: reset,
             kind_subtitles: reset,
@@ -590,27 +580,6 @@ impl Theme {
             .bg(self.handover_ground);
         self.plain_only(style, Modifier::REVERSED)
     }
-
-    /// Style for a `handover` hint band `age_ms` after becoming available.
-    pub fn handover_arriving(&self, age_ms: u128) -> Style {
-        let text = Style::default().fg(self.editable_text);
-        let ramp = self.arrival_ramp;
-
-        let Some(last) = ramp.len().checked_sub(1) else {
-            return self.handover();
-        };
-
-        let slices = ramp.len() as u128 + 1;
-        let at = (age_ms.min(Self::ARRIVAL_MS) * slices / Self::ARRIVAL_MS) as usize;
-
-        match at.checked_sub(1) {
-            None => text,
-            Some(stop) => text.bg(ramp[stop.min(last)]),
-        }
-    }
-
-    /// Duration of the `handover` arrival fade in milliseconds.
-    pub const ARRIVAL_MS: u128 = 400;
 
     pub fn divider(&self) -> Style {
         Style::default()
@@ -1179,10 +1148,6 @@ mod contrast {
                 ("subtitles kind", theme.kind_subtitles),
                 ("meta kind", theme.kind_meta),
                 ("attachment kind", theme.kind_attachment),
-                (
-                    "handover arriving, at once",
-                    fg_of(theme.handover_arriving(0)),
-                ),
             ] {
                 assert_contrast(which, name, colour, ground, 4.5);
             }
@@ -1209,14 +1174,6 @@ mod contrast {
                 ("active control", theme.active_control()),
                 ("text entry", theme.text_entry()),
                 ("handover band", theme.handover()),
-                (
-                    "handover arriving, early",
-                    theme.handover_arriving(Theme::ARRIVAL_MS / 2),
-                ),
-                (
-                    "handover arriving, late",
-                    theme.handover_arriving(Theme::ARRIVAL_MS * 3 / 4),
-                ),
                 ("ok notice", theme.ok_notice()),
                 ("notice", theme.notice()),
                 ("alert notice", theme.alert_notice()),
@@ -1760,13 +1717,6 @@ mod tests {
             ("attachment_tag(true)".into(), theme.attachment_tag(true)),
         ];
 
-        for age in [0, Theme::ARRIVAL_MS / 3, Theme::ARRIVAL_MS, u128::MAX] {
-            styles.push((
-                format!("handover_arriving({age})"),
-                theme.handover_arriving(age),
-            ));
-        }
-
         for severity in [Severity::Refused, Severity::Warning, Severity::Failed] {
             styles.push((format!("severity({severity:?})"), theme.severity(severity)));
         }
@@ -1904,11 +1854,6 @@ mod tests {
         );
 
         assert!(theme.handover().add_modifier.contains(Modifier::REVERSED));
-        assert_eq!(
-            theme.handover_arriving(0),
-            theme.handover(),
-            "there is no fade without colour"
-        );
         assert_ne!(
             modifiers(theme.ok_notice()),
             modifiers(theme.normal()),

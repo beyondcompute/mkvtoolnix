@@ -1,19 +1,13 @@
-//! Status-bar hint resolution and availability aging.
+//! Status-bar hint resolution.
 
 use crate::{app, keys, ui};
 
-/// Builds status-bar hints from `keymap` and tracks how long each has been available in `since`.
-pub fn bar_hints(
-    application: &app::App,
-    keymap: &[keys::Binding],
-    since: &mut std::collections::HashMap<&'static str, u128>,
-    now: u128,
-) -> Vec<ui::Hint> {
+/// Builds status-bar hints from `keymap` for the active keyboard mode.
+pub fn bar_hints(application: &app::App, keymap: &[keys::Binding]) -> Vec<ui::Hint> {
     keys::hints(keymap)
         .into_iter()
         .filter_map(|(hint, actions)| {
             if hint == "f/t/p/d" && application.cell_takes_text() {
-                since.remove(hint);
                 return None;
             }
 
@@ -28,14 +22,6 @@ pub fn bar_hints(
                 .map(|action| action.rank())
                 .unwrap_or(app::Rank::Working);
 
-            let age_ms = match available {
-                true => now.saturating_sub(*since.entry(hint).or_insert(now)),
-                false => {
-                    since.remove(hint);
-                    0
-                }
-            };
-
             let opens_surface = actions.len() == 1
                 && actions[0].opens_a_surface()
                 && !(actions[0] == app::Action::Encode
@@ -48,7 +34,6 @@ pub fn bar_hints(
                 key: hint,
                 label,
                 available,
-                age_ms,
                 scope,
                 rank,
                 handover: opens_surface,
@@ -165,15 +150,10 @@ mod tests {
         let mut application = app::App::new(preview::sample_state());
         let keymap = keys::default_keymap();
         let append = |application: &app::App| {
-            bar_hints(
-                application,
-                &keymap,
-                &mut std::collections::HashMap::new(),
-                0,
-            )
-            .into_iter()
-            .find(|hint| hint.action == Some(app::Action::Append))
-            .expect("the append hint")
+            bar_hints(application, &keymap)
+                .into_iter()
+                .find(|hint| hint.action == Some(app::Action::Append))
+                .expect("the append hint")
         };
 
         let hint = append(&application);
@@ -197,44 +177,10 @@ mod tests {
     }
 
     #[test]
-    fn a_hint_that_comes_back_arrives_again() {
-        let application = app::App::new(preview::sample_state());
-        let keymap = keys::default_keymap();
-        let mut since = std::collections::HashMap::new();
-
-        let age_of = |hints: &[ui::Hint], key: &str| {
-            hints
-                .iter()
-                .find(|hint| hint.key == key)
-                .map(|hint| (hint.available, hint.age_ms))
-        };
-
-        let hints = bar_hints(&application, &keymap, &mut since, 1_000);
-        assert_eq!(age_of(&hints, "q"), Some((true, 0)));
-
-        let hints = bar_hints(&application, &keymap, &mut since, 1_250);
-        assert_eq!(age_of(&hints, "q"), Some((true, 250)));
-
-        let empty = app::App::new(
-            serde_json::from_str(r#"{"global":{},"files":[],"tracks":[]}"#).expect("a state"),
-        );
-        let hints = bar_hints(&empty, &keymap, &mut since, 9_000);
-        assert_eq!(age_of(&hints, "s"), Some((false, 0)));
-
-        let hints = bar_hints(&application, &keymap, &mut since, 9_100);
-        assert_eq!(age_of(&hints, "s"), Some((true, 0)));
-    }
-
-    #[test]
     fn a_hint_that_names_a_pair_still_carries_its_rank() {
         let application = app::App::new(preview::sample_state());
         let keymap = keys::default_keymap();
-        let hints = bar_hints(
-            &application,
-            &keymap,
-            &mut std::collections::HashMap::new(),
-            0,
-        );
+        let hints = bar_hints(&application, &keymap);
 
         for (key, actions) in keys::hints(&keymap) {
             let hint = hints
@@ -557,7 +503,7 @@ mod tests {
         ]);
         let keymap = keys::default_keymap();
         let bar_entry = |app: &app::App, target_key: &str| {
-            bar_hints(app, &keymap, &mut std::collections::HashMap::new(), 0)
+            bar_hints(app, &keymap)
                 .into_iter()
                 .find(|h| h.key == target_key)
                 .map(|h| (h.label, h.available))
@@ -591,7 +537,7 @@ mod tests {
         ]);
         let keymap = keys::default_keymap();
         let bar_entry = |app: &app::App, target_key: &str| {
-            bar_hints(app, &keymap, &mut std::collections::HashMap::new(), 0)
+            bar_hints(app, &keymap)
                 .into_iter()
                 .find(|h| h.key == target_key)
                 .map(|h| (h.label, h.available))

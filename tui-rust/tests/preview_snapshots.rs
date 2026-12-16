@@ -3857,7 +3857,7 @@ fn live_stage_distinguishes_disabled_global_hidden_contextual_and_handover_hints
         .any(|spot| spot.action == Action::Undo));
 
     // Selecting an eligible standalone audio track (`t2` has audio track at index 2) with encoders
-    // ready activates `e encode` as a clickable handover hint that arrives smoothly with elapsed_ms.
+    // ready activates `e encode` as a clickable handover hint rendered immediately in handover style.
     let audio_row = row_for_track(&undo_preview.app().state, 2).expect("audio track t2 row");
     undo_preview.app_mut().learn_encoders(Encoders::Ready {
         encoders: vec![Encoder {
@@ -3869,23 +3869,13 @@ fn live_stage_distinguishes_disabled_global_hidden_contextual_and_handover_hints
         stream_identity: true,
     });
     let mut audio_preview = undo_preview.row(audio_row);
-    let arriving = audio_preview.render(200, 24);
-    let text = arriving.lines();
-    assert!(arriving
+    let settled = audio_preview.render(200, 24);
+    let stext = settled.lines();
+    assert!(settled
         .drawn
         .hints
         .iter()
         .any(|spot| spot.action == Action::Encode));
-    let enc_y = text
-        .iter()
-        .rposition(|line| line.contains("e encode"))
-        .expect("encode hint row") as u16;
-    let enc_x = column_of(&text[enc_y as usize], "encode").expect("encode label") as u16;
-    assert_eq!(arriving.buffer[(enc_x, enc_y)].bg, ratatui::style::Color::Reset);
-
-    audio_preview.advance_ms(Theme::ARRIVAL_MS);
-    let settled = audio_preview.render(200, 24);
-    let stext = settled.lines();
     let enc_y = stext
         .iter()
         .rposition(|line| line.contains("e encode"))

@@ -1,8 +1,6 @@
 //! Frame layout, rendering, and input-event driver shared between the live
 //! terminal loop and stateful TUI tests.
 
-use std::collections::HashMap;
-
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::layout::Rect;
 
@@ -34,7 +32,6 @@ pub struct Stage {
     pub keymap: Vec<keys::Binding>,
     pub base_layout: Layout,
     pub theme: theme::Theme,
-    pub hint_since: HashMap<&'static str, u128>,
     pub reordering: Option<wire::MoveCheckpoint>,
     pub elapsed_ms: u128,
     pub now_ms: u128,
@@ -49,7 +46,6 @@ impl Stage {
             keymap: keys::default_keymap(),
             base_layout: Layout::default(),
             theme,
-            hint_since: HashMap::new(),
             reordering: None,
             elapsed_ms: 0,
             now_ms: 1_000,
@@ -129,12 +125,7 @@ impl Stage {
                 .collect(),
         );
 
-        let hints = bar_hints(
-            &self.app,
-            &self.keymap,
-            &mut self.hint_since,
-            self.elapsed_ms,
-        );
+        let hints = bar_hints(&self.app, &self.keymap);
 
         let dragging = self.pointer.drag_request().map(|(pane, edge)| match edge {
             None => ui::DragFeedback::Held(pane),

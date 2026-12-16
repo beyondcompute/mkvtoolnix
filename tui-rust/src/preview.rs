@@ -133,11 +133,6 @@ impl Preview {
         self
     }
 
-    /// Advances the elapsed timer by `delta` milliseconds (for handover arrival checks).
-    pub fn advance_ms(&mut self, delta: u128) {
-        self.stage.elapsed_ms = self.stage.elapsed_ms.saturating_add(delta);
-    }
-
     /// Synchronizes viewports, runs [`Stage::render`], and returns the buffer paired with [`ui::Drawn`].
     pub fn render(&mut self, width: u16, height: u16) -> Rendered {
         let mut terminal =
