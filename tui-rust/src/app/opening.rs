@@ -592,7 +592,12 @@ pub(super) fn opening_label(action: OpeningAction, field: &Opening) -> Option<&'
         OpeningAction::Mark if field.chosen().is_some_and(|entry| field.can_mark(entry)) => "mark",
         OpeningAction::Mark => return None,
 
-        OpeningAction::Upwards | OpeningAction::Complete if marked > 0 => return None,
+        OpeningAction::Complete if marked > 0 => match chosen_role {
+            Some(EntryRole::Parent) => "go up",
+            Some(EntryRole::Directory) => "open dir",
+            _ => return None,
+        },
+        OpeningAction::Upwards if marked > 0 => return None,
         OpeningAction::Upwards if field.chosen().is_none() => return None,
         OpeningAction::Upwards => "up",
         OpeningAction::Complete if field.chosen().is_none() => return None,
@@ -2054,6 +2059,60 @@ mod tests {
 
         app.finish_opening();
         assert!(app.opening().is_none());
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn marked_open_shows_tab_directory_hints_and_keeps_marks_across_dirs() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let directory = scratch("tab-dirs-when-marked");
+        std::fs::create_dir_all(directory.join("sub")).expect("subdir");
+        std::fs::write(directory.join("a.mkv"), b"").expect("a.mkv");
+        std::fs::write(directory.join("sub/b.mkv"), b"").expect("sub/b.mkv");
+
+        let mut app = App::starting_from(
+            crate::preview::sample_state(),
+            Some(format!("{}/", directory.display())),
+        );
+        app.knows_media(["mkv".to_owned()].into_iter().collect());
+        app.act(Action::Open);
+
+        let idx = |app: &App, name: &str| {
+            app.opening()
+                .unwrap()
+                .matches()
+                .iter()
+                .position(|entry| entry.name == name)
+                .unwrap_or_else(|| panic!("missing entry {name}"))
+        };
+
+        // Mark `a.mkv`, then point at `sub/`: footer shows `tab open dir` alongside `enter open it`.
+        app.point_in_opening(idx(&app, "a.mkv"));
+        app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        app.point_in_opening(idx(&app, "sub"));
+        let row = opening_keys_row(app.opening().unwrap());
+        assert!(row.contains("tab open dir"), "got {row:?}");
+        assert!(row.contains("enter open it"), "got {row:?}");
+        assert!(row.contains("esc clear"), "got {row:?}");
+
+        // Pressing Tab enters `sub/` while keeping the mark; `..` shows `tab go up`.
+        app.key_in_opening(KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(app.opening().unwrap().marked(), 1);
+        app.point_in_opening(0);
+        let up_row = opening_keys_row(app.opening().unwrap());
+        assert!(up_row.contains("tab go up"), "got {up_row:?}");
+
+        // Pressing Tab on `..` returns to parent with `a.mkv` still marked; on a file row `tab` stays hidden.
+        app.key_in_opening(KeyCode::Tab, KeyModifiers::NONE);
+        let a_index = idx(&app, "a.mkv");
+        app.point_in_opening(a_index);
+        let field = app.opening().unwrap();
+        assert_eq!(field.marked(), 1);
+        assert!(field.is_marked(&field.matches()[a_index]));
+        let file_row = opening_keys_row(field);
+        assert!(!file_row.contains("tab "), "got {file_row:?}");
 
         let _ = std::fs::remove_dir_all(&directory);
     }
