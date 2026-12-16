@@ -80,6 +80,10 @@ configure-mac *args:
         fi
     done
     ./configure ${configure_args[@]+"${configure_args[@]}"} "$@"
+    # Upstream rake.d/pch.rb only tracks common_pch.h, not build-config or the
+    # compiler version, so clear stale PCH files when re-configuring after a
+    # compiler upgrade.
+    rm -f src/common/common_pch.h.pch src/common/common_pch.h.gch src/common/common_pch.h.pch-*
 
 # Build release bundle and install mkvtui + sidecars into <prefix>/libexec/mkvtui (symlink in <prefix>/bin)
 [group('build')]
