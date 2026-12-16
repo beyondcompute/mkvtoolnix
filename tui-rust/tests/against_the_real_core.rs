@@ -1051,6 +1051,10 @@ fn external_chapters_xml_import_retry_undo_redo_and_remove_against_core() {
         );
         assert!(app.state.files.is_empty());
 
+        let diagnostic = &app.messages().last().expect("full refusal in log").text;
+        assert!(diagnostic.contains(ch1.to_str().unwrap()) && diagnostic.contains(ch2.to_str().unwrap()));
+        assert!(!field.error().unwrap().contains('\n'));
+
         // Unmark example-chapters-1.xml and retry -> adds WAV + standalone chapters in one undo step.
         mark_by_name(&mut app, "example-chapters-1.xml");
         assert_eq!(app.opening().unwrap().marked(), 2);
@@ -1109,5 +1113,42 @@ fn external_chapters_xml_import_retry_undo_redo_and_remove_against_core() {
 
         mkvtui::session::apply(&mut client, &mut encoder, &mut app, Request::Undo, &mut reordering);
         assert!(app.state.tracks.iter().any(|t| t.is_external_chapters()));
+    });
+}
+
+#[test]
+fn chapter_errors_keep_the_reason_visible_and_full_paths_in_the_log() {
+    with_core!(client, scratch, {
+        let wav = scratch.join("movie.wav");
+        common::write_wav(&wav, 4_800);
+        let xml = scratch.join("good.xml");
+        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/example-chapters-1.xml");
+        std::fs::copy(example, &xml).unwrap();
+        let dir = scratch.join("long-directory-name-".repeat(6));
+        std::fs::create_dir(&dir).unwrap();
+        let bad = dir.join("bad.xml");
+        std::fs::write(&bad, "<?xml version=\"1.0\"?><Chapters>").unwrap();
+        let state = client.call("merge.new", json!({"paths": [wav, xml]})).unwrap();
+        let mut app = App::new(serde_json::from_value(state).unwrap());
+        app.act(Action::Open);
+        let path = bad.to_str().unwrap();
+        let add = Request::AddFiles { paths: vec![path.into()], attachments: vec![] };
+        mkvtui::session::apply(&mut client, &mut None, &mut app, add, &mut None);
+        let inline = app.opening().unwrap().error().unwrap();
+        assert!(inline.starts_with("Invalid XML at position") && inline.contains("bad.xml"), "{inline}");
+        assert!(app.messages().last().unwrap().text.contains(path));
+        app.key_in_opening(crossterm::event::KeyCode::Esc, crossterm::event::KeyModifiers::NONE);
+        std::fs::write(
+            &bad,
+            r#"<?xml version="1.0"?><Chapters><EditionEntry><ChapterAtom/></EditionEntry></Chapters>"#,
+        )
+        .unwrap();
+        let edit = Request::ReplaceMetadata { track: "chapters".into(), path: path.into() };
+        mkvtui::session::apply(&mut client, &mut None, &mut app, edit, &mut None);
+        assert_eq!(app.state.global.chapters, xml.to_str().unwrap());
+        let logged = &app.messages().last().unwrap().text;
+        assert!(logged.contains("edits kept at") && logged.contains(path));
+        let screen = mkvtui::preview::Preview::from_app(app).render(100, 24).lines().join("\n");
+        assert!(screen.contains("ChapterTimeStart") && screen.contains("bad.xml"), "{screen}");
     });
 }

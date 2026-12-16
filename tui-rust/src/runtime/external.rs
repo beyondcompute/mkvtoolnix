@@ -383,7 +383,9 @@ fn edit_chapters_in_place<B: ratatui::backend::Backend>(
     let path = into.join(file_name);
     if let Err(error) = copy_chapter_draft(Path::new(replacement), &path) {
         let _ = std::fs::remove_dir_all(&into);
-        application.set_error(format!("{replacement}: {error}"));
+        let short = format!("{error} — {file_name}");
+        application.record(app::Severity::Failed, format!("{short}\n{replacement}"), app::Message::now());
+        application.set_error(short);
         return None;
     }
     if !through_editor_in_place(terminal, &path, application)? {
@@ -428,10 +430,9 @@ fn through_editor_in_place<B: ratatui::backend::Backend>(
                 .is_some_and(|after| Some(after) != before);
             let description = editor::exit_description(exit);
             if modified {
-                application.set_error(format!(
-                    "{description} — edits kept at {}",
-                    path.display()
-                ));
+                let message = format!("{description}\nedits kept at {}", path.display());
+                application.record(app::Severity::Failed, &message, app::Message::now());
+                application.set_error(message);
             } else {
                 let _ = std::fs::remove_file(path);
                 if let Some(parent) = path.parent() {

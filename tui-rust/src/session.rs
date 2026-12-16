@@ -538,21 +538,23 @@ pub fn apply(
             {
                 application.adopt(state);
             }
-            let suffix = kept_draft
+            let mut message = error.user_message();
+            if let Some(path) = kept_draft
                 .as_deref()
+                .or_else(|| kept_metadata_path.as_deref().map(Path::new))
                 .filter(|path| path.is_file())
-                .map(|path| format!(" (edits kept at {})", path.display()))
-                .or_else(|| {
-                    kept_metadata_path
-                        .as_deref()
-                        .filter(|path| Path::new(path).is_file())
-                        .map(|path| format!(" (edits kept at {path})"))
-                })
-                .unwrap_or_default();
+            {
+                let path = path.display();
+                let reason = message.strip_suffix(&format!("\n{path}")).unwrap_or(&message);
+                message = format!("{reason}\nedits kept at {path}");
+            }
+            if opens_dialog || message.contains('\n') {
+                application.record(app::Severity::Refused, &message, app::Message::now());
+            }
             if opens_dialog && application.opening().is_some() {
-                application.fail_opening(format!("{}{suffix}", error.user_message()));
+                application.fail_opening(message.lines().next().unwrap_or_default());
             } else {
-                application.set_error(format!("{}{suffix}", error.user_message()));
+                application.set_error(message);
             }
         }
     }

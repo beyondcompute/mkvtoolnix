@@ -48,13 +48,18 @@ impl App {
         self.log
     }
 
-    pub fn post(&mut self, severity: Severity, text: impl Into<String>, at: u128) {
+    // Keep details available through the log without leaving a stale error
+    // in the status bar after a successful retry in Open.
+    pub(crate) fn record(&mut self, severity: Severity, text: impl Into<String>, at: u128) {
         self.messages.push(Message {
             text: text.into(),
             severity,
             at,
         });
+    }
 
+    pub fn post(&mut self, severity: Severity, text: impl Into<String>, at: u128) {
+        self.record(severity, text, at);
         if !matches!(self.log, Log::Viewer { .. }) {
             self.log = Log::Line;
         }

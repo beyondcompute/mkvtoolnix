@@ -320,8 +320,8 @@ classifyOpenInputs(QStringList const &paths,
   }
 
   if (chapterPaths.size() > 1) {
-    error = Q("Only one external chapter file is allowed. Unmark one to continue: %1")
-              .arg(chapterPaths.join(Q(", ")));
+    error = Q("Only one external chapter file is allowed. Unmark the others.\n%1")
+              .arg(chapterPaths.join(Q("\n")));
     return {};
   }
 

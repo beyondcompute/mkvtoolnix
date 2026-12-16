@@ -22,7 +22,10 @@ The bottom bar always shows the keys active for the current focus.
 Press **`?`** anywhere for the full keyboard reference (generated from the keymap),
 **`s`** to save a `.mtxcfg` project (appends `.mtxcfg` when omitted, confirms
 overwrite and writes atomically) and **`l`** to toggle the session message log (`PageUp`, `PageDown` or wheel scroll history; `End` jumps
-to live output). Mouse clicks, row drags and scrollbars work throughout.
+to live output). If Open rejects a selection, adjust the marks and retry or
+close the dialog and press **`l`** for the full paths. The log also shows
+where to recover a rejected chapter edit before quitting.
+Mouse clicks, row drags and scrollbars work throughout.
 
 ## Workflows and shortcuts
 
