@@ -7071,6 +7071,12 @@ scenario "external chapter XML resolves embedded conflicts, verifies muxed count
   src_mkv = bare_mkv(tmp_dir, "with_chap.mkv", 2, ["--chapters", ex2])
   src2_mkv = bare_mkv(tmp_dir, "second_chap.mkv", 2, ["--chapters", ex1])
 
+  # Startup establishes a baseline. Only an interactive import can be undone.
+  initial = c.result("merge.new", "paths" => [ src_mkv, ex2 ])
+  expect(!initial.dig("undo", "can") && initial["notices"].join.include?("deselected embedded chapters") &&
+         !initial["notices"].join.include?("undo"), "startup promised an unavailable undo: #{initial['notices'].inspect}")
+  c.result("merge.new")
+
   # 1. Source with embedded chapters + ex2 -> embedded deselected, standalone active, notice emitted.
   opened = c.result("merge.addFiles", "paths" => [ src_mkv, ex2 ])
   emb = opened["tracks"].find { |t| t["type"] == "chapters" && t["file"] }
@@ -7079,6 +7085,7 @@ scenario "external chapter XML resolves embedded conflicts, verifies muxed count
   expect(ext && ext["copy"] == true && ext["entries"] == 2, "expected active standalone chapters: #{ext.inspect}")
   expect(opened["notices"] && opened["notices"].any? { |n| n.include?("deselected embedded chapters") },
          "expected deselection notice: #{opened.inspect}")
+  expect(opened.dig("undo", "can") && opened["notices"].join.include?("u to undo"), "missing undo hint for Open")
 
   opts = c.result("merge.buildOptions")["options"]
   expect(opts.include?("--no-chapters") && opts.include?("--chapters") && opts.include?(ex2),

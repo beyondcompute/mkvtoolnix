@@ -835,9 +835,12 @@ refreshDestination(Merge::MuxConfig &config) {
   applyDestination(config, computeDestination(config, config.m_destination, false, DestinationEnv::defaults()));
 }
 
+enum class ChapterImport { Initial, Undoable };
+
 void
 applyImportedChapters(Merge::MuxConfig &config,
                       QString const &chapterPath,
+                      ChapterImport mode,
                       bool webmLosesAttributes,
                       QJsonArray &notices) {
   auto hadPrevious = !config.m_chapters.trimmed().isEmpty();
@@ -871,16 +874,14 @@ applyImportedChapters(Merge::MuxConfig &config,
   if (!deselectedSources.isEmpty())
     refreshDestination(config);
 
-  if (hadPrevious && !deselectedSources.isEmpty())
-    notices << Q("replaced %1 with %2 — deselected embedded chapters from %3 (Space to include both, u to undo)")
-                 .arg(prevName, nextName, deselectedSources.join(Q(", ")));
-  else if (hadPrevious)
-    notices << Q("replaced %1 with %2").arg(prevName, nextName);
-  else if (!deselectedSources.isEmpty())
-    notices << Q("imported %1 — deselected embedded chapters from %2 (Space to include both, u to undo)")
-                 .arg(nextName, deselectedSources.join(Q(", ")));
-  else
-    notices << Q("imported chapters from %1").arg(nextName);
+  auto notice = hadPrevious ? Q("replaced %1 with %2").arg(prevName, nextName)
+                            : Q("imported chapters from %1").arg(nextName);
+  if (!deselectedSources.isEmpty()) {
+    notice += Q(" — deselected embedded chapters from %1").arg(deselectedSources.join(Q(", ")));
+    notice += mode == ChapterImport::Undoable ? Q(" (Space to include both, u to undo)")
+                                             : Q(" (Space to include both)");
+  }
+  notices << notice;
 
   if (effectiveWebmMode(config) && webmLosesAttributes)
     notices << Q("WebM drops unsupported chapter attributes (such as hidden flags or skip types) on mux");
@@ -1322,7 +1323,7 @@ Server::dispatch(Rpc::Request const &request) {
 
     QJsonArray notices;
     if (!prepared->chapterPath.isEmpty())
-      applyImportedChapters(*m_session.config, prepared->chapterPath,
+      applyImportedChapters(*m_session.config, prepared->chapterPath, ChapterImport::Initial,
                             prepared->webmLosesChapterAttributes, notices);
 
     m_session.refreshIds();
@@ -1697,7 +1698,7 @@ Server::dispatch(Rpc::Request const &request) {
 
     QJsonArray notices;
     if (!prepared->chapterPath.isEmpty())
-      applyImportedChapters(*m_session.config, prepared->chapterPath,
+      applyImportedChapters(*m_session.config, prepared->chapterPath, ChapterImport::Undoable,
                             prepared->webmLosesChapterAttributes, notices);
     else
       noteAddedEmbeddedChapters(*m_session.config, *identified, notices);
