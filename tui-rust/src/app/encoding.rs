@@ -681,6 +681,7 @@ impl App {
             self.tracks.place(at, rows);
             self.tracks.follow(rows, self.showing.0);
             self.settle_focus();
+            self.follow_source_file();
             if self.current_track().map(|track| track.id.as_str()) != was_on.as_deref() {
                 self.properties.scroll_to(0);
                 self.properties.place(0);

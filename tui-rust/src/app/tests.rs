@@ -4910,3 +4910,50 @@ use unicode_segmentation::UnicodeSegmentation;
             Some(Request::Externalize(Target::Chapters("chapters".to_owned())))
         );
     }
+
+    #[test]
+    fn track_movement_autoscrolls_unfocused_files_pane_to_source_file_only_when_offscreen() {
+        let files: Vec<serde_json::Value> = (0..6)
+            .map(|i| serde_json::json!({"id": format!("f{i}"), "fileName": format!("/dir/file_{i}.mkv")}))
+            .collect();
+        let tracks: Vec<serde_json::Value> = (0..6)
+            .map(|i| serde_json::json!({"id": format!("t{i}"), "type": "video", "copy": true, "file": format!("f{i}")}))
+            .collect();
+        let state = serde_json::from_value(serde_json::json!({
+            "global": {"destination": "/tmp/out.mkv"},
+            "files": files,
+            "tracks": tracks,
+        }))
+        .expect("fixture");
+
+        let mut app = App::new(state);
+        app.set_pane_visibility(true, true);
+        app.set_viewport(10, 3, 10, 0);
+        assert_eq!(app.focus(), Focus::Tracks);
+        assert_eq!(app.files.offset(), 0);
+
+        // Moving to track 4 (owned by file #4, offscreen below 0..3) scrolls Files just enough to show 2..5.
+        for _ in 0..4 {
+            app.act(Action::MoveCursor(Direction::Down));
+        }
+        assert_eq!(app.tracks.cursor(), 4);
+        assert_eq!(app.files.offset(), 2);
+
+        // Moving to track 3 (owned by file #3, already visible in 2..5) does not move Files.
+        app.act(Action::MoveCursor(Direction::Up));
+        assert_eq!(app.tracks.cursor(), 3);
+        assert_eq!(app.files.offset(), 2);
+
+        // Moving back up to track 0 (owned by file #0, offscreen above 2..5) scrolls Files to 0.
+        for _ in 0..3 {
+            app.act(Action::MoveCursor(Direction::Up));
+        }
+        assert_eq!(app.tracks.cursor(), 0);
+        assert_eq!(app.files.offset(), 0);
+
+        // Manually scrolling Files while Tracks stays on track 0 does not snap back on re-layout.
+        app.act(Action::ScrollTo(Pane::Files, 3));
+        assert_eq!(app.files.offset(), 3);
+        app.set_viewport(10, 3, 10, 0);
+        assert_eq!(app.files.offset(), 3);
+    }

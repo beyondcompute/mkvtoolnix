@@ -1299,6 +1299,7 @@ impl App {
                             self.properties.scroll_to(0);
                             self.properties.place(0);
                             self.property_lines.clear();
+                            self.follow_source_file();
                         }
                     }
                     Pane::Properties => self.properties.scroll_to(offset),
@@ -1432,6 +1433,7 @@ impl App {
             self.properties.scroll_to(0);
             self.properties.place(0);
             self.property_lines.clear();
+            self.follow_source_file();
         }
 
         // Close any row-anchored mode whose anchored track no longer exists in the adopted state.

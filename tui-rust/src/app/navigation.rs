@@ -556,7 +556,8 @@ impl App {
                 if take_focus {
                     self.look_at(focus);
                 }
-                if focus == Focus::Tracks && index != self.tracks.cursor() {
+                let track_moved = focus == Focus::Tracks && index != self.tracks.cursor();
+                if track_moved {
                     self.properties.scroll_to(0);
                     self.properties.place(0);
                     self.property_lines.clear();
@@ -570,6 +571,9 @@ impl App {
                 }
 
                 self.settle_focus();
+                if track_moved {
+                    self.follow_source_file();
+                }
             }
         }
     }
@@ -633,6 +637,36 @@ impl App {
         let rows = self.rows().len();
         self.tracks.follow(rows, track_rows);
         self.files.follow(self.state.files.len(), file_rows);
+    }
+
+    /// Scrolls the unfocused `Files` viewport just enough to keep the active
+    /// track's source file (`▸`) visible when it sits outside the scroll window.
+    pub(super) fn follow_source_file(&mut self) {
+        if self.focus == Focus::Files {
+            return;
+        }
+        let rows = self.showing.1;
+        if rows == 0 {
+            return;
+        }
+        let Some(source_id) = self.source_file() else {
+            return;
+        };
+        let Some(index) = self
+            .state
+            .files
+            .iter()
+            .position(|file| file.id == source_id)
+        else {
+            return;
+        };
+        let len = self.state.files.len();
+        let offset = self.files.offset();
+        if index < offset {
+            self.files.scroll_to(index, len, rows);
+        } else if index >= offset + rows {
+            self.files.scroll_to(index + 1 - rows, len, rows);
+        }
     }
 
     /// Track ID to move when another valid reorder position exists in `direction`.
