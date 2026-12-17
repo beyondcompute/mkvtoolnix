@@ -1283,7 +1283,7 @@ Server::dispatch(Rpc::Request const &request) {
     // so a partial implementation can declare what it supports and a driver
     // can skip the rest instead of failing it.
     QJsonArray capabilities;
-    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing", "undo", "languages", "encodedTrack", "trackEditBatch", "moveOutcome", "moveCheckpoint", "coverArt", "extractSubtitle", "extract" })
+    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing", "undo", "languages", "encodedTrack", "trackEditBatch", "moveOutcome", "moveCheckpoint", "coverArt", "addFilesAttachments", "extractSubtitle", "extract" })
       capabilities << Q(name);
     result[Q("capabilities")] = capabilities;
 

@@ -6922,6 +6922,9 @@ scenario "automatic destination follows the top file across batch add, increment
 end
 
 scenario "merge.addFiles accepts atomic attachments with single undo and upfront WebM/file validation" do |c, tmp_dir|
+  hello = c.result("core.hello")
+  expect(hello["capabilities"].include?("addFilesAttachments"),
+         "expected addFilesAttachments capability in core.hello: #{hello.inspect}")
   wav = write_wav(File.join(tmp_dir, "clip.wav"), 48_000)
   img = write_png(File.join(tmp_dir, "cover.png"))
   missing_att = File.join(tmp_dir, "missing.png")

@@ -317,6 +317,7 @@ pub struct App {
     schema: Vec<crate::wire::Property>,
     desktop: bool,
     supports_cover_art: bool,
+    supports_add_files_attachments: bool,
     supports_extract: bool,
     supports_extract_subtitle: bool,
     opened_in: Option<String>,
@@ -422,6 +423,7 @@ impl App {
             schema: Vec::new(),
             desktop: false,
             supports_cover_art: false,
+            supports_add_files_attachments: false,
             supports_extract: false,
             supports_extract_subtitle: false,
             opened_in: None,
@@ -435,6 +437,10 @@ impl App {
         let mut app = Self::new(state);
         app.opened_in = directory;
         app
+    }
+
+    pub fn learn_add_files_attachments(&mut self, supported: bool) {
+        self.supports_add_files_attachments = supported;
     }
 
     pub fn learn_extract(&mut self, supported: bool) {

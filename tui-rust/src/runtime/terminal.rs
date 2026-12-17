@@ -212,6 +212,7 @@ pub fn interactive(
     measure: bool,
     scratch: &Path,
     supports_cover_art: bool,
+    supports_add_files_attachments: bool,
     supports_extract: bool,
     supports_extract_subtitle: bool,
 ) -> Result<(), String> {
@@ -258,6 +259,7 @@ pub fn interactive(
     let mut application = app::App::starting_from(state, opening_directory);
 
     application.learn_cover_art(supports_cover_art);
+    application.learn_add_files_attachments(supports_add_files_attachments);
     application.learn_extract(supports_extract);
     application.learn_extract_subtitle(supports_extract_subtitle);
     application.learn_encoders(encoders);

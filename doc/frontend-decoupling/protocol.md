@@ -33,7 +33,7 @@ Capabilities are strings, and additive features are announced rather than implie
 by the protocol number, so a partial implementation can say what it supports:
 `merge`, `identify`, `structure`, `options`, `jobs`, `notifications`,
 `trackEditing`, `undo`, `languages`, `encodedTrack`, `trackEditBatch`,
-`moveOutcome`, `moveCheckpoint`, `coverArt`, `extractSubtitle`, `extract`.
+`moveOutcome`, `moveCheckpoint`, `coverArt`, `addFilesAttachments`, `extractSubtitle`, `extract`.
 
 ## Identification
 
@@ -239,7 +239,10 @@ sets `global.chapters`, `<Tags>` or segment `<Info>` XMLs are refused with `-326
 and two or more chapter XMLs, invalid chapters, chapters-only on an empty
 project, or a competing `--chapters` token in `additional-options` abort
 atomically without changing state or Undo history. `select: false` uses the
-plain media identification path.
+plain media identification path. The `addFilesAttachments` capability announces
+that `merge.addFiles` accepts optional `attachments` (for mixed media + attachment
+opens in one Undo step; older cores with `coverArt` alone accept attachments only via
+`merge.addAttachments`).
 
 Importing chapters deselects selected embedded chapters. `merge.addFiles`
 groups both changes into one Undo step. `merge.new` establishes the initial

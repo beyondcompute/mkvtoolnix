@@ -208,6 +208,10 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         .map_err(|e| describe(&client, e))?;
     greeting.check_core()?;
     let supports_cover_art = greeting.capabilities.iter().any(|name| name == "coverArt");
+    let supports_add_files_attachments = greeting
+        .capabilities
+        .iter()
+        .any(|name| name == "addFilesAttachments");
     let supports_extract = greeting.capabilities.iter().any(|name| name == "extract");
     let supports_extract_subtitle = greeting
         .capabilities
@@ -292,6 +296,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         !options.no_measure,
         scratch,
         supports_cover_art,
+        supports_add_files_attachments,
         supports_extract,
         supports_extract_subtitle,
     );
