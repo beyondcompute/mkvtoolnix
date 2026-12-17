@@ -134,9 +134,15 @@ verifyAgainstEntries(QString const &fileName,
     }
   }
 
-  if ((expectedUid != 0) && (actual.uid != 0) && (actual.uid != expectedUid)) {
-    error = Q("Track ID %1 in %2 changed (track UID mismatch); reopen the file to refresh its tracks.").arg(trackId).arg(fileName);
-    return false;
+  if (expectedUid != 0) {
+    if (actual.uid == 0) {
+      error = Q("Track ID %1 in %2 no longer has a track UID; reopen the file to refresh its tracks.").arg(trackId).arg(fileName);
+      return false;
+    }
+    if (actual.uid != expectedUid) {
+      error = Q("Track ID %1 in %2 changed (track UID mismatch); reopen the file to refresh its tracks.").arg(trackId).arg(fileName);
+      return false;
+    }
   }
 
   return true;

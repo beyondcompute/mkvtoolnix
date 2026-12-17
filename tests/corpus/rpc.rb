@@ -8279,6 +8279,146 @@ scenario "Matroska track-binding verification refuses swapped tracks across veri
                            expected_pcm: wav_pcm_bytes(File.binread(wav_440)))
 end
 
+scenario "Matroska track-binding verification refuses voided TrackUID when saved UID is known and keeps legacy checks" do |c, tmp_dir|
+  sine_wav = lambda do |path, freq_hz, rate: 48_000, frames: 48_000|
+    pcm = (0...frames).map do |i|
+      sample = (Math.sin(2.0 * Math::PI * freq_hz * i / rate) * 16_000).round
+      [sample, sample]
+    end.flatten.pack("s<*")
+    write_wav(path, pcm, channels: 2, rate: rate)
+  end
+
+  wav_440 = sine_wav.call(File.join(tmp_dir, "orig_440.wav"), 440.0)
+  wav_880 = sine_wav.call(File.join(tmp_dir, "repl_880.wav"), 880.0)
+
+  orig_mka   = File.join(tmp_dir, "orig_440.mka")
+  orig_bak   = File.join(tmp_dir, "orig_440_bak.mka")
+  repl_mka   = File.join(tmp_dir, "repl_880.mka")
+  voided_mka = File.join(tmp_dir, "voided_880.mka")
+  sub_srt    = File.join(tmp_dir, "sub.srt")
+  sub_mkv    = File.join(tmp_dir, "sub.mkv")
+
+  expect(system(MKVMERGE, "-q", "-o", orig_mka, wav_440), "build orig_440.mka")
+  expect(system(MKVMERGE, "-q", "-o", repl_mka, wav_880), "build repl_880.mka")
+  File.write(sub_srt, "1\n00:00:00,000 --> 00:00:01,000\nLine\n\n")
+  expect(system(MKVMERGE, "-q", "-o", sub_mkv, sub_srt), "build sub.mkv")
+  File.binwrite(orig_bak, File.binread(orig_mka))
+
+  # Replace TrackUID (EBML 0x73 0xC5 + size + big-endian UID bytes) with an equal-length EBML Void (0xEC).
+  repl_info = JSON.parse(Open3.capture2(MKVMERGE, "-J", repl_mka).first)
+  repl_uid = repl_info.dig("tracks", 0, "properties", "uid").to_i
+  expect(repl_uid > 0, "expected positive TrackUID in #{repl_mka}: #{repl_info.inspect}")
+  uid_bytes = [repl_uid].pack("Q>").sub(/\A\x00+/, "")
+  uid_el = "\x73\xC5".b + [0x80 | uid_bytes.bytesize].pack("C") + uid_bytes
+  void_len = uid_bytes.bytesize + 1
+  void_el = "\xEC".b + [0x80 | void_len].pack("C") + ("\x00".b * void_len)
+  expect(void_el.bytesize == uid_el.bytesize, "EBML Void length mismatch")
+
+  raw_repl = File.binread(repl_mka)
+  first_idx = raw_repl.index(uid_el)
+  expect(first_idx && !raw_repl.index(uid_el, first_idx + 1),
+         "expected unique TrackUID byte sequence in #{repl_mka}")
+  raw_voided = raw_repl.dup
+  raw_voided[first_idx, uid_el.bytesize] = void_el
+  File.binwrite(voided_mka, raw_voided)
+
+  voided_info = JSON.parse(Open3.capture2(MKVMERGE, "-J", voided_mka).first)
+  expect(voided_info["tracks"].size == 1 &&
+         voided_info.dig("tracks", 0, "id") == 0 &&
+         voided_info.dig("tracks", 0, "type") == "audio" &&
+         voided_info.dig("tracks", 0, "properties", "uid").nil?,
+         "expected track 0 audio with missing UID in #{voided_mka}: #{voided_info.inspect}")
+
+  # 1 & 2. Open orig_440.mka (known TrackUID), verify before replacement, and queue job.
+  state = c.result("merge.new", "paths" => [ orig_mka ])
+  t0 = state["tracks"].find { |t| t["type"] == "audio" }
+  expect(t0 && t0.dig("properties", "uid").to_s.match?(/\A[1-9]\d*\z/),
+         "expected nonzero string properties.uid on #{orig_mka}: #{t0.inspect}")
+  expect(c.result("merge.verifyTrack", "track" => t0["id"])["ok"] == true,
+         "expected matching track binding before voiding")
+
+  queued_out = File.join(tmp_dir, "queued_voided.mka")
+  c.result("merge.set", "key" => "destination", "value" => queued_out)
+  job = c.result("jobs.add", "description" => "Queued before voided swap", "startNow" => true)
+
+  sentinel_out = File.join(tmp_dir, "sentinel_existing.mka")
+  sentinel_bytes = "KEEP SENTINEL BYTES\n".b
+  File.binwrite(sentinel_out, sentinel_bytes)
+
+  # 3. Replace orig_440.mka with voided_880.mka -> all entry points refuse on missing TrackUID.
+  File.binwrite(orig_mka, File.binread(voided_mka))
+
+  v_err = c.call("merge.verifyTrack", "track" => t0["id"])["error"]
+  expect(v_err && v_err["code"] == -32602 && v_err["message"].include?("no longer has a track UID"),
+         "expected verifyTrack refusal for voided TrackUID, got #{v_err.inspect}")
+
+  c.result("merge.set", "key" => "destination", "value" => sentinel_out)
+  run_err = c.call("merge.run", "overwrite" => true)["error"]
+  expect(run_err && run_err["code"] == -32602 && run_err["message"].include?("no longer has a track UID"),
+         "expected merge.run(overwrite: true) refusal for voided TrackUID, got #{run_err.inspect}")
+  expect(File.binread(sentinel_out) == sentinel_bytes,
+         "refused voided-UID merge.run mutated #{sentinel_out}")
+
+  c.result("jobs.runPending")
+  ran_job = c.result("jobs.list")["jobs"].find { |j| j["uuid"] == job["uuid"] }
+  expect(ran_job["status"] == "failed",
+         "expected queued job to fail on voided TrackUID: #{ran_job.inspect}")
+  expect(!File.exist?(queued_out), "voided-UID queued job should not write #{queued_out}")
+
+  inst_err = c.call("merge.installEncodedTrack", "track" => t0["id"], "path" => repl_mka)["error"]
+  expect(inst_err && inst_err["code"] == -32602 && inst_err["message"].include?("no longer has a track UID"),
+         "expected installEncodedTrack refusal for voided TrackUID, got #{inst_err.inspect}")
+
+  # 4. Legacy project without saved TrackUID retains usable type/codec checks when source is replaced.
+  File.binwrite(orig_mka, File.binread(orig_bak))
+  c.result("merge.new", "paths" => [ orig_mka ])
+  legacy_cfg = File.join(tmp_dir, "legacy_no_uid.mtxcfg")
+  c.result("merge.save", "path" => legacy_cfg, "persistMetadata" => false)
+  cfg_json = JSON.parse(File.read(legacy_cfg))
+  cfg_json["input"]["files"]["0"]["tracks"]["0"]["properties"].delete("uid")
+  File.write(legacy_cfg, JSON.pretty_generate(cfg_json))
+
+  legacy_state = c.result("merge.open", "path" => legacy_cfg)
+  legacy_t0 = legacy_state["tracks"].find { |t| t["type"] == "audio" }
+  expect(!legacy_t0["properties"].key?("uid"), "expected omitted properties.uid on legacy project")
+
+  File.binwrite(orig_mka, File.binread(voided_mka))
+  expect(c.result("merge.verifyTrack", "track" => legacy_t0["id"])["ok"] == true,
+         "expected legacy project without saved UID to allow matching type/codec when source lacks UID")
+  legacy_out = File.join(tmp_dir, "legacy_ok.mka")
+  c.result("merge.set", "key" => "destination", "value" => legacy_out)
+  c.result("merge.run")
+  legacy_fin = c.wait_for_notification("merge.finished")["params"]
+  expect(["ok", "warnings"].include?(legacy_fin["status"]) && legacy_fin["errors"] == 0 && File.file?(legacy_out),
+         "expected legacy project mux with matching type/codec to succeed: #{legacy_fin.inspect}")
+
+  # Legacy project must still refuse track type/codec mismatches.
+  File.binwrite(orig_mka, File.binread(sub_mkv))
+  mismatch_err = c.call("merge.verifyTrack", "track" => legacy_t0["id"])["error"]
+  expect(mismatch_err && mismatch_err["code"] == -32602 && mismatch_err["message"].include?("no longer a audio track"),
+         "expected legacy project to refuse track type mismatch, got #{mismatch_err.inspect}")
+  run_mismatch_err = c.call("merge.run")["error"]
+  expect(run_mismatch_err && run_mismatch_err["code"] == -32602 && run_mismatch_err["message"].include?("no longer a audio track"),
+         "expected legacy project merge.run to refuse track type mismatch, got #{run_mismatch_err.inspect}")
+
+  # Restore matching source with known UID -> verifyTrack passes and mux delivers 440 Hz tone.
+  File.binwrite(orig_mka, File.binread(orig_bak))
+  known_state = c.result("merge.new", "paths" => [ orig_mka ])
+  known_t0 = known_state["tracks"].find { |t| t["type"] == "audio" }
+  expect(c.result("merge.verifyTrack", "track" => known_t0["id"])["ok"] == true,
+         "expected verifyTrack to pass after restoring original file")
+  ok_out = File.join(tmp_dir, "restored_440.mka")
+  c.result("merge.set", "key" => "destination", "value" => ok_out)
+  c.result("merge.run")
+  fin = c.wait_for_notification("merge.finished")["params"]
+  expect(fin["status"] == "ok", "expected restored 440 Hz mux to succeed: #{fin.inspect}")
+
+  extracted_wav = File.join(tmp_dir, "restored_extracted.wav")
+  expect(system(MKVEXTRACT, "-q", ok_out, "tracks", "0:#{extracted_wav}"), "mkvextract restored 440 Hz track failed")
+  assert_dominant_tone_wav(File.binread(extracted_wav), 440.0, 880.0, "restored 440 Hz mux",
+                           expected_pcm: wav_pcm_bytes(File.binread(wav_440)))
+end
+
 scenario "jobs.add resolves symlink parent traversals and spaced paths cleanly across runner CWD changes and rejects broken traversal" do |_c, tmp_dir|
   state_dir = File.join(tmp_dir, "state")
   dir_a = File.join(tmp_dir, "dir_a")
