@@ -53,9 +53,11 @@ fn a_file(at: &Path) -> Option<std::path::PathBuf> {
         ";FFMETADATA1\n\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=Opening\n\n\
          [CHAPTER]\nTIMEBASE=1/1000\nSTART=1000\nEND=2000\ntitle=Middle\n",
     )
-    .ok()?;
+    .expect("write chapters fixture");
 
-    let chapters_arg = chapters.to_str()?;
+    let chapters_arg = chapters
+        .to_str()
+        .expect("chapters fixture path is UTF-8");
     let args = [
         "-f",
         "lavfi",
@@ -119,7 +121,7 @@ impl Harness {
                 select: None,
                 attachments: Vec::new(),
             })
-            .ok()?
+            .expect("merge.addFiles succeeds")
             .state;
 
         let mut app = App::new(state);
@@ -832,15 +834,13 @@ fn incompatible_lossless_alac_on_71_refuses_and_keeps_project_intact() {
     };
 
     harness.act(Action::Encode);
-    let Some(setup) = harness.app.encoding() else {
-        return;
-    };
+    let setup = harness.app.encoding().expect("encoding dialog opens");
     let alac_index = setup
         .choices()
         .iter()
         .position(|c| c.name.as_deref() == Some("alac"));
     let Some(alac_index) = alac_index else {
-        eprintln!("skipped: no alac encoder in ffmpeg build");
+        common::skip_or_fail("no alac encoder in ffmpeg build");
         return;
     };
     while harness.app.encoding().is_some_and(|s| s.at() < alac_index) {
