@@ -107,16 +107,18 @@ fn row_for<'a>(
                 Column::Forced => flag('F', stream.is_some_and(|stream| stream.forced())),
                 Column::Enabled => tick(stream.is_some_and(|stream| stream.enabled())),
                 Column::Detail => view.state.detail_of(track),
-                // Draw the tags glyph instead of eliding a 4+ digit tag count.
+                // Draw the tags glyph instead of eliding a 4+ digit tag count; show `?` when unread.
                 Column::Tags => match view.state.tags_row_for(track) {
-                    Some(tags) => {
-                        let count = format!("{}", tags.entries().unwrap_or(0));
-
-                        match display_width(&count) <= *width as usize {
-                            true => count,
-                            false => "\u{2317}".to_owned(),
+                    Some(tags) => match tags.entries() {
+                        Some(n) => {
+                            let count = format!("{n}");
+                            match display_width(&count) <= *width as usize {
+                                true => count,
+                                false => "\u{2317}".to_owned(),
+                            }
                         }
-                    }
+                        None => "?".to_owned(),
+                    },
                     None => String::new(),
                 },
                 Column::Size => track.human_size(),
@@ -949,9 +951,10 @@ fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor: bool) -> 
             finalize(row.patch(view.theme.read_only_cell(cursor_state))),
         ),
         Span::styled({
-            let count = match tags_row.entries().unwrap_or(0) {
-                n if n > 999 => "\u{2317}".to_string(),
-                n => format!("{n}"),
+            let count = match tags_row.entries() {
+                Some(n) if n > 999 => "\u{2317}".to_string(),
+                Some(n) => format!("{n}"),
+                None => "?".to_string(),
             };
             format!("{:>3} ", count)
         }, {
@@ -1320,5 +1323,121 @@ mod tests {
             );
             assert_eq!(popup_bottom.hit(popup_bottom.area.x, y), Some(idx));
         }
+    }
+
+    #[test]
+    fn unreadable_and_zero_tag_counts_render_distinctly_at_120x26() {
+        let render_case = |tags_json: &str| {
+            let doc = format!(
+                r#"{{"files":[{{"id":"f0","fileName":"/tmp/clip.mka","container":"Matroska"}}],"tracks":[{{"id":"t0","type":"audio","codec":"PCM","language":"eng","copy":true,"enabled":true,"trackId":0,"file":"f0"}}{tags_json}]}}"#
+            );
+            let state: crate::model::State = serde_json::from_str(&doc).expect("state");
+            let layout = crate::layout::Layout::default().fitted(&state);
+            let theme = crate::theme::Theme::dark();
+            let facts = crate::app::Facts::of(&state);
+            let mode = crate::app::Mode::Browsing;
+            let view = super::super::View::test_default(&state, &facts, &layout, &theme, &mode);
+            let mut term =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 26)).unwrap();
+            term.draw(|frame| {
+                super::super::render(frame, &view);
+            })
+            .unwrap();
+            let buf = term.backend().buffer();
+            let rows: Vec<String> = (0..buf.area.height)
+                .map(|y| {
+                    (0..buf.area.width)
+                        .map(|x| buf[(x, y)].symbol())
+                        .collect::<String>()
+                })
+                .collect();
+            (layout, rows)
+        };
+
+        // Extract the Tags column cell text from the audio row line and the stacked tags row line.
+        let extract_row_tags = |layout: &crate::layout::Layout, rows: &[String]| -> (String, String) {
+            let area = Rect::new(0, 0, 120, 26);
+            let tracks_area = layout.split(area).tracks;
+            let body = super::inner(layout, tracks_area);
+            let shown = layout.columns_for(body.width);
+            let starts = crate::layout::starts_of(&shown);
+            let tags_pos = shown
+                .iter()
+                .position(|(col, _)| *col == Column::Tags)
+                .expect("Column::Tags visible");
+            let tag_x = body.x as usize + starts[tags_pos] as usize;
+            let tag_w = shown[tags_pos].1 as usize;
+
+            let audio_line = rows
+                .iter()
+                .find(|line| line.contains("PCM") && line.contains("eng"))
+                .expect("rendered audio row");
+            let tag_cell: String = audio_line.chars().skip(tag_x).take(tag_w).collect();
+
+            let stacked_line = rows
+                .iter()
+                .find(|line| line.contains("⌗") && line.contains("tags"))
+                .expect("rendered stacked tags row");
+            let stacked_inner: String = stacked_line
+                .chars()
+                .skip(body.x as usize)
+                .take(body.width as usize)
+                .collect();
+            let stacked_after_about = stacked_inner
+                .split("eng")
+                .nth(1)
+                .expect("after about text on stacked tags row");
+            let count_token = stacked_after_about
+                .split_whitespace()
+                .next()
+                .expect("count token on stacked tags row")
+                .to_owned();
+            (tag_cell.trim().to_owned(), count_token)
+        };
+
+        let (layout_pos, rows_pos) =
+            render_case(r#",{"id":"t1","type":"tags","entries":1,"trackId":0,"file":"f0","copy":true}"#);
+        assert_eq!(
+            extract_row_tags(&layout_pos, &rows_pos),
+            ("1".to_owned(), "1".to_owned()),
+            "known positive tag count must render as 1 in both cells"
+        );
+
+        let (layout_zero, rows_zero) =
+            render_case(r#",{"id":"t1","type":"tags","entries":0,"trackId":0,"file":"f0","copy":true}"#);
+        assert_eq!(
+            extract_row_tags(&layout_zero, &rows_zero),
+            ("0".to_owned(), "0".to_owned()),
+            "known zero tag count must render as 0 in both cells"
+        );
+
+        let (layout_unread, rows_unread) = render_case(
+            r#",{"id":"t1","type":"tags","trackId":0,"file":"f0","copy":true,"overridden":true,"metadataUnread":"no such file"}"#,
+        );
+        let body_unread =
+            super::inner(&layout_unread, layout_unread.split(Rect::new(0, 0, 120, 26)).tracks);
+        assert!(
+            layout_unread
+                .columns_for(body_unread.width)
+                .iter()
+                .any(|(col, _)| *col == Column::Tags),
+            "Column::Tags must stay visible when the only tags row has missing entries"
+        );
+        assert_eq!(
+            extract_row_tags(&layout_unread, &rows_unread),
+            ("?".to_owned(), "?".to_owned()),
+            "missing entries with metadataUnread must render as ? in both cells, not 0"
+        );
+
+        let (layout_none, _) = render_case("");
+        let body_none =
+            super::inner(&layout_none, layout_none.split(Rect::new(0, 0, 120, 26)).tracks);
+        assert!(
+            layout_none
+                .columns_for(body_none.width)
+                .iter()
+                .all(|(col, _)| *col != Column::Tags),
+            "Column::Tags must remain hidden when there are no tags rows"
+        );
     }
 }

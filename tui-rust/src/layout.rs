@@ -242,13 +242,17 @@ impl Layout {
             .max(3)
             .min(self.columns.kind);
 
-        // Measure only per-track tag rows; hide the column (width 0) when no stream track carries tags.
+        // Measure only per-track tag rows; reserve 1 cell when `entries` is missing (unreadable),
+        // and hide the column (width 0) when no stream track carries a tags row.
         let counted = state
             .tracks
             .iter()
             .filter(|track| track.kind == "tags")
-            .filter_map(|track| track.entries())
-            .map(|entries| entries.to_string().len().min(u16::MAX as usize) as u16)
+            .map(|track| {
+                track
+                    .entries()
+                    .map_or(1, |entries| entries.to_string().len().min(u16::MAX as usize) as u16)
+            })
             .max()
             .unwrap_or(0);
 

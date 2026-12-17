@@ -412,7 +412,10 @@ pub struct Track {
 #[derive(Debug, Clone, Default)]
 enum What {
     Stream(Box<StreamFields>),
-    Tags { track_id: Option<u64>, entries: u64 },
+    Tags {
+        track_id: Option<u64>,
+        entries: Option<u64>,
+    },
     Counted {
         entries: Option<u64>,
         path: Option<String>,
@@ -568,7 +571,7 @@ impl<'de> Deserialize<'de> for Track {
             })),
             "tags" => What::Tags {
                 track_id: wire.track_id,
-                entries: wire.entries.unwrap_or_default(),
+                entries: wire.entries,
             },
             "chapters" | "global-tags" => What::Counted {
                 entries: wire.entries,
@@ -967,7 +970,7 @@ impl Track {
     /// Entry count for chapters, tags, and global-tags rows (`None` for streams and attachments).
     pub fn entries(&self) -> Option<u64> {
         match self.what {
-            What::Tags { entries, .. } => Some(entries),
+            What::Tags { entries, .. } => entries,
             What::Counted { entries, .. } => entries,
             What::Stream(_) | What::Attached { .. } | What::Other => None,
         }
