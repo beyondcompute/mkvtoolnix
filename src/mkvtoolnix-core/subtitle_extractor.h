@@ -46,6 +46,8 @@ struct ExtractJob {
   bool             directMatroska{true};
   bool             overwrite{};
   QStringList      protectedPaths;
+  uint64_t         expectedTrackUid{};
+  QString          expectedSubtitleExtension;
 };
 
 struct SubtitleExtractJob {

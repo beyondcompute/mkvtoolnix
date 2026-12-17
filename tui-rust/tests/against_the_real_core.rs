@@ -1757,3 +1757,174 @@ fn extract_through_symlink_parent_traversal_targets_resolved_directory() {
         );
     });
 }
+
+#[test]
+fn saved_subtitle_row_refuses_mismatched_track_after_in_place_remux_and_preserves_output() {
+    let Some(mkvmerge) = common::mkvmerge_binary() else {
+        return;
+    };
+    with_core!(client, scratch, {
+        let wavs = generate_inputs(scratch, &["Clip.eng.wav"]);
+        let opus = scratch.join("clip.opus");
+        let audio_input = if std::process::Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-i",
+                wavs[0].as_str(),
+                "-c:a",
+                "libopus",
+                opus.to_str().unwrap(),
+            ])
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            opus.to_string_lossy().into_owned()
+        } else {
+            wavs[0].clone()
+        };
+
+        let sub_in = scratch.join("sub.srt");
+        std::fs::write(&sub_in, "1\n00:00:01,000 --> 00:00:02,000\nOriginal\n\n")
+            .expect("write sub");
+
+        let source = scratch.join("movie.mkv");
+        let shifted = scratch.join("shifted.mkv");
+        assert!(
+            std::process::Command::new(&mkvmerge)
+                .args([
+                    "-q",
+                    "-o",
+                    source.to_str().unwrap(),
+                    &audio_input,
+                    sub_in.to_str().unwrap(),
+                ])
+                .status()
+                .expect("mkvmerge orig")
+                .success()
+        );
+        assert!(
+            std::process::Command::new(&mkvmerge)
+                .args([
+                    "-q",
+                    "-o",
+                    shifted.to_str().unwrap(),
+                    &audio_input,
+                    &audio_input,
+                    sub_in.to_str().unwrap(),
+                ])
+                .status()
+                .expect("mkvmerge shifted")
+                .success()
+        );
+
+        let mut app = App::new(State::default());
+        app.learn_extract(true);
+        app.learn_extract_subtitle(true);
+        app.set_viewport(8, 8, 8, 8);
+        let mut encoder = None;
+        let mut reordering = None;
+
+        mkvtui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::StartFrom {
+                paths: vec![source.to_string_lossy().into_owned()],
+            },
+            &mut reordering,
+        );
+        let cfg_path = scratch.join("project.mtxcfg");
+        mkvtui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::SaveConfig {
+                path: cfg_path.to_string_lossy().into_owned(),
+            },
+            &mut reordering,
+        );
+
+        // Remux source in place with two audio tracks before the subtitle track, and seed existing `.srt`.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::fs::copy(&shifted, &source).expect("overwrite source in place");
+        let dest_srt = scratch.join("existing.srt");
+        std::fs::write(&dest_srt, "KEEP THIS SUBTITLE\n").expect("seed existing.srt");
+
+        // Reopen project in a fresh App and try `Extract & add` on the saved SRT row.
+        let mut reopened = App::new(State::default());
+        reopened.learn_extract(true);
+        reopened.learn_extract_subtitle(true);
+        reopened.set_viewport(8, 8, 8, 8);
+        mkvtui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut reopened,
+            Request::OpenConfig {
+                path: cfg_path.to_string_lossy().into_owned(),
+            },
+            &mut reordering,
+        );
+        assert_eq!(reopened.state.files.len(), 1);
+        assert!(!reopened.state.files[0].stale);
+
+        let sub_row = reopened
+            .rows()
+            .iter()
+            .position(|row| {
+                row.track()
+                    .and_then(|idx| reopened.state.track(idx))
+                    .is_some_and(|t| t.kind == "subtitles")
+            })
+            .expect("subtitle row");
+        reopened.tracks.move_to(sub_row, reopened.rows().len(), 8);
+        assert_eq!(reopened.act(Action::Extract), None);
+        assert!(reopened.paste_in_saving(&format!("{}\n", dest_srt.display())));
+
+        // Choose `Extract & add` (`Tab` -> `Tab` -> `Right` -> `Enter`), then confirm overwrite (`y`).
+        reopened.key_in_saving(crossterm::event::KeyCode::Tab, crossterm::event::KeyModifiers::NONE);
+        reopened.key_in_saving(crossterm::event::KeyCode::Tab, crossterm::event::KeyModifiers::NONE);
+        reopened.key_in_saving(
+            crossterm::event::KeyCode::Right,
+            crossterm::event::KeyModifiers::NONE,
+        );
+        assert_eq!(
+            reopened.key_in_saving(
+                crossterm::event::KeyCode::Enter,
+                crossterm::event::KeyModifiers::NONE
+            ),
+            None
+        );
+        assert!(
+            reopened
+                .mode()
+                .confirming()
+                .is_some_and(|c| c.question().contains("existing.srt"))
+        );
+        let req = reopened
+            .key_in_confirm(
+                crossterm::event::KeyCode::Char('y'),
+                crossterm::event::KeyModifiers::NONE,
+            )
+            .expect("extract & add request");
+        mkvtui::session::apply(&mut client, &mut encoder, &mut reopened, req, &mut reordering);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while reopened.activity() == mkvtui::app::Activity::Extracting {
+            assert!(std::time::Instant::now() < deadline, "extract timed out");
+            let _ = mkvtui::session::drain_notifications(&mut client, &mut reopened);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        assert_eq!(
+            std::fs::read_to_string(&dest_srt).expect("read existing.srt"),
+            "KEEP THIS SUBTITLE\n"
+        );
+        assert_eq!(
+            reopened.state.files.len(),
+            1,
+            "failed extraction must add no new file/track row"
+        );
+    });
+}

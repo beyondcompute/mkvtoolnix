@@ -2865,9 +2865,11 @@ Server::dispatch(Rpc::Request const &request) {
       return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
 
     ExtractAssetKind kind{ExtractAssetKind::Subtitle};
+    std::optional<QString> expectedSubtitleExt;
     if (subtitleOnly || track->isSubtitles()) {
       QString reason;
-      if (!extractableSubtitleExtension(*track, &reason))
+      expectedSubtitleExt = extractableSubtitleExtension(*track, &reason);
+      if (!expectedSubtitleExt)
         return DispatchResult::error(RpcError::InvalidParams, reason);
       kind = ExtractAssetKind::Subtitle;
     } else if (track->isAttachment()) {
@@ -2931,7 +2933,10 @@ Server::dispatch(Rpc::Request const &request) {
     for (auto const &part : track->m_file->m_additionalParts)
       job.sourceFiles << part->m_fileName;
     job.trackId           = track->m_id;
-    if (kind == ExtractAssetKind::Attachment) {
+    if (kind == ExtractAssetKind::Subtitle) {
+      job.expectedTrackUid          = track->m_properties.value(Q("uid")).toULongLong();
+      job.expectedSubtitleExtension = *expectedSubtitleExt;
+    } else if (kind == ExtractAssetKind::Attachment) {
       job.attachmentUid     = track->m_properties.value(Q("uid")).toULongLong();
       job.attachmentOrdinal = static_cast<uint64_t>(std::max<int64_t>(track->m_id, 0));
       job.allowVorbisBridge = mayBeVorbisPictureAttachment(*track);

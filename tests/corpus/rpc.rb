@@ -7722,6 +7722,89 @@ scenario "extract, mux, and chapter import resolve symlinked parents before coll
   expect(missing_err, "expected error importing deleted other/chap.xml instead of falling back to top-level chap.xml")
 end
 
+scenario "merge.extract refuses mismatched subtitle tracks after remux while keeping completed downloads working" do |c, tmp_dir|
+  wav = write_wav(File.join(tmp_dir, "clip.wav"), 9 * 8_000 * 2, channels: 1, rate: 8_000)
+  audio = wav
+  if system("which ffmpeg > /dev/null 2>&1")
+    opus = File.join(tmp_dir, "clip.opus")
+    if system("ffmpeg", "-v", "error", "-y", "-i", wav, "-c:a", "libopus", opus)
+      audio = opus
+    end
+  end
+
+  srt_a = File.join(tmp_dir, "sub_a.srt")
+  srt_b = File.join(tmp_dir, "sub_b.srt")
+  File.write(srt_a, "1\n00:00:01,000 --> 00:00:02,000\nOriginal subtitle\n\n")
+  File.write(srt_b, "1\n00:00:01,000 --> 00:00:02,000\nReplaced UID subtitle\n\n")
+
+  orig_mkv    = File.join(tmp_dir, "orig.mkv")
+  shifted_mkv = File.join(tmp_dir, "shifted.mkv")
+  alt_uid_mkv = File.join(tmp_dir, "alt_uid.mkv")
+  expect(system(MKVMERGE, "-q", "--cluster-length", "1000ms", "-o", orig_mkv, audio, srt_a), "orig build failed")
+  expect(system(MKVMERGE, "-q", "-o", shifted_mkv, audio, audio, srt_a), "shifted build failed")
+  expect(system(MKVMERGE, "-q", "-o", alt_uid_mkv, audio, srt_b), "alt_uid build failed")
+
+  src_mkv = File.join(tmp_dir, "movie.mkv")
+  File.binwrite(src_mkv, File.binread(orig_mkv))
+
+  st = c.result("merge.new", "paths" => [ src_mkv ])
+  sub = st["tracks"].find { |t| t["type"] == "subtitles" }
+  expect(sub, "expected subtitle track in #{st['tracks'].inspect}")
+
+  cfg_path = File.join(tmp_dir, "saved.mtxcfg")
+  c.result("merge.save", "path" => cfg_path)
+
+  dest_srt = File.join(tmp_dir, "kept.srt")
+  seeded = "KEEP EXISTING SUBTITLE\n".b
+  File.binwrite(dest_srt, seeded)
+
+  # 1. Remux in place with a second audio track before SRT, reopen saved .mtxcfg -> refuses extracting audio as .srt.
+  sleep 0.05
+  File.binwrite(src_mkv, File.binread(shifted_mkv))
+  reopened = c.result("merge.open", "path" => cfg_path)
+  saved_sub = reopened["tracks"].find { |t| t["type"] == "subtitles" }
+  expect(saved_sub, "expected saved subtitle track in #{reopened['tracks'].inspect}")
+
+  c.result("merge.extract", "track" => saved_sub["id"], "path" => dest_srt, "overwrite" => true)
+  fin_type = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(fin_type["status"] == "failed" && fin_type["errors"].to_i > 0,
+         "expected shifted-track extraction to fail: #{fin_type.inspect}")
+  expect(File.binread(dest_srt) == seeded, "shifted-track extraction overwrote destination with #{File.binread(dest_srt).byteslice(0, 32).inspect}")
+
+  # 2. Same track ID and codec at SRT position, but different UID -> refuses extraction.
+  sleep 0.05
+  File.binwrite(src_mkv, File.binread(alt_uid_mkv))
+  reopened2 = c.result("merge.open", "path" => cfg_path)
+  saved_sub2 = reopened2["tracks"].find { |t| t["type"] == "subtitles" }
+
+  c.result("merge.extract", "track" => saved_sub2["id"], "path" => dest_srt, "overwrite" => true)
+  fin_uid = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(fin_uid["status"] == "failed" && fin_uid["errors"].to_i > 0,
+         "expected UID-mismatch subtitle extraction to fail: #{fin_uid.inspect}")
+  lines_uid = c.notifications.select { |n| n["method"] == "merge.extractLine" }.map { |n| n.dig("params", "text").to_s }
+  expect(lines_uid.join("\n").include?("UID mismatch"), "expected UID mismatch diagnostic in #{lines_uid.inspect}")
+  expect(File.binread(dest_srt) == seeded, "UID-mismatch extraction overwrote destination")
+
+  # 3. Completed download whose original track ID, codec, and UID still match succeeds.
+  full_bytes = File.binread(orig_mkv)
+  grow_mkv = File.join(tmp_dir, "downloading.mkv")
+  File.binwrite(grow_mkv, full_bytes.byteslice(0, (full_bytes.bytesize * 2) / 3))
+  grow_st = c.result("merge.new", "paths" => [ grow_mkv ])
+  grow_sub = grow_st["tracks"].find { |t| t["type"] == "subtitles" }
+  expect(grow_st["files"].first["completeness"] == "short", "expected short completeness before finish")
+
+  sleep 0.05
+  File.binwrite(grow_mkv, full_bytes)
+  grow_done = c.result("merge.state")
+  expect(grow_done["files"].first["stale"] == true && grow_done["files"].first["completeness"] == "complete",
+         "expected stale complete state after download finished")
+
+  c.result("merge.extract", "track" => grow_sub["id"], "path" => dest_srt, "overwrite" => true)
+  fin_ok = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(fin_ok["status"] == "ok", "expected completed matching subtitle extraction to succeed: #{fin_ok.inspect}")
+  expect(File.read(dest_srt).include?("Original subtitle"), "extracted subtitle did not match original text")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)
