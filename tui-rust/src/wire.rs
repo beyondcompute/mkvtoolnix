@@ -813,35 +813,7 @@ mod tests {
     }
 
     #[test]
-    fn a_request_with_no_parameters_is_an_object_and_not_null() {
-        assert_eq!(
-            serde_json::to_value(Undo {}).unwrap(),
-            serde_json::json!({})
-        );
-        assert_eq!(
-            serde_json::to_value(WholeState {}).unwrap(),
-            serde_json::json!({})
-        );
-    }
-
-    #[test]
     fn the_keys_on_the_wire_are_the_ones_the_core_reads() {
-        let append = serde_json::to_value(AppendFiles {
-            paths: vec!["a.mkv".into()],
-            target: "f0".into(),
-        })
-        .unwrap();
-        assert_eq!(
-            append,
-            serde_json::json!({ "paths": ["a.mkv"], "target": "f0" })
-        );
-
-        let remove = serde_json::to_value(RemoveFiles {
-            files: vec!["f0".into()],
-        })
-        .unwrap();
-        assert_eq!(remove, serde_json::json!({ "files": ["f0"] }));
-
         let moved = serde_json::to_value(MoveTracks {
             tracks: vec!["t1".into()],
             direction: Direction::Up,

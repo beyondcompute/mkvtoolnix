@@ -432,39 +432,41 @@ runExtraction(ExtractJob const &job,
                           progressBase, progressSpan, outcome, callbacks);
   };
 
-  switch (job.kind) {
-    case ExtractAssetKind::Subtitle: {
+  auto extractSucceeded = std::visit([&](auto const &target) -> bool {
+    using Target = std::decay_t<decltype(target)>;
+
+    if constexpr (std::is_same_v<Target, SubtitleExtractTarget>) {
       if (job.directMatroska) {
         QString verifyError;
-        if (!verifyMatroskaSubtitleTrack(normalizedSources.first(), job.trackId, job.expectedTrackUid, job.expectedSubtitleExtension, verifyError)) {
+        if (!verifyMatroskaSubtitleTrack(normalizedSources.first(), target.trackId, target.expectedTrackUid, target.expectedSubtitleExtension, verifyError)) {
           reportLine(outcome, callbacks, verifyError, 'e');
-          return outcome;
+          return false;
         }
         auto status = runToolProcess(Q("mkvextract"),
                                      mkvextract,
-                                     {normalizedSources.first(), Q("tracks"), Q("--gui-mode"), Q("%1:%2").arg(job.trackId).arg(stagedPath)},
+                                     {normalizedSources.first(), Q("tracks"), Q("--gui-mode"), Q("%1:%2").arg(target.trackId).arg(stagedPath)},
                                      0, 100, outcome, callbacks);
         if ((status == MuxOutcome::Status::Failed) || (status == MuxOutcome::Status::Aborted))
-          return outcome;
+          return false;
       } else {
         auto scratchMkv = stage.filePath(Q("scratch.mkv"));
         auto stage1 = bridgeWithMkvmerge({
           Q("--no-video"), Q("--no-audio"), Q("--no-buttons"),
           Q("--no-chapters"), Q("--no-global-tags"), Q("--no-track-tags"), Q("--no-attachments"),
-          Q("--subtitle-tracks"), QString::number(job.trackId),
+          Q("--subtitle-tracks"), QString::number(target.trackId),
         }, scratchMkv, 0, 50);
         if ((stage1 == MuxOutcome::Status::Failed) || (stage1 == MuxOutcome::Status::Aborted))
-          return outcome;
+          return false;
 
         if (callbacks.stopping && callbacks.stopping()) {
           outcome.status = MuxOutcome::Status::Aborted;
-          return outcome;
+          return false;
         }
 
         QString verifyError;
-        if (!verifyMatroskaSubtitleTrack(scratchMkv, 0, 0, job.expectedSubtitleExtension, verifyError)) {
+        if (!verifyMatroskaSubtitleTrack(scratchMkv, 0, 0, target.expectedSubtitleExtension, verifyError)) {
           reportLine(outcome, callbacks, verifyError, 'e');
-          return outcome;
+          return false;
         }
 
         auto stage2 = runToolProcess(Q("mkvextract"),
@@ -472,19 +474,58 @@ runExtraction(ExtractJob const &job,
                                      {scratchMkv, Q("tracks"), Q("--gui-mode"), Q("0:%1").arg(stagedPath)},
                                      50, 50, outcome, callbacks);
         if ((stage2 == MuxOutcome::Status::Failed) || (stage2 == MuxOutcome::Status::Aborted))
-          return outcome;
+          return false;
       }
-      break;
-    }
+      return true;
+    } else if constexpr (std::is_same_v<Target, AttachmentExtractTarget>) {
+      QString err;
+      bool notFound{};
+      bool extractedDirectly = job.directMatroska
+                            && extractRawAttachment(normalizedSources.first(),
+                                                    target.attachmentUid,
+                                                    target.attachmentOrdinal,
+                                                    stagedPath,
+                                                    err,
+                                                    &notFound);
+      if (extractedDirectly) {
+        if (callbacks.progress)
+          callbacks.progress(100);
+      } else if (job.directMatroska && (!notFound || !target.allowVorbisBridge)) {
+        reportLine(outcome, callbacks, err, 'e');
+        return false;
+      } else {
+        auto scratchMkv = stage.filePath(Q("scratch.mkv"));
+        auto stage1 = bridgeWithMkvmerge({
+          Q("--no-video"), Q("--no-audio"), Q("--no-subtitles"), Q("--no-buttons"),
+          Q("--no-chapters"), Q("--no-global-tags"), Q("--no-track-tags"),
+          Q("--attachments"), QString::number(target.trackId),
+        }, scratchMkv, 0, 80);
+        if ((stage1 == MuxOutcome::Status::Failed) || (stage1 == MuxOutcome::Status::Aborted))
+          return false;
 
-    case ExtractAssetKind::Chapters: {
+        if (callbacks.stopping && callbacks.stopping()) {
+          outcome.status = MuxOutcome::Status::Aborted;
+          return false;
+        }
+
+        err.clear();
+        if (!extractRawAttachment(scratchMkv, 0, 1, stagedPath, err)) {
+          reportLine(outcome, callbacks, err, 'e');
+          return false;
+        }
+        if (callbacks.progress)
+          callbacks.progress(100);
+      }
+      return true;
+    } else {
+      static_assert(std::is_same_v<Target, ChaptersExtractTarget>);
       if (job.directMatroska) {
         auto status = runToolProcess(Q("mkvextract"),
                                      mkvextract,
                                      {normalizedSources.first(), Q("chapters"), Q("--gui-mode"), stagedPath},
                                      0, 100, outcome, callbacks);
         if ((status == MuxOutcome::Status::Failed) || (status == MuxOutcome::Status::Aborted))
-          return outcome;
+          return false;
       } else {
         auto scratchMkv = stage.filePath(Q("scratch.mkv"));
         auto stage1 = bridgeWithMkvmerge({
@@ -492,11 +533,11 @@ runExtraction(ExtractJob const &job,
           Q("--no-global-tags"), Q("--no-track-tags"), Q("--no-attachments"),
         }, scratchMkv, 0, 50);
         if ((stage1 == MuxOutcome::Status::Failed) || (stage1 == MuxOutcome::Status::Aborted))
-          return outcome;
+          return false;
 
         if (callbacks.stopping && callbacks.stopping()) {
           outcome.status = MuxOutcome::Status::Aborted;
-          return outcome;
+          return false;
         }
 
         auto stage2 = runToolProcess(Q("mkvextract"),
@@ -504,58 +545,19 @@ runExtraction(ExtractJob const &job,
                                      {scratchMkv, Q("chapters"), Q("--gui-mode"), stagedPath},
                                      50, 50, outcome, callbacks);
         if ((stage2 == MuxOutcome::Status::Failed) || (stage2 == MuxOutcome::Status::Aborted))
-          return outcome;
+          return false;
       }
 
       if (!QFileInfo{stagedPath}.isFile() || (QFileInfo{stagedPath}.size() == 0)) {
         reportLine(outcome, callbacks, Q("Source file contains no extractable chapters."), 'e');
-        return outcome;
+        return false;
       }
-      break;
+      return true;
     }
+  }, job.target);
 
-    case ExtractAssetKind::Attachment: {
-      QString err;
-      bool notFound{};
-      bool extractedDirectly = job.directMatroska
-                            && extractRawAttachment(normalizedSources.first(),
-                                                    job.attachmentUid,
-                                                    job.attachmentOrdinal,
-                                                    stagedPath,
-                                                    err,
-                                                    &notFound);
-      if (extractedDirectly) {
-        if (callbacks.progress)
-          callbacks.progress(100);
-      } else if (job.directMatroska && (!notFound || !job.allowVorbisBridge)) {
-        reportLine(outcome, callbacks, err, 'e');
-        return outcome;
-      } else {
-        auto scratchMkv = stage.filePath(Q("scratch.mkv"));
-        auto stage1 = bridgeWithMkvmerge({
-          Q("--no-video"), Q("--no-audio"), Q("--no-subtitles"), Q("--no-buttons"),
-          Q("--no-chapters"), Q("--no-global-tags"), Q("--no-track-tags"),
-          Q("--attachments"), QString::number(job.trackId),
-        }, scratchMkv, 0, 80);
-        if ((stage1 == MuxOutcome::Status::Failed) || (stage1 == MuxOutcome::Status::Aborted))
-          return outcome;
-
-        if (callbacks.stopping && callbacks.stopping()) {
-          outcome.status = MuxOutcome::Status::Aborted;
-          return outcome;
-        }
-
-        err.clear();
-        if (!extractRawAttachment(scratchMkv, 0, 1, stagedPath, err)) {
-          reportLine(outcome, callbacks, err, 'e');
-          return outcome;
-        }
-        if (callbacks.progress)
-          callbacks.progress(100);
-      }
-      break;
-    }
-  }
+  if (!extractSucceeded)
+    return outcome;
 
   if (callbacks.stopping && callbacks.stopping()) {
     outcome.status = MuxOutcome::Status::Aborted;
@@ -567,23 +569,6 @@ runExtraction(ExtractJob const &job,
     outcome.status = MuxOutcome::Status::Failed;
 
   return outcome;
-}
-
-MuxOutcome
-runSubtitleExtraction(SubtitleExtractJob const &job,
-                      MuxCallbacks const &callbacks) {
-  return runExtraction(ExtractJob{
-    ExtractAssetKind::Subtitle,
-    job.sourceFiles,
-    job.trackId,
-    0,
-    0,
-    false,
-    job.destination,
-    job.directMatroska,
-    job.overwrite,
-    job.protectedPaths,
-  }, callbacks);
 }
 
 }

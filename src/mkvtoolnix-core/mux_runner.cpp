@@ -38,7 +38,7 @@ MuxOutcome::describe()
     case Status::Aborted:      return Q("aborted");
   }
 
-  return Q("unknown");
+  return Q("failed");
 }
 
 namespace {

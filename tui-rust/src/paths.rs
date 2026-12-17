@@ -420,11 +420,6 @@ pub fn is_output_container(path: &str) -> bool {
     })
 }
 
-/// Case-insensitive prefix check for save-dialog filtering.
-pub fn starts_with_prefix(name: &str, prefix: &str) -> bool {
-    name.to_lowercase().starts_with(&prefix.to_lowercase())
-}
-
 /// Appends `.mtxcfg` unless `path` already ends with it (case-insensitively).
 pub fn configuration_name(path: &str) -> String {
     match is_configuration(path) {

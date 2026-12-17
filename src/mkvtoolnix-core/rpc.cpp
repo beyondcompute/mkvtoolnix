@@ -1254,14 +1254,6 @@ describeJob(QueuedJob const &job) {
   return object;
 }
 
-QString
-describeMuxStatus(MuxOutcome::Status status) {
-  return status == MuxOutcome::Status::DoneOk       ? Q("ok")
-       : status == MuxOutcome::Status::DoneWarnings ? Q("warnings")
-       : status == MuxOutcome::Status::Aborted      ? Q("aborted")
-       :                                              Q("failed");
-}
-
 } // anonymous namespace
 
 DispatchResult
@@ -2837,7 +2829,7 @@ Server::dispatch(Rpc::Request const &request) {
       try {
         auto outcome = runMux(*config, callbacks, overwrite, {}, allowIncomplete);
 
-        params[Q("status")]   = describeMuxStatus(outcome.status);
+        params[Q("status")]   = outcome.describe();
         params[Q("exitCode")] = outcome.exitCode;
         params[Q("warnings")] = static_cast<int>(outcome.warnings);
         params[Q("errors")]   = static_cast<int>(outcome.errors);
@@ -2902,22 +2894,30 @@ Server::dispatch(Rpc::Request const &request) {
     if (!track)
       return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
 
-    ExtractAssetKind kind{ExtractAssetKind::Subtitle};
-    std::optional<QString> expectedSubtitleExt;
+    std::optional<ExtractTarget> extractTarget;
     if (subtitleOnly || track->isSubtitles()) {
       QString reason;
-      expectedSubtitleExt = extractableSubtitleExtension(*track, &reason);
+      auto expectedSubtitleExt = extractableSubtitleExtension(*track, &reason);
       if (!expectedSubtitleExt)
         return DispatchResult::error(RpcError::InvalidParams, reason);
-      kind = ExtractAssetKind::Subtitle;
+      extractTarget = SubtitleExtractTarget{
+        track->m_id,
+        track->m_properties.value(Q("uid")).toULongLong(),
+        *expectedSubtitleExt,
+      };
     } else if (track->isAttachment()) {
       if (!track->m_file)
         return DispatchResult::error(RpcError::InvalidParams, Q("that attachment belongs to no source file"));
-      kind = ExtractAssetKind::Attachment;
+      extractTarget = AttachmentExtractTarget{
+        track->m_id,
+        track->m_properties.value(Q("uid")).toULongLong(),
+        static_cast<uint64_t>(std::max<int64_t>(track->m_id, 0)),
+        mayBeVorbisPictureAttachment(*track),
+      };
     } else if (track->isChapters()) {
       if (!track->m_file)
         return DispatchResult::error(RpcError::InvalidParams, Q("that chapters row belongs to no source file"));
-      kind = ExtractAssetKind::Chapters;
+      extractTarget = ChaptersExtractTarget{};
     } else {
       return DispatchResult::error(RpcError::InvalidParams,
                                    Q("only text subtitles, embedded attachments, and embedded chapters can be extracted"));
@@ -2925,12 +2925,13 @@ Server::dispatch(Rpc::Request const &request) {
 
     // Check the source file and any additional parts before overwrite prompts or
     // worker launch so an incomplete download cannot replace a complete asset.
-    auto checkExtent = [kind](QString const &sourcePath) -> std::optional<QString> {
+    bool const isSubtitleTarget = std::holds_alternative<SubtitleExtractTarget>(*extractTarget);
+    auto checkExtent = [isSubtitleTarget](QString const &sourcePath) -> std::optional<QString> {
       auto extent = measureExtent(sourcePath);
       if (extent.isIncomplete())
         return describeIncompleteInput(sourcePath, extent)
              + Q(" ")
-             + (kind == ExtractAssetKind::Subtitle
+             + (isSubtitleTarget
                   ? QY("Wait for the download to finish before extracting subtitles.")
                   : QY("Wait for the download to finish before extracting."));
       return std::nullopt;
@@ -2967,19 +2968,10 @@ Server::dispatch(Rpc::Request const &request) {
       return DispatchResult::error(RpcError::InvalidParams, Q("the destination already exists: %1").arg(destination));
 
     ExtractJob job;
-    job.kind = kind;
+    job.target = std::move(*extractTarget);
     job.sourceFiles << track->m_file->m_fileName;
     for (auto const &part : track->m_file->m_additionalParts)
       job.sourceFiles << part->m_fileName;
-    job.trackId           = track->m_id;
-    if (kind == ExtractAssetKind::Subtitle) {
-      job.expectedTrackUid          = track->m_properties.value(Q("uid")).toULongLong();
-      job.expectedSubtitleExtension = *expectedSubtitleExt;
-    } else if (kind == ExtractAssetKind::Attachment) {
-      job.attachmentUid     = track->m_properties.value(Q("uid")).toULongLong();
-      job.attachmentOrdinal = static_cast<uint64_t>(std::max<int64_t>(track->m_id, 0));
-      job.allowVorbisBridge = mayBeVorbisPictureAttachment(*track);
-    }
     job.destination    = destination;
     job.directMatroska = (track->m_file->m_type == mtx::file_type_e::matroska) && track->m_file->m_additionalParts.isEmpty() && !track->m_file->m_isPlaylist;
     job.overwrite      = overwrite;
@@ -3011,7 +3003,7 @@ Server::dispatch(Rpc::Request const &request) {
 
       try {
         auto outcome = runExtraction(job, callbacks);
-        params[Q("status")]   = describeMuxStatus(outcome.status);
+        params[Q("status")]   = outcome.describe();
         params[Q("exitCode")] = outcome.exitCode;
         params[Q("warnings")] = static_cast<int>(outcome.warnings);
         params[Q("errors")]   = static_cast<int>(outcome.errors);

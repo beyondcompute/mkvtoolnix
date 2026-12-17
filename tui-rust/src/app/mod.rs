@@ -512,20 +512,6 @@ impl App {
         None
     }
 
-    pub fn extractable_subtitle(&self) -> Option<(&crate::model::Track, &str)> {
-        if !(self.supports_extract || self.supports_extract_subtitle) {
-            return None;
-        }
-        match self.rows().get(self.tracks.cursor()) {
-            Some(Row::Stream(at)) => self.state.track(*at).and_then(|track| {
-                track
-                    .extractable_subtitle_extension()
-                    .map(|ext| (track, ext))
-            }),
-            _ => None,
-        }
-    }
-
     pub fn learn_schema(&mut self, schema: Vec<crate::wire::Property>) {
         self.schema = schema;
     }
