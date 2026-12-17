@@ -49,7 +49,7 @@ pub fn start(scratch: &std::path::Path) -> (Option<Client>, crate::app::Encoders
     start_with_binary(binary, scratch)
 }
 
-pub(crate) fn start_with_binary(
+pub fn start_with_binary(
     binary: &Path,
     scratch: &Path,
 ) -> (Option<Client>, crate::app::Encoders) {
@@ -74,13 +74,15 @@ pub(crate) fn start_with_binary(
         }
     };
 
-    if greeting.protocol != 1 {
+    if greeting.protocol != encode_protocol::PROTOCOL_VERSION {
         encoder.shutdown();
         return (
             None,
-            crate::app::Encoders::Unstartable(format!(
-                "the encoder speaks protocol {}, this front-end speaks 1",
-                greeting.protocol
+            crate::app::Encoders::Incompatible(format!(
+                "mtx-encode at {} speaks protocol {}, but this mkvtui requires protocol {}; rebuild with `just build-rust` (`just install` for an installed bundle)",
+                binary.display(),
+                greeting.protocol,
+                encode_protocol::PROTOCOL_VERSION,
             )),
         );
     }
@@ -106,11 +108,6 @@ pub(crate) fn start_with_binary(
         }
     };
 
-    let stream_identity = greeting
-        .capabilities
-        .iter()
-        .any(|cap| cap == "stream-identity");
-
     let listed = listing
         .encoders
         .into_iter()
@@ -122,13 +119,7 @@ pub(crate) fn start_with_binary(
         })
         .collect();
 
-    (
-        Some(encoder),
-        crate::app::Encoders::Ready {
-            encoders: listed,
-            stream_identity,
-        },
-    )
+    (Some(encoder), crate::app::Encoders::Ready(listed))
 }
 
 /// Candidate paths for the encoder sidecar, ordered by preference (`MTX_ENCODE`,
@@ -385,7 +376,7 @@ while True:
         id = body.get("id")
         method = body.get("method")
         if method == "core.hello":
-            send({"jsonrpc": "2.0", "id": id, "result": {"protocol": 1, "version": "0.1.0", "capabilities": ["encode"]}})
+            send({"jsonrpc": "2.0", "id": id, "result": {"protocol": 2, "version": "0.1.0", "capabilities": ["encode"]}})
         elif method == "encode.probe":
             send({"jsonrpc": "2.0", "id": id, "result": {"available": False}})
         elif method == "core.shutdown":
@@ -408,14 +399,16 @@ while True:
     fn sidecar_handshake_rejects_unsupported_protocol() {
         use std::os::unix::fs::PermissionsExt;
 
-        let dir = tempfile::tempdir().unwrap();
-        let binary = dir.path().join("mock-sidecar");
-        let script = r#"#!/usr/bin/env python3
+        for bad_protocol in [1, 999] {
+            let dir = tempfile::tempdir().unwrap();
+            let binary = dir.path().join("mock-sidecar");
+            let script = format!(
+                r#"#!/usr/bin/env python3
 import sys, json
 
 def send(obj):
     body = json.dumps(obj).encode("utf-8")
-    sys.stdout.buffer.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
+    sys.stdout.buffer.write(f"Content-Length: {{len(body)}}\r\n\r\n".encode("ascii") + body)
     sys.stdout.buffer.flush()
 
 while True:
@@ -429,20 +422,32 @@ while True:
         id = body.get("id")
         method = body.get("method")
         if method == "core.hello":
-            send({"jsonrpc": "2.0", "id": id, "result": {"protocol": 999, "version": "9.9.9", "capabilities": []}})
+            send({{"jsonrpc": "2.0", "id": id, "result": {{"protocol": {bad_protocol}, "version": "9.9.9", "capabilities": []}}}})
         elif method == "core.shutdown":
-            send({"jsonrpc": "2.0", "id": id, "result": {"stopping": True}})
+            send({{"jsonrpc": "2.0", "id": id, "result": {{"stopping": True}}}})
             break
-"#;
-        std::fs::write(&binary, script).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+"#
+            );
+            std::fs::write(&binary, script).unwrap();
+            std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        let (client, encoders) = start_with_binary(&binary, dir.path());
-        assert!(client.is_none());
-        assert!(matches!(
-            encoders,
-            crate::app::Encoders::Unstartable(msg) if msg.contains("protocol 999")
-        ));
+            let (client, encoders) = start_with_binary(&binary, dir.path());
+            assert!(client.is_none());
+            let canonical = binary.canonicalize().unwrap();
+            let expected_proto = format!("protocol {bad_protocol}");
+            let expected_req = format!("protocol {}", encode_protocol::PROTOCOL_VERSION);
+            assert!(
+                matches!(
+                    encoders,
+                    crate::app::Encoders::Incompatible(ref msg)
+                        if msg.contains(&canonical.display().to_string())
+                            && msg.contains(&expected_proto)
+                            && msg.contains(&expected_req)
+                            && msg.contains("just build-rust")
+                ),
+                "unexpected Incompatible message for {bad_protocol}: {encoders:?}"
+            );
+        }
     }
 
     #[cfg(unix)]
@@ -467,25 +472,17 @@ while True:
 
     #[cfg(unix)]
     #[test]
-    fn sidecar_handshake_tracks_stream_identity_capability() {
+    fn sidecar_handshake_accepts_protocol_2_without_stream_identity_capability() {
         use std::os::unix::fs::PermissionsExt;
 
-        for (caps, expected) in [
-            (r#"["encode","passthrough","notifications"]"#, false),
-            (
-                r#"["encode","passthrough","notifications","stream-identity"]"#,
-                true,
-            ),
-        ] {
-            let dir = tempfile::tempdir().unwrap();
-            let binary = dir.path().join("mock-sidecar");
-            let script = format!(
-                r#"#!/usr/bin/env python3
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("mock-sidecar");
+        let script = r#"#!/usr/bin/env python3
 import sys, json
 
 def send(obj):
     body = json.dumps(obj).encode("utf-8")
-    sys.stdout.buffer.write(f"Content-Length: {{len(body)}}\r\n\r\n".encode("ascii") + body)
+    sys.stdout.buffer.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
     sys.stdout.buffer.flush()
 
 while True:
@@ -499,24 +496,22 @@ while True:
         id = body.get("id")
         method = body.get("method")
         if method == "core.hello":
-            send({{"jsonrpc": "2.0", "id": id, "result": {{"protocol": 1, "version": "0.1.0", "capabilities": {caps}}}}})
+            send({"jsonrpc": "2.0", "id": id, "result": {"protocol": 2, "version": "0.1.0", "capabilities": ["encode", "passthrough", "notifications"]}})
         elif method == "encode.probe":
-            send({{"jsonrpc": "2.0", "id": id, "result": {{"available": True}}}})
+            send({"jsonrpc": "2.0", "id": id, "result": {"available": True}})
         elif method == "encode.encoders":
-            send({{"jsonrpc": "2.0", "id": id, "result": {{"encoders": []}}}})
+            send({"jsonrpc": "2.0", "id": id, "result": {"encoders": [{"name": "libopus", "description": "Opus", "common": True, "lossless": False}]}})
         elif method == "core.shutdown":
-            send({{"jsonrpc": "2.0", "id": id, "result": {{"stopping": True}}}})
+            send({"jsonrpc": "2.0", "id": id, "result": {"stopping": True}})
             break
-"#
-            );
-            std::fs::write(&binary, script).unwrap();
-            std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+"#;
+        std::fs::write(&binary, script).unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-            let (mut client, encoders) = start_with_binary(&binary, dir.path());
-            assert_eq!(encoders.supports_stream_identity(), expected);
-            if let Some(mut c) = client.take() {
-                c.shutdown();
-            }
+        let (mut client, encoders) = start_with_binary(&binary, dir.path());
+        assert!(encoders.ready().is_some(), "expected Ready, got {encoders:?}");
+        if let Some(mut c) = client.take() {
+            c.shutdown();
         }
     }
 }

@@ -178,7 +178,7 @@ fn it_announces_what_it_can_do() {
     let mut sidecar = Sidecar::start();
     let hello = sidecar.call("core.hello", json!({}));
 
-    assert_eq!(hello["result"]["protocol"], 1);
+    assert_eq!(hello["result"]["protocol"], encode_protocol::PROTOCOL_VERSION);
 
     let capabilities = hello["result"]["capabilities"]
         .as_array()
@@ -193,7 +193,7 @@ fn it_announces_what_it_can_do() {
         "{capabilities:?}"
     );
     assert!(
-        capabilities.contains(&json!("stream-identity")),
+        capabilities.contains(&json!("notifications")),
         "{capabilities:?}"
     );
 
@@ -204,7 +204,7 @@ fn it_announces_what_it_can_do() {
     );
     assert_eq!(
         sidecar.call("core.hello", json!({}))["result"]["protocol"],
-        1,
+        encode_protocol::PROTOCOL_VERSION,
         "and it still answers"
     );
 }
@@ -229,7 +229,12 @@ fn a_pass_through_copies_the_stream() {
 
     let started = sidecar.call(
         "encode.run",
-        json!({ "source": source.to_string_lossy(), "track": 0, "output": output.to_string_lossy(), "durationMs": 3_000 }),
+        json!({
+            "source": source.to_string_lossy(),
+            "selector": { "kind": "audio-ordinal", "index": 0 },
+            "output": output.to_string_lossy(),
+            "durationMs": 3_000
+        }),
     );
 
     assert_eq!(started["result"]["started"], true, "{started}");
@@ -297,8 +302,14 @@ fn a_re_encoded_track_comes_out_as_a_track() {
 
     let started = sidecar.call(
         "encode.run",
-        json!({ "source": source.to_string_lossy(), "track": 0, "codec": "libopus", "bitrate": "96k",
-                "output": output.to_string_lossy(), "durationMs": 3_000 }),
+        json!({
+            "source": source.to_string_lossy(),
+            "selector": { "kind": "audio-ordinal", "index": 0 },
+            "codec": "libopus",
+            "bitrate": "96k",
+            "output": output.to_string_lossy(),
+            "durationMs": 3_000
+        }),
     );
     assert_eq!(started["result"]["started"], true, "{started}");
 
@@ -338,9 +349,36 @@ fn a_failure_leaves_nothing_behind() {
     let directory = ScratchDir::new("failure");
     let output = directory.path().join("never.mka");
 
+    // 1. Missing input fails preflight cleanly without starting a worker or creating output.
+    let refused = sidecar.call(
+        "encode.run",
+        json!({
+            "source": directory.path().join("absent.mka").to_string_lossy(),
+            "selector": { "kind": "audio-ordinal", "index": 0 },
+            "output": output.to_string_lossy()
+        }),
+    );
+    assert_eq!(refused["error"]["code"], -32602, "missing source must refuse preflight: {refused}");
+    assert!(!output.exists(), "refusal must not leave anything at the output path");
+    assert_eq!(sidecar.call("encode.state", json!({}))["result"]["encoding"], false);
+
+    // 2. Real ffmpeg failure after worker start also cleans up and leaves nothing behind.
+    let valid_source = directory.path().join("source.mka");
+    assert!(
+        run_ffmpeg(
+            &["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "1", "-c:a", "flac"],
+            &valid_source,
+        ),
+        "the fixture should be made"
+    );
     let started = sidecar.call(
         "encode.run",
-        json!({ "source": directory.path().join("absent.mka").to_string_lossy(), "track": 0, "output": output.to_string_lossy() }),
+        json!({
+            "source": valid_source.to_string_lossy(),
+            "selector": { "kind": "audio-ordinal", "index": 0 },
+            "codec": "nonexistent_test_codec",
+            "output": output.to_string_lossy()
+        }),
     );
     assert_eq!(started["result"]["started"], true, "it starts, and fails: {started}");
 
@@ -376,7 +414,7 @@ fn a_side_surround_source_encodes_rather_than_being_refused() {
         "encode.run",
         json!({
             "source": source.to_string_lossy(),
-            "track": 0,
+            "selector": { "kind": "audio-ordinal", "index": 0 },
             "output": target.to_string_lossy(),
             "codec": "libopus",
             "bitrate": "384k",
@@ -414,46 +452,75 @@ fn audio_index_selects_the_intended_audio_stream_even_when_track_diverges() {
         "ffmpeg failed to create fixture"
     );
 
-    // Selecting video stream 0 without audioIndex is refused cleanly by both encode.run and encode.source.
+    // Video-only MP4 has 0 audio streams: audio-ordinal 0 is refused cleanly by both encode.source and encode.run.
+    let video_only = directory.path().join("video_only.mp4");
+    assert!(
+        run_ffmpeg(
+            &["-f", "lavfi", "-i", "color=c=black:s=64x64:d=0.5", "-c:v", "mpeg4"],
+            &video_only,
+        ),
+        "ffmpeg failed to create video-only fixture"
+    );
     let wrong_out = directory.path().join("wrong.mka");
     let refused = sidecar.call(
         "encode.run",
-        json!({ "source": source, "track": 0, "output": wrong_out.to_string_lossy() }),
+        json!({
+            "source": video_only,
+            "selector": { "kind": "audio-ordinal", "index": 0 },
+            "output": wrong_out.to_string_lossy()
+        }),
     );
-    assert_eq!(refused["error"]["code"], -32602, "stream 0 is video: {refused}");
-    assert!(
-        refused["error"]["message"].as_str().is_some_and(|why| why.contains("not audio")),
-        "expected not-audio refusal: {refused}"
-    );
+    assert_eq!(refused["error"]["code"], -32602, "video-only file has no audio: {refused}");
     assert!(!wrong_out.exists(), "a refused run reserved an output anyway");
 
-    let probed_video = sidecar.call("encode.source", json!({ "source": source, "track": 0 }));
-    assert_eq!(probed_video["error"]["code"], -32602, "{probed_video}");
-    assert!(
-        probed_video["error"]["message"].as_str().is_some_and(|why| why.contains("not audio")),
-        "{probed_video}"
+    let probed_video = sidecar.call(
+        "encode.source",
+        json!({
+            "source": video_only,
+            "selector": { "kind": "audio-ordinal", "index": 0 }
+        }),
     );
+    assert_eq!(probed_video["error"]["code"], -32602, "{probed_video}");
 
-    // Deliberately pass mismatched `track: 0` (video stream); `audioIndex: 1` selects stream 0:2 (stereo).
+    // `audio-ordinal` 1 selects stream 0:2 (stereo), skipping video stream 0:0 and mono stream 0:1.
     let probed = sidecar.call(
         "encode.source",
-        json!({ "source": source, "track": 0, "audioIndex": 1 }),
+        json!({
+            "source": source,
+            "selector": { "kind": "audio-ordinal", "index": 1 }
+        }),
     );
-    assert_eq!(probed["result"]["channels"], 2, "audioIndex 1 must probe stereo stream: {probed}");
+    assert_eq!(probed["result"]["channels"], 2, "audio-ordinal 1 must probe stereo stream: {probed}");
 
-    let oob = sidecar.call(
+    let oob_src = sidecar.call(
         "encode.source",
-        json!({ "source": source, "track": 0, "audioIndex": 2 }),
+        json!({
+            "source": source,
+            "selector": { "kind": "audio-ordinal", "index": 2 }
+        }),
     );
-    assert_eq!(oob["error"]["code"], -32602, "expected -32602: {oob}");
+    assert_eq!(oob_src["error"]["code"], -32602, "expected -32602: {oob_src}");
+
+    let oob_out = directory.path().join("oob.mka");
+    let oob_run = sidecar.call(
+        "encode.run",
+        json!({
+            "source": source,
+            "selector": { "kind": "audio-ordinal", "index": 2 },
+            "output": oob_out.to_string_lossy(),
+            "codec": "libopus",
+            "bitrate": "64k"
+        }),
+    );
+    assert_eq!(oob_run["error"]["code"], -32602, "expected -32602: {oob_run}");
+    assert!(!oob_out.exists(), "refused oob run created output");
 
     let output = directory.path().join("second-audio.mka");
     let started = sidecar.call(
         "encode.run",
         json!({
             "source": source,
-            "track": 0,
-            "audioIndex": 1,
+            "selector": { "kind": "audio-ordinal", "index": 1 },
             "output": output.to_string_lossy(),
             "codec": "libopus",
             "bitrate": "64k"
@@ -468,15 +535,24 @@ fn audio_index_selects_the_intended_audio_stream_even_when_track_diverges() {
     assert_eq!(finished["params"]["status"], "ok", "{finished}");
     assert!(output.exists(), "output file should be created");
 
-    // Legacy `track: 1` without `audioIndex` still resolves audio stream 0:1.
-    let legacy_out = directory.path().join("legacy-audio.mka");
-    let legacy = sidecar.call(
+    // `audio-ordinal` 0 selects stream 0:1 (mono).
+    let first_out = directory.path().join("first-audio.mka");
+    let first = sidecar.call(
         "encode.run",
-        json!({ "source": source, "track": 1, "output": legacy_out.to_string_lossy(), "codec": "libopus", "bitrate": "64k" }),
+        json!({
+            "source": source,
+            "selector": { "kind": "audio-ordinal", "index": 0 },
+            "output": first_out.to_string_lossy(),
+            "codec": "libopus",
+            "bitrate": "64k"
+        }),
     );
-    assert!(legacy["result"]["started"].as_bool().unwrap_or(false), "{legacy}");
-    let finished_legacy = sidecar.wait_for("encode.finished");
-    assert_eq!(finished_legacy["params"]["status"], "ok", "{finished_legacy}");
+    assert!(first["result"]["started"].as_bool().unwrap_or(false), "{first}");
+    let first_args: Vec<String> = serde_json::from_value(first["result"]["arguments"].clone()).expect("arguments");
+    let first_map_pos = first_args.iter().position(|arg| arg == "-map").expect("-map argument");
+    assert_eq!(first_args.get(first_map_pos + 1).map(String::as_str), Some("0:1"), "{first_args:?}");
+    let finished_first = sidecar.wait_for("encode.finished");
+    assert_eq!(finished_first["params"]["status"], "ok", "{finished_first}");
 }
 
 #[test]
@@ -504,7 +580,13 @@ fn quad_and_high_rate_audio_encode_cleanly() {
         let out = directory.path().join("quad.opus.mka");
         let started = sidecar.call(
             "encode.run",
-            json!({ "source": source, "track": 0, "output": out.to_string_lossy(), "codec": "libopus", "bitrate": "192k" }),
+            json!({
+                "source": source,
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": out.to_string_lossy(),
+                "codec": "libopus",
+                "bitrate": "192k"
+            }),
         );
         assert!(started["result"]["started"].as_bool().unwrap_or(false), "{started}");
         let finished = sidecar.wait_for("encode.finished");
@@ -518,7 +600,13 @@ fn quad_and_high_rate_audio_encode_cleanly() {
         let out = directory.path().join("quad.aac_at.mka");
         let started = sidecar.call(
             "encode.run",
-            json!({ "source": source, "track": 0, "output": out.to_string_lossy(), "codec": "aac_at", "bitrate": "256k" }),
+            json!({
+                "source": source,
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": out.to_string_lossy(),
+                "codec": "aac_at",
+                "bitrate": "256k"
+            }),
         );
         assert!(started["result"]["started"].as_bool().unwrap_or(false), "{started}");
         let finished = sidecar.wait_for("encode.finished");
@@ -559,7 +647,12 @@ fn six_point_one_lossless_flac_skips_remix() {
     let out = directory.path().join("out61.mka");
     let started = sidecar.call(
         "encode.run",
-        json!({ "source": source, "track": 0, "output": out.to_string_lossy(), "codec": "flac" }),
+        json!({
+            "source": source,
+            "selector": { "kind": "audio-ordinal", "index": 0 },
+            "output": out.to_string_lossy(),
+            "codec": "flac"
+        }),
     );
     assert!(started["result"]["started"].as_bool().unwrap_or(false), "{started}");
     let args: Vec<String> = serde_json::from_value(started["result"]["arguments"].clone()).expect("arguments");
@@ -678,7 +771,12 @@ fn lossless_preserves_speaker_pulses_and_refuses_incompatible_remixes() {
         let out = dir.path().join("out71.flac.mka");
         let started = sidecar.call(
             "encode.run",
-            json!({ "source": src71, "track": 0, "output": out.to_string_lossy(), "codec": "flac" }),
+            json!({
+                "source": src71,
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": out.to_string_lossy(),
+                "codec": "flac"
+            }),
         );
         assert!(started["result"]["started"].as_bool().unwrap_or(false), "{started}");
         let finished = sidecar.wait_for("encode.finished");
@@ -692,7 +790,12 @@ fn lossless_preserves_speaker_pulses_and_refuses_incompatible_remixes() {
             let out = dir.path().join(format!("out71.{lossless}.mka"));
             let refused = sidecar.call(
                 "encode.run",
-                json!({ "source": src71, "track": 0, "output": out.to_string_lossy(), "codec": lossless }),
+                json!({
+                    "source": src71,
+                    "selector": { "kind": "audio-ordinal", "index": 0 },
+                    "output": out.to_string_lossy(),
+                    "codec": lossless
+                }),
             );
             assert_eq!(refused["error"]["code"], -32602, "{lossless} on 7.1 must be refused: {refused}");
             assert!(
@@ -709,7 +812,13 @@ fn lossless_preserves_speaker_pulses_and_refuses_incompatible_remixes() {
         let out = dir.path().join("out71.aac_at.mka");
         let refused = sidecar.call(
             "encode.run",
-            json!({ "source": src71, "track": 0, "output": out.to_string_lossy(), "codec": "aac_at", "bitrate": "512k" }),
+            json!({
+                "source": src71,
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": out.to_string_lossy(),
+                "codec": "aac_at",
+                "bitrate": "512k"
+            }),
         );
         assert_eq!(refused["error"]["code"], -32602, "aac_at on 7.1 must be refused: {refused}");
         assert!(!out.exists(), "aac_at created output on refusal");
@@ -722,7 +831,12 @@ fn lossless_preserves_speaker_pulses_and_refuses_incompatible_remixes() {
         let out = dir.path().join("out51.alac.mka");
         let started = sidecar.call(
             "encode.run",
-            json!({ "source": src51, "track": 0, "output": out.to_string_lossy(), "codec": "alac" }),
+            json!({
+                "source": src51,
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": out.to_string_lossy(),
+                "codec": "alac"
+            }),
         );
         assert!(started["result"]["started"].as_bool().unwrap_or(false), "{started}");
         let finished = sidecar.wait_for("encode.finished");
@@ -780,15 +894,13 @@ fn mpeg_ps_vob_resolves_and_encodes_requested_audio_stream_by_identity() {
         "ffmpeg failed to create two.vob"
     );
 
-    // Deliberately pass misleading `track` and `audioIndex` (matching mkvmerge's sorted order):
-    // `streamIdentity` must take precedence and resolve the exact PES stream.
+    // mkvmerge sorts AC-3 before MP2 (opposite of ffmpeg's packet-discovery order):
+    // tagged MPEG-PS selectors resolve each stream unambiguously.
     let src_ac3 = sidecar.call(
         "encode.source",
         json!({
             "source": vob,
-            "track": 0,
-            "audioIndex": 0,
-            "streamIdentity": { "kind": "mpeg-ps", "streamId": 0xbd, "subStreamId": 0x80 }
+            "selector": { "kind": "mpeg-ps", "streamId": 0xbd, "subStreamId": 0x80 }
         }),
     );
     assert_eq!(src_ac3["result"]["channels"], 2, "{src_ac3}");
@@ -797,9 +909,7 @@ fn mpeg_ps_vob_resolves_and_encodes_requested_audio_stream_by_identity() {
         "encode.source",
         json!({
             "source": vob,
-            "track": 1,
-            "audioIndex": 1,
-            "streamIdentity": { "kind": "mpeg-ps", "streamId": 0xc0 }
+            "selector": { "kind": "mpeg-ps", "streamId": 0xc0 }
         }),
     );
     assert_eq!(src_mp2["result"]["channels"], 1, "{src_mp2}");
@@ -810,9 +920,7 @@ fn mpeg_ps_vob_resolves_and_encodes_requested_audio_stream_by_identity() {
         "encode.run",
         json!({
             "source": vob,
-            "track": 0,
-            "audioIndex": 0,
-            "streamIdentity": { "kind": "mpeg-ps", "streamId": 0xbd, "subStreamId": 0x80 },
+            "selector": { "kind": "mpeg-ps", "streamId": 0xbd, "subStreamId": 0x80 },
             "output": out_ac3.to_string_lossy(),
             "codec": "libopus",
             "bitrate": "128k"
@@ -833,9 +941,7 @@ fn mpeg_ps_vob_resolves_and_encodes_requested_audio_stream_by_identity() {
         "encode.run",
         json!({
             "source": vob,
-            "track": 1,
-            "audioIndex": 1,
-            "streamIdentity": { "kind": "mpeg-ps", "streamId": 0xc0 },
+            "selector": { "kind": "mpeg-ps", "streamId": 0xc0 },
             "output": out_mp2.to_string_lossy(),
             "codec": "libopus",
             "bitrate": "64k"
@@ -856,9 +962,7 @@ fn mpeg_ps_vob_resolves_and_encodes_requested_audio_stream_by_identity() {
         "encode.run",
         json!({
             "source": vob,
-            "track": 0,
-            "audioIndex": 0,
-            "streamIdentity": { "kind": "mpeg-ps", "streamId": 0xbd, "subStreamId": 0x85 },
+            "selector": { "kind": "mpeg-ps", "streamId": 0xbd, "subStreamId": 0x85 },
             "output": missing_out.to_string_lossy(),
             "codec": "libopus",
             "bitrate": "128k"
@@ -893,8 +997,7 @@ fn ogg_opus_preserves_positive_start_offset() {
         "encode.run",
         json!({
             "source": source.to_string_lossy(),
-            "track": 0,
-            "audioIndex": 0,
+            "selector": { "kind": "audio-ordinal", "index": 0 },
             "output": out.to_string_lossy(),
             "codec": "libopus",
             "bitrate": "96k"
@@ -964,9 +1067,7 @@ fn mpeg_ts_stream_identity_resolves_second_pid_past_unselected_first() {
         "encode.source",
         json!({
             "source": source.to_string_lossy(),
-            "track": 0,
-            "audioIndex": 0,
-            "streamIdentity": { "kind": "mpeg-ts", "streamId": ac3_pid }
+            "selector": { "kind": "mpeg-ts", "streamId": ac3_pid }
         }),
     );
     assert_eq!(
@@ -981,9 +1082,7 @@ fn mpeg_ts_stream_identity_resolves_second_pid_past_unselected_first() {
         "encode.run",
         json!({
             "source": source.to_string_lossy(),
-            "track": 0,
-            "audioIndex": 0,
-            "streamIdentity": { "kind": "mpeg-ts", "streamId": ac3_pid },
+            "selector": { "kind": "mpeg-ts", "streamId": ac3_pid },
             "output": out.to_string_lossy(),
             "codec": "libopus",
             "bitrate": "128k"
@@ -1031,9 +1130,7 @@ fn mpeg_ts_stream_identity_rejects_mismatched_codec_on_single_stream_pid() {
         "encode.source",
         json!({
             "source": source.to_string_lossy(),
-            "track": 0,
-            "audioIndex": 0,
-            "streamIdentity": { "kind": "mpeg-ts", "streamId": pid, "codec": "truehd" }
+            "selector": { "kind": "mpeg-ts", "streamId": pid, "codec": "truehd" }
         }),
     );
     assert!(
@@ -1051,9 +1148,7 @@ fn mpeg_ts_stream_identity_rejects_mismatched_codec_on_single_stream_pid() {
         "encode.run",
         json!({
             "source": source.to_string_lossy(),
-            "track": 0,
-            "audioIndex": 0,
-            "streamIdentity": { "kind": "mpeg-ts", "streamId": pid, "codec": "truehd" },
+            "selector": { "kind": "mpeg-ts", "streamId": pid, "codec": "truehd" },
             "output": failed_out.to_string_lossy(),
             "codec": "libopus",
             "bitrate": "96k"
@@ -1069,9 +1164,7 @@ fn mpeg_ts_stream_identity_rejects_mismatched_codec_on_single_stream_pid() {
         "encode.source",
         json!({
             "source": source.to_string_lossy(),
-            "track": 0,
-            "audioIndex": 0,
-            "streamIdentity": { "kind": "mpeg-ts", "streamId": pid, "codec": "ac3" }
+            "selector": { "kind": "mpeg-ts", "streamId": pid, "codec": "ac3" }
         }),
     );
     assert_eq!(ok_source["result"]["bitrate"].as_u64(), Some(192_000));
@@ -1138,8 +1231,7 @@ fn reencode_fails_and_discards_stage_on_corrupt_aac_packets() {
         "encode.run",
         json!({
             "source": source.to_string_lossy(),
-            "track": 0,
-            "audioIndex": 0,
+            "selector": { "kind": "audio-ordinal", "index": 0 },
             "output": out.to_string_lossy(),
             "codec": "flac"
         }),
@@ -1159,4 +1251,86 @@ fn reencode_fails_and_discards_stage_on_corrupt_aac_packets() {
         "expected decoder error message: {finished}"
     );
     assert!(!out.exists(), "failed encode must not leave an output file");
+}
+
+#[test]
+fn malformed_legacy_and_ambiguous_selectors_are_refused() {
+    let mut sidecar = Sidecar::start();
+    if !require_ffmpeg(&mut sidecar) {
+        return;
+    }
+
+    let dir = ScratchDir::new("bad-selectors");
+    let source = dir.path().join("sample.mka");
+    assert!(
+        run_ffmpeg(
+            &["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "0.5", "-c:a", "flac"],
+            &source,
+        ),
+        "could not build FLAC fixture"
+    );
+
+    let out = dir.path().join("should_never_exist.mka");
+    let bad_selectors = [
+        json!({}),
+        json!({ "track": 0 }),
+        json!({ "audioIndex": 0 }),
+        json!({ "track": 0, "audioIndex": 0 }),
+        json!({ "selector": { "kind": "track-index", "index": 0 } }),
+        json!({ "selector": { "kind": "audio-ordinal", "index": 0, "streamId": 189 } }),
+        json!({ "selector": { "kind": "mpeg-ps", "streamId": 0xbd } }),
+        json!({ "selector": { "kind": "mpeg-ts", "streamId": 0x101, "subStreamId": 0x80 } }),
+        json!({ "selector": { "kind": "mpeg-ts", "streamId": 0x999 } }),
+    ];
+
+    for extra in &bad_selectors {
+        let mut src_req = json!({ "source": source.to_string_lossy() });
+        for (k, v) in extra.as_object().unwrap() {
+            src_req[k] = v.clone();
+        }
+        let src_err = sidecar.call("encode.source", src_req.clone());
+        assert_eq!(
+            src_err["error"]["code"], -32602,
+            "encode.source must refuse {extra}: {src_err}"
+        );
+
+        let mut run_req = json!({
+            "source": source.to_string_lossy(),
+            "output": out.to_string_lossy(),
+            "codec": "libopus",
+            "bitrate": "64k"
+        });
+        for (k, v) in extra.as_object().unwrap() {
+            run_req[k] = v.clone();
+        }
+        let run_err = sidecar.call("encode.run", run_req);
+        assert_eq!(
+            run_err["error"]["code"], -32602,
+            "encode.run must refuse {extra}: {run_err}"
+        );
+        assert!(!out.exists(), "refused selector {extra} created output");
+    }
+
+    // Also reject mixed legacy + selector payloads.
+    let mixed_src = sidecar.call(
+        "encode.source",
+        json!({
+            "source": source.to_string_lossy(),
+            "selector": { "kind": "audio-ordinal", "index": 0 },
+            "track": 0
+        }),
+    );
+    assert_eq!(mixed_src["error"]["code"], -32602, "{mixed_src}");
+
+    let mixed_run = sidecar.call(
+        "encode.run",
+        json!({
+            "source": source.to_string_lossy(),
+            "selector": { "kind": "audio-ordinal", "index": 0 },
+            "audioIndex": 0,
+            "output": out.to_string_lossy()
+        }),
+    );
+    assert_eq!(mixed_run["error"]["code"], -32602, "{mixed_run}");
+    assert!(!out.exists());
 }

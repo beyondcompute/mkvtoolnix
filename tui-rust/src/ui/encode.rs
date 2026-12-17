@@ -331,8 +331,8 @@ mod tests {
         .expect("parse state");
 
         let mut app = crate::app::App::starting_from(state, Some("/tmp".to_owned()));
-        app.learn_encoders(crate::app::Encoders::Ready {
-            encoders: (0..6)
+        app.learn_encoders(crate::app::Encoders::Ready(
+            (0..6)
                 .map(|n| crate::app::Encoder {
                     name: Some(format!("enc{n}")),
                     description: format!("encoder {n}"),
@@ -340,8 +340,7 @@ mod tests {
                     lossless: false,
                 })
                 .collect(),
-            stream_identity: true,
-        });
+        ));
         app.act(crate::app::Action::Encode);
         app.open_encode(crate::app::Source {
             channels: Some(2),

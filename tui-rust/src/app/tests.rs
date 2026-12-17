@@ -2148,15 +2148,12 @@ use unicode_segmentation::UnicodeSegmentation;
 
         // The encode box, which captures its track when it opens.
         let mut app = with(crate::layout::Column::Copy);
-        app.learn_encoders(Encoders::Ready {
-            encoders: vec![Encoder {
-                name: Some("libopus".to_owned()),
-                description: "Opus".to_owned(),
-                common: true,
-                lossless: false,
-            }],
-            stream_identity: true,
-        });
+        app.learn_encoders(Encoders::Ready(vec![Encoder {
+            name: Some("libopus".to_owned()),
+            description: "Opus".to_owned(),
+            common: true,
+            lossless: false,
+        }]));
         app.open_encode(Source {
             channels: Some(6),
             bitrate_bps: Some(448_000),

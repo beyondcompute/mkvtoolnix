@@ -68,15 +68,12 @@ impl Harness {
             .expect("merge.new initial sources")
             .state;
         let mut app = App::new(state);
-        app.learn_encoders(Encoders::Ready {
-            encoders: vec![Encoder {
-                name: Some("libopus".to_owned()),
-                description: "Opus".to_owned(),
-                common: true,
-                lossless: false,
-            }],
-            stream_identity: true,
-        });
+        app.learn_encoders(Encoders::Ready(vec![Encoder {
+            name: Some("libopus".to_owned()),
+            description: "Opus".to_owned(),
+            common: true,
+            lossless: false,
+        }]));
         let mut stage = Stage::new(app, Theme::dark());
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).expect("test backend");
         stage.render(&mut terminal).expect("initial render");

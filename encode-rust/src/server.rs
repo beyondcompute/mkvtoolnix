@@ -18,10 +18,6 @@ use crate::ffmpeg::{self, Ffmpeg, Job, Running};
 
 static STAGING_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Bumped only on a breaking change. Additive features are announced as
-/// capabilities, so a front-end can find one missing rather than fail on it.
-const PROTOCOL: i64 = 1;
-
 /// Every write goes through this. A notification from the encoding thread and a
 /// reply from the dispatch thread would otherwise interleave mid-frame, which
 /// is unrecoverable rather than merely wrong.
@@ -331,12 +327,12 @@ fn dispatch_with_gate(
 ) -> Answer {
     match method {
         wire::method::HELLO => answered(wire::Greeting {
-            protocol: PROTOCOL,
+            protocol: wire::PROTOCOL_VERSION,
             version: env!("CARGO_PKG_VERSION").to_owned(),
             // "passthrough" is announced separately from "encode": a build that
             // can copy a stream but has no encoders is still useful, and a
             // front-end should be able to tell.
-            capabilities: ["encode", "passthrough", "notifications", "stream-identity"]
+            capabilities: ["encode", "passthrough", "notifications"]
                 .map(str::to_owned)
                 .to_vec(),
         }),
@@ -420,7 +416,7 @@ fn dispatch_with_gate(
             let (about, _) = audio_source(
                 &found,
                 std::path::Path::new(&asked.source),
-                asked.selector(),
+                &asked.selector,
             )?;
 
             answered(wire::About {
@@ -474,7 +470,7 @@ fn start(
     let (about, resolved_track) = audio_source(
         &found,
         std::path::Path::new(source),
-        asked.selector(),
+        &asked.selector,
     )?;
 
     let codec = asked.codec.clone();
@@ -769,7 +765,7 @@ fn failed(why: String) -> wire::Finished {
 fn audio_source(
     found: &Ffmpeg,
     path: &std::path::Path,
-    selector: wire::TrackSelector<'_>,
+    selector: &wire::TrackSelector,
 ) -> Result<(ffmpeg::Source, u64), (i64, String)> {
     let (about, resolved_track) = found
         .resolve_source(path, selector)
@@ -851,7 +847,7 @@ mod tests {
 
         let result = dispatch(
             "encode.source",
-            &json!({ "source": "", "track": 0 }),
+            &json!({ "source": "", "selector": { "kind": "audio-ordinal", "index": 0 } }),
             &output,
             &state,
         );
@@ -861,6 +857,53 @@ mod tests {
             message.contains("source"),
             "unexpected error message: {message}"
         );
+    }
+
+    #[test]
+    fn source_and_run_reject_missing_legacy_unknown_and_mixed_selectors() {
+        let output = Arc::new(Output {
+            lock: Mutex::new(()),
+        });
+        let state = Arc::new(State::default());
+
+        for bad_source in [
+            json!({ "source": "/tmp/a.mkv" }),
+            json!({ "source": "/tmp/a.mkv", "track": 0 }),
+            json!({ "source": "/tmp/a.mkv", "track": 0, "audioIndex": 0 }),
+            json!({ "source": "/tmp/a.mkv", "selector": { "kind": "bogus", "index": 0 } }),
+            json!({
+                "source": "/tmp/a.mkv",
+                "selector": { "kind": "audio-ordinal", "index": 0, "streamId": 189 }
+            }),
+            json!({
+                "source": "/tmp/a.mkv",
+                "selector": { "kind": "mpeg-ps", "streamId": 189, "codec": "ac3" }
+            }),
+        ] {
+            let (code, _) = dispatch("encode.source", &bad_source, &output, &state)
+                .expect_err("invalid encode.source selector must fail");
+            assert_eq!(code, -32602, "{bad_source}");
+        }
+
+        for bad_run in [
+            json!({ "source": "/tmp/a.mkv", "output": "/tmp/out.mka" }),
+            json!({ "source": "/tmp/a.mkv", "track": 0, "output": "/tmp/out.mka" }),
+            json!({
+                "source": "/tmp/a.mkv",
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "audioIndex": 0,
+                "output": "/tmp/out.mka"
+            }),
+            json!({
+                "source": "/tmp/a.mkv",
+                "selector": { "kind": "mpeg-ts", "streamId": 257, "subStreamId": 128 },
+                "output": "/tmp/out.mka"
+            }),
+        ] {
+            let (code, _) = dispatch("encode.run", &bad_run, &output, &state)
+                .expect_err("invalid encode.run selector must fail");
+            assert_eq!(code, -32602, "{bad_run}");
+        }
     }
 
     #[test]
@@ -1039,7 +1082,7 @@ mod tests {
             "encode.run",
             &json!({
                 "source": "/definitely/nonexistent.mkv",
-                "track": 0,
+                "selector": { "kind": "audio-ordinal", "index": 0 },
                 "output": "/tmp/out.mka",
             }),
             &output,

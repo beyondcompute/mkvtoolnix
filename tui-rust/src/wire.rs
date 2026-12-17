@@ -540,7 +540,7 @@ pub use encode_protocol::{
 };
 
 pub use encode_protocol::{
-    Outcome as EncodeOutcome, Run as Encode, SourceOf as Source, StreamIdentity,
+    Outcome as EncodeOutcome, Run as Encode, SourceOf as Source, TrackSelector,
 };
 
 #[derive(Serialize)]

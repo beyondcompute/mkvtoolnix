@@ -2346,7 +2346,7 @@ while True:
     if rid is None:
         continue
     if method == "core.hello":
-        send({{"jsonrpc": "2.0", "id": rid, "result": {{"protocol": 1, "version": "0.1.0", "capabilities": ["encode", "passthrough", "notifications"]}}}})
+        send({{"jsonrpc": "2.0", "id": rid, "result": {{"protocol": 2, "version": "0.1.0", "capabilities": ["encode", "passthrough", "notifications"]}}}})
     elif method == "core.shutdown":
         send({{"jsonrpc": "2.0", "id": rid, "result": {{}}}})
         break
@@ -2464,15 +2464,12 @@ while True:
         let make_app = || {
             let init_state: State = serde_json::from_value(baseline_state.clone()).unwrap();
             let mut app = App::new(init_state);
-            app.learn_encoders(mkvtui::app::Encoders::Ready {
-                encoders: vec![mkvtui::app::Encoder {
-                    name: Some("libopus".to_owned()),
-                    description: "Opus".to_owned(),
-                    common: true,
-                    lossless: false,
-                }],
-                stream_identity: true,
-            });
+            app.learn_encoders(mkvtui::app::Encoders::Ready(vec![mkvtui::app::Encoder {
+                name: Some("libopus".to_owned()),
+                description: "Opus".to_owned(),
+                common: true,
+                lossless: false,
+            }]));
             app
         };
 
@@ -2628,4 +2625,162 @@ while True:
         );
         client.shutdown();
     }
+}
+
+#[test]
+fn incompatible_encoder_disables_reencoding_but_keeps_edit_and_mux_working() {
+    let scratch = tempfile::tempdir().expect("tempdir");
+    let Some(mut client) = common::connect_core(scratch.path()) else {
+        return;
+    };
+
+    let enc_script = scratch.path().join("old_mtx_encode.py");
+    common::make_executable(
+        &enc_script,
+        r#"#!/usr/bin/env python3
+import json, sys
+
+def read_msg():
+    length = None
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        k, _, v = line.decode("ascii").partition(":")
+        if k.lower() == "content-length":
+            length = int(v.strip())
+    body = sys.stdin.buffer.read(length)
+    return json.loads(body.decode("utf-8"))
+
+def send(obj):
+    raw = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {len(raw)}\r\n\r\n".encode("ascii") + raw)
+    sys.stdout.buffer.flush()
+
+while True:
+    msg = read_msg()
+    if msg is None:
+        break
+    method = msg.get("method")
+    rid = msg.get("id")
+    if rid is None:
+        continue
+    if method == "core.hello":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"protocol": 1, "version": "0.1.0", "capabilities": ["encode"]}})
+    elif method == "core.shutdown":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopping": True}})
+        break
+    else:
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "unexpected method"}})
+"#,
+    );
+
+    let (mut encoder, encoders) = mkvtui::encoder::start_with_binary(&enc_script, scratch.path());
+    assert!(
+        encoder.is_none(),
+        "incompatible sidecar must be shut down and dropped"
+    );
+    assert!(
+        matches!(
+            encoders,
+            mkvtui::app::Encoders::Incompatible(ref msg)
+                if msg.contains("protocol 1") && msg.contains("protocol 2")
+        ),
+        "expected Encoders::Incompatible with protocol versions, got {encoders:?}"
+    );
+
+    let wav = scratch.path().join("tone.wav");
+    common::write_wav(&wav, 2_400);
+    let state = client
+        .ask(mkvtui::wire::NewConfig {
+            paths: vec![wav.to_string_lossy().into_owned()],
+        })
+        .expect("merge.new")
+        .state;
+
+    let mut app = App::new(state);
+    app.learn_encoders(encoders);
+    app.act(Action::Point(Pane::Tracks, Some(0)));
+    assert_eq!(app.focus(), Focus::Tracks);
+
+    // Re-encoding is disabled with an explanation, without breaking the session.
+    assert_eq!(app.act(Action::Encode), None);
+    assert!(app.encoding().is_none());
+    assert!(
+        app.message()
+            .is_some_and(|m| m.contains("re-encoding disabled") && m.contains("protocol 1")),
+        "expected disabled explanation, got {:?}",
+        app.message()
+    );
+
+    // Editing and muxing continue to work normally.
+    let audio_id = app.state.tracks[0].id.clone();
+    let mut reordering = None;
+    mkvtui::session::apply(
+        &mut client,
+        &mut encoder,
+        &mut app,
+        Request::SetTrack {
+            tracks: vec![audio_id],
+            property: "name".to_owned(),
+            value: json!("Edited Without Encoder"),
+        },
+        &mut reordering,
+    );
+
+    let out_mka = scratch.path().join("out.mka");
+    mkvtui::session::apply(
+        &mut client,
+        &mut encoder,
+        &mut app,
+        Request::SetGlobal {
+            key: "destination".to_owned(),
+            value: out_mka.to_string_lossy().into_owned(),
+        },
+        &mut reordering,
+    );
+    mkvtui::session::apply(
+        &mut client,
+        &mut encoder,
+        &mut app,
+        Request::Mux {
+            overwrite: false,
+            allow_incomplete: false,
+        },
+        &mut reordering,
+    );
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let mut finished_ok = false;
+    while std::time::Instant::now() < deadline {
+        for note in client.take_notifications() {
+            if let Some(fin) = mkvtui::wire::payload::<mkvtui::wire::Finished>(&note)
+                && fin.status == mkvtui::wire::Outcome::Ok
+            {
+                finished_ok = true;
+            }
+        }
+        if finished_ok {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(finished_ok, "expected mux to finish Ok without encoder");
+
+    let mkvmerge = common::mkvmerge_binary().expect("mkvmerge");
+    let identified = std::process::Command::new(mkvmerge)
+        .args(["-J"])
+        .arg(&out_mka)
+        .output()
+        .expect("mkvmerge -J");
+    assert!(identified.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&identified.stdout).unwrap();
+    assert_eq!(
+        json["tracks"][0]["properties"]["track_name"].as_str(),
+        Some("Edited Without Encoder")
+    );
+
+    client.shutdown();
 }

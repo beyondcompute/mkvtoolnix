@@ -230,7 +230,7 @@ while True:
     method = body.get("method")
     params = body.get("params") or {{}}
     if method == "core.hello":
-        send({{"jsonrpc": "2.0", "id": rid, "result": {{"protocol": 1, "version": "0.1.0", "capabilities": ["encode", "passthrough", "notifications"]}}}})
+        send({{"jsonrpc": "2.0", "id": rid, "result": {{"protocol": 2, "version": "0.1.0", "capabilities": ["encode", "passthrough", "notifications"]}}}})
     elif method == "encode.probe":
         send({{"jsonrpc": "2.0", "id": rid, "result": {{"available": True, "version": "fake", "path": "/usr/bin/ffmpeg"}}}})
     elif method == "encode.encoders":

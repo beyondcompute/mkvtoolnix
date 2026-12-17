@@ -191,55 +191,41 @@ pub fn apply(
                         note = Some(app::Notice::Alert(problem));
                         Ok(None)
                     }
-                    Ok(job) => {
-                        if job.stream_identity.is_some()
-                            && !application.supports_stream_identity()
-                        {
-                            note = Some(app::Notice::Alert(
-                                "re-encoding MPEG-PS/MPEG-TS audio requires a newer mtx-encode sidecar (missing stream-identity capability)"
-                                    .to_owned(),
-                            ));
+                    Ok(job) => match verify_track_binding(client, &track) {
+                        Err(error) => Err(error),
+                        Ok(Some(problem)) => {
+                            note = Some(app::Notice::Alert(problem));
                             Ok(None)
-                        } else {
-                            match verify_track_binding(client, &track) {
-                                Err(error) => Err(error),
-                                Ok(Some(problem)) => {
-                                    note = Some(app::Notice::Alert(problem));
-                                    Ok(None)
-                                }
-                                Ok(None) => {
-                                    let output = job.output.clone();
-                                    let in_fallback_dir = job.in_fallback_dir;
-                                    encoder
-                                        .ask(wire::Encode {
-                                            source: job.source,
-                                            track: job.track,
-                                            audio_index: job.audio_index,
-                                            stream_identity: job.stream_identity,
-                                            output: job.output,
-                                            codec,
-                                            bitrate,
-                                            duration_ms: None,
-                                        })
-                                        .map(|_| {
-                                            application.start_encode(
-                                                track.clone(),
-                                                output,
-                                                in_fallback_dir,
-                                            );
-                                            None
-                                        })
-                                        .inspect_err(|error| {
-                                            application.finish_encode();
-                                            note = Some(app::Notice::Alert(format!(
-                                                "the encoder refused: {}",
-                                                error.user_message()
-                                            )));
-                                        })
-                                }
-                            }
                         }
-                    }
+                        Ok(None) => {
+                            let output = job.output.clone();
+                            let in_fallback_dir = job.in_fallback_dir;
+                            encoder
+                                .ask(wire::Encode {
+                                    source: job.source,
+                                    selector: job.selector,
+                                    output: job.output,
+                                    codec,
+                                    bitrate,
+                                    duration_ms: None,
+                                })
+                                .map(|_| {
+                                    application.start_encode(
+                                        track.clone(),
+                                        output,
+                                        in_fallback_dir,
+                                    );
+                                    None
+                                })
+                                .inspect_err(|error| {
+                                    application.finish_encode();
+                                    note = Some(app::Notice::Alert(format!(
+                                        "the encoder refused: {}",
+                                        error.user_message()
+                                    )));
+                                })
+                        }
+                    },
                 }
             } else {
                 note = Some(app::Notice::Alert(
@@ -294,16 +280,6 @@ pub fn apply(
                     });
                     Ok(None)
                 }
-                Ok(source_info)
-                    if source_info.stream_identity.is_some()
-                        && !application.supports_stream_identity() =>
-                {
-                    note = Some(app::Notice::Alert(
-                        "re-encoding MPEG-PS/MPEG-TS audio requires a newer mtx-encode sidecar (missing stream-identity capability)"
-                            .to_owned(),
-                    ));
-                    Ok(None)
-                }
                 Ok(source_info) => match verify_track_binding(client, &track) {
                     Err(error) => Err(error),
                     Ok(Some(problem)) => {
@@ -312,9 +288,7 @@ pub fn apply(
                     }
                     Ok(None) => match encoder.ask(wire::Source {
                         source: source_info.source,
-                        track: source_info.track,
-                        audio_index: source_info.audio_index,
-                        stream_identity: source_info.stream_identity,
+                        selector: source_info.selector,
                     }) {
                         Ok(about) => {
                             let known = application.state.tracks.iter().find(|t| t.id == track);
@@ -1037,24 +1011,21 @@ fn is_noise(line: &str) -> bool {
     PREFIXES.iter().any(|prefix| line.starts_with(prefix))
 }
 
-/// Resolved parameters for probing or encoding one audio track.
+/// Resolved parameters for encoding one audio track.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncodeJob {
     pub source: String,
-    pub track: u64,
-    pub audio_index: Option<u64>,
-    pub stream_identity: Option<wire::StreamIdentity>,
+    pub selector: wire::TrackSelector,
     pub output: String,
     pub in_fallback_dir: bool,
 }
 
-/// Source file and stream identity for probing or encoding one audio track.
+/// Source file, immutable `mkvmerge` track ID, and tagged stream selector for one audio track.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncodeSource {
     pub source: String,
-    pub track: u64,
-    pub audio_index: Option<u64>,
-    pub stream_identity: Option<wire::StreamIdentity>,
+    pub track_id: u64,
+    pub selector: wire::TrackSelector,
 }
 
 fn mpeg_ts_disambiguator_codec(track: &model::Track) -> Option<String> {
@@ -1072,45 +1043,18 @@ fn mpeg_ts_disambiguator_codec(track: &model::Track) -> Option<String> {
     }
 }
 
-/// Resolves the source file path, `mkvmerge` track ID, 0-based audio index, and
-/// any container-native stream identity within that file without touching disk.
-pub fn encode_source(state: &State, id: &str) -> Result<EncodeSource, String> {
-    let track = state
-        .tracks
-        .iter()
-        .find(|track| track.id == id)
-        .ok_or_else(|| "nothing here can be encoded".to_owned())?;
-    let number = track
-        .track_id()
-        .ok_or_else(|| "nothing here can be encoded".to_owned())?;
-    let file = state
-        .files
-        .iter()
-        .find(|file| Some(file.id.as_str()) == track.file.as_deref())
-        .ok_or_else(|| "nothing here can be encoded".to_owned())?;
-    if file.is_incomplete() {
-        return Err(
-            "cannot re-encode while the source file is incomplete — wait for the download to finish"
-                .to_owned(),
-        );
+/// Constructs the single tagged `TrackSelector` for an audio track within `file`.
+fn build_track_selector(
+    state: &State,
+    file: &model::File,
+    track: &model::Track,
+    number: u64,
+) -> Result<wire::TrackSelector, String> {
+    if track.kind != "audio" {
+        return Err("nothing here can be encoded".to_owned());
     }
 
-    // Derive the 0-based per-file audio stream index from immutable `track_id`
-    // order rather than `state.tracks` position, which changes when the user
-    // reorders tracks in the mux.
-    let audio_index = (track.kind == "audio").then(|| {
-        state
-            .tracks
-            .iter()
-            .filter(|candidate| {
-                candidate.kind == "audio"
-                    && candidate.file.as_deref() == Some(file.id.as_str())
-                    && candidate.track_id().is_some_and(|tid| tid < number)
-            })
-            .count() as u64
-    });
-
-    let stream_identity = if file.is_mpeg_ps() {
+    if file.is_mpeg_ps() {
         let stream_id = track
             .properties
             .get("stream_id")
@@ -1135,7 +1079,10 @@ pub fn encode_source(state: &State, id: &str) -> Result<EncodeSource, String> {
             .filter(|candidate| {
                 candidate.kind == "audio"
                     && candidate.file.as_deref() == Some(file.id.as_str())
-                    && candidate.properties.get("stream_id").and_then(serde_json::Value::as_u64)
+                    && candidate
+                        .properties
+                        .get("stream_id")
+                        .and_then(serde_json::Value::as_u64)
                         == Some(stream_id)
                     && candidate
                         .properties
@@ -1150,7 +1097,7 @@ pub fn encode_source(state: &State, id: &str) -> Result<EncodeSource, String> {
             ));
         }
 
-        Some(wire::StreamIdentity::MpegPs {
+        Ok(wire::TrackSelector::MpegPs {
             stream_id,
             sub_stream_id,
         })
@@ -1169,13 +1116,16 @@ pub fn encode_source(state: &State, id: &str) -> Result<EncodeSource, String> {
             .filter(|candidate| {
                 candidate.kind == "audio"
                     && candidate.file.as_deref() == Some(file.id.as_str())
-                    && candidate.properties.get("stream_id").and_then(serde_json::Value::as_u64)
+                    && candidate
+                        .properties
+                        .get("stream_id")
+                        .and_then(serde_json::Value::as_u64)
                         == Some(stream_id)
             })
             .collect();
 
         if same_pid.len() <= 1 {
-            Some(wire::StreamIdentity::MpegTs {
+            Ok(wire::TrackSelector::MpegTs {
                 stream_id,
                 codec: None,
             })
@@ -1194,24 +1144,65 @@ pub fn encode_source(state: &State, id: &str) -> Result<EncodeSource, String> {
                     "cannot unambiguously identify MPEG-TS audio track: multiple tracks share stream_id 0x{stream_id:x}"
                 ));
             }
-            Some(wire::StreamIdentity::MpegTs {
+            Ok(wire::TrackSelector::MpegTs {
                 stream_id,
                 codec: Some(codec),
             })
         }
     } else {
-        None
-    };
+        // Derive the 0-based per-file audio stream index from immutable `track_id`
+        // order rather than `state.tracks` position, which changes when the user
+        // reorders tracks in the mux.
+        let index = state
+            .tracks
+            .iter()
+            .filter(|candidate| {
+                candidate.kind == "audio"
+                    && candidate.file.as_deref() == Some(file.id.as_str())
+                    && candidate.track_id().is_some_and(|tid| tid < number)
+            })
+            .count() as u64;
+        Ok(wire::TrackSelector::AudioOrdinal { index })
+    }
+}
+
+/// Resolves the source file path, `mkvmerge` track ID, and tagged stream selector
+/// within that file without touching disk.
+pub fn encode_source(state: &State, id: &str) -> Result<EncodeSource, String> {
+    let track = state
+        .tracks
+        .iter()
+        .find(|track| track.id == id)
+        .ok_or_else(|| "nothing here can be encoded".to_owned())?;
+    if track.kind != "audio" {
+        return Err("nothing here can be encoded".to_owned());
+    }
+    let number = track
+        .track_id()
+        .ok_or_else(|| "nothing here can be encoded".to_owned())?;
+    let file = state
+        .files
+        .iter()
+        .find(|file| Some(file.id.as_str()) == track.file.as_deref())
+        .ok_or_else(|| "nothing here can be encoded".to_owned())?;
+    if file.is_incomplete() {
+        return Err(
+            "cannot re-encode while the source file is incomplete — wait for the download to finish"
+                .to_owned(),
+        );
+    }
+
+    let selector = build_track_selector(state, file, track, number)?;
 
     Ok(EncodeSource {
         source: crate::paths::absolutize(&file.file_name),
-        track: number,
-        audio_index,
-        stream_identity,
+        track_id: number,
+        selector,
     })
 }
 
-/// Resolves the source file path, `mkvmerge` track ID, 0-based audio index within that file, and next available `.mka` output path for encoding `id`.
+/// Resolves the source file path, tagged stream selector, and next available `.mka`
+/// output path for encoding `id`.
 pub fn encode_job(state: &State, id: &str) -> Result<EncodeJob, String> {
     let track = state
         .tracks
@@ -1231,13 +1222,12 @@ pub fn encode_job(state: &State, id: &str) -> Result<EncodeJob, String> {
         language
     };
 
-    let (output, in_fallback_dir) = available_encoded_path_with_origin(&source, &language, info.track)?;
+    let (output, in_fallback_dir) =
+        available_encoded_path_with_origin(&source, &language, info.track_id)?;
 
     Ok(EncodeJob {
         source: info.source,
-        track: info.track,
-        audio_index: info.audio_index,
-        stream_identity: info.stream_identity,
+        selector: info.selector,
         output: output.to_string_lossy().into_owned(),
         in_fallback_dir,
     })
@@ -1610,21 +1600,29 @@ mod tests {
         }))
         .expect("valid state");
 
+        let src_t1 = super::encode_source(&state, "t1").expect("t1 source");
         let job_t1 = super::encode_job(&state, "t1").expect("t1 job");
-        assert_eq!(job_t1.track, 1);
-        assert_eq!(job_t1.audio_index, Some(0));
+        assert_eq!(src_t1.track_id, 1);
+        assert_eq!(src_t1.selector, wire::TrackSelector::AudioOrdinal { index: 0 });
+        assert_eq!(job_t1.selector, src_t1.selector);
 
+        let src_t3 = super::encode_source(&state, "t3").expect("t3 source");
         let job_t3 = super::encode_job(&state, "t3").expect("t3 job");
-        assert_eq!(job_t3.track, 3);
-        assert_eq!(job_t3.audio_index, Some(1));
+        assert_eq!(src_t3.track_id, 3);
+        assert_eq!(src_t3.selector, wire::TrackSelector::AudioOrdinal { index: 1 });
+        assert_eq!(job_t3.selector, src_t3.selector);
 
         let job_t5 = super::encode_job(&state, "t5").expect("t5 job");
-        assert_eq!(job_t5.track, 1);
-        assert_eq!(job_t5.audio_index, Some(0));
+        assert_eq!(job_t5.selector, wire::TrackSelector::AudioOrdinal { index: 0 });
 
         let job_t6 = super::encode_job(&state, "t6").expect("t6 job");
-        assert_eq!(job_t6.track, 2);
-        assert_eq!(job_t6.audio_index, Some(1));
+        assert_eq!(job_t6.selector, wire::TrackSelector::AudioOrdinal { index: 1 });
+
+        assert!(
+            super::encode_source(&state, "t0")
+                .is_err_and(|why| why == "nothing here can be encoded"),
+            "non-audio track must be refused"
+        );
     }
 
     #[test]
@@ -1644,8 +1642,7 @@ mod tests {
         .expect("valid state");
 
         let job_t1 = super::encode_job(&state, "t1").expect("t1 job");
-        assert_eq!(job_t1.track, 1);
-        assert_eq!(job_t1.audio_index, Some(0));
+        assert_eq!(job_t1.selector, wire::TrackSelector::AudioOrdinal { index: 0 });
         assert!(
             std::path::Path::new(&job_t1.output).is_absolute(),
             "encoded output path must be absolute even for relative source: {}",
@@ -1653,8 +1650,7 @@ mod tests {
         );
 
         let job_t3 = super::encode_job(&state, "t3").expect("t3 job");
-        assert_eq!(job_t3.track, 3);
-        assert_eq!(job_t3.audio_index, Some(1));
+        assert_eq!(job_t3.selector, wire::TrackSelector::AudioOrdinal { index: 1 });
     }
 
     #[test]
@@ -1712,19 +1708,23 @@ mod tests {
 
         let ac3 = super::encode_source(&state, "t0").expect("t0 source");
         assert_eq!(
-            ac3.stream_identity,
-            Some(wire::StreamIdentity::MpegPs {
+            ac3.selector,
+            wire::TrackSelector::MpegPs {
                 stream_id: 0xbd,
                 sub_stream_id: Some(0x80),
-            })
+            }
+        );
+        assert_eq!(
+            super::encode_job(&state, "t0").expect("t0 job").selector,
+            ac3.selector
         );
         let mp2 = super::encode_source(&state, "t1").expect("t1 source");
         assert_eq!(
-            mp2.stream_identity,
-            Some(wire::StreamIdentity::MpegPs {
+            mp2.selector,
+            wire::TrackSelector::MpegPs {
                 stream_id: 0xc0,
                 sub_stream_id: None,
-            })
+            }
         );
 
         let missing_stream_id: crate::model::State = serde_json::from_value(serde_json::json!({
@@ -1776,11 +1776,15 @@ mod tests {
         .unwrap();
         let unique = super::encode_source(&ts_state, "t0").expect("unique PID");
         assert_eq!(
-            unique.stream_identity,
-            Some(wire::StreamIdentity::MpegTs {
+            unique.selector,
+            wire::TrackSelector::MpegTs {
                 stream_id: 257,
                 codec: None,
-            })
+            }
+        );
+        assert_eq!(
+            super::encode_job(&ts_state, "t0").expect("t0 job").selector,
+            unique.selector
         );
 
         let coupled: crate::model::State = serde_json::from_value(serde_json::json!({
@@ -1806,18 +1810,18 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(
-            super::encode_source(&coupled, "t0").unwrap().stream_identity,
-            Some(wire::StreamIdentity::MpegTs {
+            super::encode_source(&coupled, "t0").unwrap().selector,
+            wire::TrackSelector::MpegTs {
                 stream_id: 0x1100,
                 codec: Some("truehd".to_owned()),
-            })
+            }
         );
         assert_eq!(
-            super::encode_source(&coupled, "t1").unwrap().stream_identity,
-            Some(wire::StreamIdentity::MpegTs {
+            super::encode_source(&coupled, "t1").unwrap().selector,
+            wire::TrackSelector::MpegTs {
                 stream_id: 0x1100,
                 codec: Some("ac3".to_owned()),
-            })
+            }
         );
 
         let missing_pid: crate::model::State = serde_json::from_value(serde_json::json!({

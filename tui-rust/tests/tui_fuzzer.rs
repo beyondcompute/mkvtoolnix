@@ -81,29 +81,26 @@ fn test_schema() -> Vec<Property> {
 }
 
 fn default_encoders() -> Encoders {
-    Encoders::Ready {
-        encoders: vec![
-            Encoder {
-                name: Some("libopus".to_owned()),
-                description: "Opus".to_owned(),
-                common: true,
-                lossless: false,
-            },
-            Encoder {
-                name: Some("flac".to_owned()),
-                description: "FLAC".to_owned(),
-                common: true,
-                lossless: true,
-            },
-            Encoder {
-                name: Some("pcm_s16le".to_owned()),
-                description: "PCM".to_owned(),
-                common: false,
-                lossless: true,
-            },
-        ],
-        stream_identity: true,
-    }
+    Encoders::Ready(vec![
+        Encoder {
+            name: Some("libopus".to_owned()),
+            description: "Opus".to_owned(),
+            common: true,
+            lossless: false,
+        },
+        Encoder {
+            name: Some("flac".to_owned()),
+            description: "FLAC".to_owned(),
+            common: true,
+            lossless: true,
+        },
+        Encoder {
+            name: Some("pcm_s16le".to_owned()),
+            description: "PCM".to_owned(),
+            common: false,
+            lossless: true,
+        },
+    ])
 }
 
 fn file_json(id: &str, path: &Path, container: &str, appended_to: Option<&str>, size: u64) -> Value {

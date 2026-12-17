@@ -13,7 +13,11 @@ for the design and its limits.
 | `core.hello` | `{protocol, version, capabilities}` |
 | `core.shutdown` | `{stopping}`. Stops any encode and shuts down. |
 
-Capabilities are `encode`, `passthrough`, `notifications`, and `stream-identity`.
+`mtx-encode` speaks protocol revision `2` independently of `mkvtoolnix-core`'s
+protocol revision. If `mkvtui` encounters a missing or incompatible
+`mtx-encode`, it disables re-encoding with an explanation while project
+editing and muxing remain available. Baseline capabilities are `encode`,
+`passthrough`, and `notifications`.
 
 ## Discovery
 
@@ -21,7 +25,7 @@ Capabilities are `encode`, `passthrough`, `notifications`, and `stream-identity`
 |---|---|
 | `encode.probe` | `{available}`, plus `version` and `path` when ffmpeg is available |
 | `encode.encoders` | `{encoders}` containing entries with `name`, `description`, `common`, and `lossless` |
-| `encode.source {source, track, audioIndex?, streamIdentity?}` | `{channels, bitrate, durationMs}`. Unknown values can be null. Bitrate is in bits per second. |
+| `encode.source {source, selector}` | `{channels, bitrate, durationMs}`. Unknown values can be null. Bitrate is in bits per second. |
 
 The encoder list is queried from the local `ffmpeg`, excludes experimental
 encoders, and places common encoders first. An unavailable `ffmpeg` is a valid
@@ -31,20 +35,28 @@ encoders, and places common encoders first. An unavailable `ffmpeg` is a valid
 
 | method | answers |
 |---|---|
-| `encode.run {source, track, output, audioIndex?, streamIdentity?, codec?, bitrate?, durationMs?}` | `{started, arguments}` |
+| `encode.run {source, selector, output, codec?, bitrate?, durationMs?}` | `{started, arguments}` |
 | `encode.abort` | `{stopping}` |
 | `encode.state` | `{encoding}` |
 
-For both source inspection and encoding, resolution follows three rules in order:
-when `streamIdentity` is present (and advertised via `stream-identity`), the
-sidecar resolves the unique matching audio stream by container-native identity
-without falling back (`{kind: "mpeg-ps", streamId, subStreamId?}` or
-`{kind: "mpeg-ts", streamId, codec?}`); otherwise
-when `audioIndex` is provided, it selects the zero-based ordinal among audio
-streams in `ffmpeg -i` (preventing mismatches on MP4 or multi-track streams where
-`mkvmerge`’s `trackId` diverges from `ffmpeg`’s global stream index); otherwise
-`track` is treated as a legacy zero-based `ffmpeg` stream index for `-map 0:{track}`.
-See [stream identity](decisions.md#identify-the-stream-before-converting).
+Both `encode.source` and `encode.run` require a single tagged `selector`
+object (`kind` tag, unknown fields rejected):
+
+- `{"kind": "audio-ordinal", "index": <u64>}` — zero-based ordinal among audio
+  streams in `ffmpeg -i` (used on containers such as Matroska and MP4 where
+  data/timecode streams or non-zero track IDs can shift global indices).
+- `{"kind": "mpeg-ps", "streamId": <u64>, "subStreamId"?: <u64>}` —
+  container-native PES stream identity for MPEG program streams (`.vob`/`.mpg`;
+  `subStreamId` required for private stream `0xbd`).
+- `{"kind": "mpeg-ts", "streamId": <u64>, "codec"?: <string>}` —
+  container-native PID identity for MPEG transport streams (`.ts`/`.m2ts`;
+  normalized `codec` disambiguates coupled streams sharing a PID such as
+  Blu-ray TrueHD + AC-3).
+
+The sidecar refuses absent, malformed, ambiguous, or unknown-`kind` selectors
+(`-32602`) and never falls back from a failed container-native match to
+positional selection. See
+[stream identity](decisions.md#identify-the-stream-before-converting).
 
 Omit `codec` to copy the stream, and omit `bitrate` for lossless encoders. A
 caller-supplied `durationMs` sets the basis for percentage progress; otherwise

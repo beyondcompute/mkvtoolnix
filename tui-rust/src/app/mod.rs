@@ -813,11 +813,7 @@ impl App {
                             .map(|why| Transition::Message(why.to_owned()));
                     };
                     let id = track.id.clone();
-                    let needs_stream_identity = self
-                        .state
-                        .source_of(track)
-                        .is_some_and(crate::model::File::requires_stream_identity);
-                    Some(match self.encoders.why_for(needs_stream_identity) {
+                    Some(match self.encoders.why() {
                         None => Transition::Ask(Request::ProbeSource { track: id }),
                         Some(why) => Transition::Message(why),
                     })

@@ -134,7 +134,7 @@ impl Sidecar {
     fn run_encode(&mut self, src: &Path, out: &Path, duration_ms: Option<u64>) -> (i64, usize, Value) {
         let mut params = json!({
             "source": src.to_string_lossy(),
-            "track": 0,
+            "selector": { "kind": "audio-ordinal", "index": 0 },
             "output": out.to_string_lossy(),
             "codec": "libopus",
         });

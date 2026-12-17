@@ -158,26 +158,29 @@ and the TUI reports the output file path so it can be reused. See the
 
 ### Identify the stream before converting
 
-The TUI passes both `track` (the `mkvmerge` `trackId`, for backward
-compatibility) and `audioIndex` (the zero-based ordinal of the target audio
-track among all audio tracks in that file), plus container-native
-`streamIdentity` when the container's track ordering can disagree between tools.
-For Matroska, `mkvmerge`’s track ID and `ffmpeg`’s global stream index usually
-agree; on MP4 (where timecode/data streams shift global indices), `audioIndex`
-resolves the right audio stream by ordinal.
+`mkvtui` constructs one required tagged
+[`TrackSelector`](../../encode-protocol/src/lib.rs) per source audio track and
+passes that same selector to both `encode.source` (probing) and `encode.run`
+(converting, after revalidating the source). For Matroska, MP4 (where
+timecode/data streams shift global indices), and general containers, `mkvtui`
+sends `{ kind: "audio-ordinal", index }`, computed as the zero-based ordinal of
+the target audio track ordered by immutable `trackId` rather than mutable
+project row order.
 
 On MPEG program streams (`.vob`/`.mpg`) and MPEG transport streams
-(`.ts`/`.m2ts`), ordinal `audioIndex` is unsafe because `mkvmerge` and `ffmpeg`
+(`.ts`/`.m2ts`), ordinal selection is unsafe because `mkvmerge` and `ffmpeg`
 can order tracks differently (by PES stream/substream ID vs packet discovery, or
-across multi-program layouts). When the source container is
-`"MPEG program stream"` or `"MPEG transport stream"` and `mtx-encode`
-advertises `"stream-identity"`, the TUI sends `streamIdentity` from `mkvmerge`'s
-track properties (`{ kind: "mpeg-ps", streamId, subStreamId? }` or
-`{ kind: "mpeg-ts", streamId, codec? }`, where `codec` also disambiguates
-coupled Blu-ray TrueHD + AC-3 streams sharing a PID). The sidecar matches the
-hex stream ID in `ffmpeg -i` strictly — refusing missing, ambiguous, or
-unsupported identities and refusing older sidecars lacking `"stream-identity"`
-rather than guessing another track.
+across multi-program layouts). When `File::requires_stream_identity()` holds
+(checked via canonical `containerId`), `mkvtui` sends a container-native
+selector from `mkvmerge`'s track properties (`{ kind: "mpeg-ps", streamId,
+subStreamId? }` or `{ kind: "mpeg-ts", streamId, codec? }`, where `codec` also
+disambiguates coupled Blu-ray TrueHD + AC-3 streams sharing a PID). Encoder
+protocol revision `2` makes `TrackSelector` mandatory across `encode.source` and
+`encode.run`, retiring legacy `track`/`audioIndex`/`streamIdentity` precedence and
+the separate `"stream-identity"` capability; `mtx-encode` refuses absent,
+malformed, ambiguous, or unknown-`kind` selectors without positional fallback,
+and a missing or protocol-mismatched sidecar disables re-encoding with an
+explanation while keeping editing and muxing available.
 
 ### Metadata, start offsets, and custom timestamps
 
@@ -373,7 +376,7 @@ Every use of a previously identified Matroska track — `merge.verifyTrack`, `me
 - Saved `uid != 0` with an equal current `TrackUID` proceeds; any different or absent/zero current `TrackUID` (such as an EBML-voided `TrackUID`) fails and asks for fresh identification.
 - Legacy saved `uid == 0` retains `track_id`, `TrackType`, and `CodecID` checks (and `TrackNumber` fallback when reading tags), though `TrackUID` identifies a track rather than certifying file bytes against same-extent in-place edits.
 
-`mkvtui` invokes `merge.verifyTrack` before both `encode.source` and `encode.run` (requiring `{ok: true}` and failing closed on any RPC or protocol error, including `-32601`), while [`TrackSelector`](../../encode-protocol/src/lib.rs) replaces positional parameter precedence with an explicit enum matched exhaustively in `mtx-encode`.
+`mkvtui` invokes `merge.verifyTrack` before both `encode.source` and `encode.run` (requiring `{ok: true}` and failing closed on any RPC or protocol error, including `-32601`), while protocol `2` [`TrackSelector`](../../encode-protocol/src/lib.rs) replaces positional parameter precedence with one required tagged enum matched exhaustively in `mtx-encode`.
 
 ## Freezing queued job paths
 

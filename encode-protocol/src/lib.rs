@@ -19,6 +19,13 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Encoder sidecar wire protocol revision spoken by `mtx-encode` (`core.hello`).
+///
+/// Kept independent of `mkvtui`'s `CORE_PROTOCOL_VERSION`: an incompatible
+/// sidecar disables re-encoding with an explanation while project editing and
+/// muxing remain available.
+pub const PROTOCOL_VERSION: i64 = 2;
+
 /// Method names, spelled once for the client that sends them and the server that
 /// dispatches on them.
 pub mod method {
@@ -42,39 +49,18 @@ pub mod note {
 // Requests
 // ---------------------------------------------------------------------------
 
-/// Explicit stream-selection target for `encode.source` and `encode.run`.
+/// Explicit, owned stream-selection target required by `encode.source` and `encode.run`.
 ///
-/// Precedence mirrors the protocol contract: `streamIdentity` (when present)
-/// resolves by container-native stream/PID without fallback; otherwise
-/// `audioIndex` selects the 0-based audio ordinal in ffmpeg's stream list;
-/// otherwise `track` selects a global ffmpeg stream index for legacy callers.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TrackSelector<'a> {
-    StreamIdentity(&'a StreamIdentity),
-    AudioIndex(u64),
-    TrackIndex(u64),
-}
-
-impl<'a> TrackSelector<'a> {
-    pub fn from_parts(
-        track: u64,
-        audio_index: Option<u64>,
-        stream_identity: Option<&'a StreamIdentity>,
-    ) -> Self {
-        match (stream_identity, audio_index) {
-            (Some(identity), _) => Self::StreamIdentity(identity),
-            (None, Some(index)) => Self::AudioIndex(index),
-            (None, None) => Self::TrackIndex(track),
-        }
-    }
-}
-
-/// Container-native identity for disambiguating tracks when `mkvmerge` and
-/// `ffmpeg` order or filter streams differently (for example MPEG-PS / VOB or
-/// MPEG-TS transport streams).
+/// Every caller supplies exactly one tagged selector; the sidecar never falls
+/// back from a container-native identity match to positional selection, and
+/// unknown `kind` tags or mismatched/legacy fields are refused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-pub enum StreamIdentity {
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum TrackSelector {
+    /// Zero-based index among audio streams in `ffmpeg -i` (`0..`), used when
+    /// container-native stream IDs are absent or already ordered cleanly (e.g. MKV, MP4).
+    AudioOrdinal { index: u64 },
+    /// Container-native PES identity for MPEG program streams (`.vob`/`.mpg`).
     MpegPs {
         #[serde(rename = "streamId")]
         stream_id: u64,
@@ -85,11 +71,12 @@ pub enum StreamIdentity {
         )]
         sub_stream_id: Option<u64>,
     },
+    /// Container-native PID identity for MPEG transport streams (`.ts`/`.m2ts`).
     MpegTs {
         #[serde(rename = "streamId")]
         stream_id: u64,
         /// Optional normalized audio codec family (`"truehd"`, `"ac3"`, `"eac3"`, `"dts"`)
-        /// used only to disambiguate coupled streams sharing a PID (e.g. Blu-ray TrueHD + AC-3).
+        /// used to disambiguate coupled streams sharing a PID (e.g. Blu-ray TrueHD + AC-3).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         codec: Option<String>,
     },
@@ -97,71 +84,21 @@ pub enum StreamIdentity {
 
 /// `encode.source`: what a track is, before offering to re-encode it.
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SourceOf {
     pub source: String,
-    /// Which track of that file. Required: guessing zero here answers about a
-    /// different track than the one asked about, and answers confidently.
-    ///
-    /// Precedence in the sidecar: `streamIdentity` (when present) resolves the
-    /// stream by container-native ID with no fallback; otherwise `audioIndex`
-    /// selects the 0-based audio ordinal in ffmpeg's stream list; otherwise
-    /// `track` is treated as a global ffmpeg stream index for legacy callers.
-    pub track: u64,
-    /// Zero-based index among audio streams in `source`, used to resolve the
-    /// matching ffmpeg stream even when mkvmerge's `trackId` diverges from
-    /// ffmpeg's global stream index (for example on MP4 or MPEG-TS).
-    #[serde(
-        default,
-        rename = "audioIndex",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub audio_index: Option<u64>,
-    /// Optional container-native stream identity taking precedence over
-    /// `audioIndex` and `track` without fallback.
-    #[serde(
-        default,
-        rename = "streamIdentity",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub stream_identity: Option<StreamIdentity>,
-}
-
-impl SourceOf {
-    pub fn selector(&self) -> TrackSelector<'_> {
-        TrackSelector::from_parts(self.track, self.audio_index, self.stream_identity.as_ref())
-    }
+    /// Required stream selector. Guessing stream zero here would answer about a
+    /// different track than the one asked about.
+    pub selector: TrackSelector,
 }
 
 /// `encode.run`: start one.
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Run {
     pub source: String,
-    /// Required, for the reason in the module note: the default was zero, and
-    /// zero is a real track.
-    ///
-    /// Precedence in the sidecar: `streamIdentity` (when present) resolves the
-    /// stream by container-native ID with no fallback; otherwise `audioIndex`
-    /// selects the 0-based audio ordinal in ffmpeg's stream list; otherwise
-    /// `track` is treated as a global ffmpeg stream index (`-map 0:{track}`)
-    /// for legacy callers.
-    pub track: u64,
-    /// Zero-based index among audio streams in `source`. When present (and
-    /// `streamIdentity` is absent), the sidecar selects the `audioIndex`-th
-    /// audio stream from `ffmpeg -i` rather than trusting `track`.
-    #[serde(
-        default,
-        rename = "audioIndex",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub audio_index: Option<u64>,
-    /// Optional container-native stream identity taking precedence over
-    /// `audioIndex` and `track` without fallback.
-    #[serde(
-        default,
-        rename = "streamIdentity",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub stream_identity: Option<StreamIdentity>,
+    /// Required stream selector shared with `encode.source`.
+    pub selector: TrackSelector,
     pub output: String,
     /// Absent means copy, which is the pass-through -- it proves the whole path
     /// without an encoder being involved.
@@ -178,12 +115,6 @@ pub struct Run {
         skip_serializing_if = "Option::is_none"
     )]
     pub duration_ms: Option<u64>,
-}
-
-impl Run {
-    pub fn selector(&self) -> TrackSelector<'_> {
-        TrackSelector::from_parts(self.track, self.audio_index, self.stream_identity.as_ref())
-    }
 }
 
 /// The requests that carry nothing: `core.hello`, `core.shutdown`,
@@ -344,24 +275,77 @@ mod tests {
     }
 
     #[test]
-    fn a_run_without_a_track_is_refused_rather_than_given_track_zero() {
-        // The defect this crate exists to prevent. The sidecar read
-        // `params.get("track")…unwrap_or(0)`, so a caller that named the field
-        // anything else encoded the first track and was told it worked.
+    fn source_and_run_require_selector_and_refuse_legacy_or_unknown_fields() {
         let missing = serde_json::json!({ "source": "a.mkv", "output": "b.mka" });
-        let error =
-            serde_json::from_value::<Run>(missing).expect_err("a run with no track must not parse");
+        let error = serde_json::from_value::<Run>(missing)
+            .expect_err("a run with no selector must not parse");
         assert!(
-            error.to_string().contains("track"),
+            error.to_string().contains("selector"),
             "the error should name the field: {error}"
         );
 
-        let named = serde_json::json!({ "source": "a.mkv", "output": "b.mka", "track": 3 });
+        let missing_source_sel = serde_json::json!({ "source": "a.mkv" });
+        let error = serde_json::from_value::<SourceOf>(missing_source_sel)
+            .expect_err("encode.source with no selector must not parse");
+        assert!(
+            error.to_string().contains("selector"),
+            "the error should name the field: {error}"
+        );
+
+        for legacy in [
+            serde_json::json!({ "source": "a.mkv", "track": 3 }),
+            serde_json::json!({ "source": "a.mkv", "track": 0, "audioIndex": 1 }),
+            serde_json::json!({
+                "source": "a.mkv",
+                "selector": { "kind": "audio-ordinal", "index": 1 },
+                "track": 1
+            }),
+        ] {
+            assert!(
+                serde_json::from_value::<SourceOf>(legacy.clone()).is_err(),
+                "legacy fields must be refused on encode.source: {legacy}"
+            );
+        }
+
+        for legacy_run in [
+            serde_json::json!({ "source": "a.mkv", "output": "b.mka", "track": 3 }),
+            serde_json::json!({
+                "source": "a.mkv",
+                "output": "b.mka",
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "audioIndex": 0
+            }),
+        ] {
+            assert!(
+                serde_json::from_value::<Run>(legacy_run.clone()).is_err(),
+                "legacy fields must be refused on encode.run: {legacy_run}"
+            );
+        }
+
+        for bad_selector in [
+            serde_json::json!({ "kind": "track-index", "index": 0 }),
+            serde_json::json!({ "kind": "audio-ordinal" }),
+            serde_json::json!({ "kind": "audio-ordinal", "index": 0, "streamId": 189 }),
+            serde_json::json!({ "kind": "mpeg-ps", "streamId": 189, "codec": "ac3" }),
+            serde_json::json!({ "kind": "mpeg-ts", "streamId": 4352, "subStreamId": 128 }),
+            serde_json::json!({ "kind": "mpeg-ts" }),
+        ] {
+            assert!(
+                serde_json::from_value::<TrackSelector>(bad_selector.clone()).is_err(),
+                "malformed or ambiguous selector must be refused: {bad_selector}"
+            );
+        }
+
+        let named = serde_json::json!({
+            "source": "a.mkv",
+            "output": "b.mka",
+            "selector": { "kind": "audio-ordinal", "index": 3 }
+        });
         assert_eq!(
             serde_json::from_value::<Run>(named)
                 .expect("a complete run")
-                .track,
-            3
+                .selector,
+            TrackSelector::AudioOrdinal { index: 3 }
         );
     }
 
@@ -369,13 +353,20 @@ mod tests {
     fn what_the_sidecar_may_leave_out_it_may_leave_out() {
         // Optional means optional in both directions: absent on the way in, and
         // absent rather than null on the way out.
-        let run: Run =
-            serde_json::from_value(serde_json::json!({ "source": "a", "track": 0, "output": "b" }))
-                .expect("the pass-through form");
+        let run: Run = serde_json::from_value(serde_json::json!({
+            "source": "a",
+            "selector": { "kind": "audio-ordinal", "index": 0 },
+            "output": "b"
+        }))
+        .expect("the pass-through form");
         assert!(run.codec.is_none() && run.bitrate.is_none() && run.duration_ms.is_none());
         assert_eq!(
             serde_json::to_value(&run).unwrap(),
-            serde_json::json!({ "source": "a", "track": 0, "output": "b" }),
+            serde_json::json!({
+                "source": "a",
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": "b"
+            }),
             "an absent option should not travel as a null"
         );
     }
@@ -415,8 +406,21 @@ mod tests {
     }
 
     #[test]
-    fn stream_identity_round_trips_and_is_omitted_when_absent() {
-        let ac3 = StreamIdentity::MpegPs {
+    fn track_selector_variants_round_trip_and_omit_absent_optionals() {
+        let ordinal = TrackSelector::AudioOrdinal { index: 1 };
+        assert_eq!(
+            serde_json::to_value(&ordinal).unwrap(),
+            serde_json::json!({ "kind": "audio-ordinal", "index": 1 })
+        );
+        assert_eq!(
+            serde_json::from_value::<TrackSelector>(
+                serde_json::json!({ "kind": "audio-ordinal", "index": 1 })
+            )
+            .unwrap(),
+            ordinal
+        );
+
+        let ac3 = TrackSelector::MpegPs {
             stream_id: 0xbd,
             sub_stream_id: Some(0x80),
         };
@@ -424,12 +428,15 @@ mod tests {
             serde_json::to_value(&ac3).unwrap(),
             serde_json::json!({ "kind": "mpeg-ps", "streamId": 189, "subStreamId": 128 })
         );
-        let decoded_ac3: StreamIdentity =
-            serde_json::from_value(serde_json::json!({ "kind": "mpeg-ps", "streamId": 189, "subStreamId": 128 }))
-                .unwrap();
-        assert_eq!(decoded_ac3, ac3);
+        assert_eq!(
+            serde_json::from_value::<TrackSelector>(
+                serde_json::json!({ "kind": "mpeg-ps", "streamId": 189, "subStreamId": 128 })
+            )
+            .unwrap(),
+            ac3
+        );
 
-        let mp2 = StreamIdentity::MpegPs {
+        let mp2 = TrackSelector::MpegPs {
             stream_id: 0xc0,
             sub_stream_id: None,
         };
@@ -437,12 +444,15 @@ mod tests {
             serde_json::to_value(&mp2).unwrap(),
             serde_json::json!({ "kind": "mpeg-ps", "streamId": 192 })
         );
-        let decoded_mp2: StreamIdentity =
-            serde_json::from_value(serde_json::json!({ "kind": "mpeg-ps", "streamId": 192 }))
-                .unwrap();
-        assert_eq!(decoded_mp2, mp2);
+        assert_eq!(
+            serde_json::from_value::<TrackSelector>(
+                serde_json::json!({ "kind": "mpeg-ps", "streamId": 192 })
+            )
+            .unwrap(),
+            mp2
+        );
 
-        let ts_pid = StreamIdentity::MpegTs {
+        let ts_pid = TrackSelector::MpegTs {
             stream_id: 0x101,
             codec: None,
         };
@@ -450,12 +460,15 @@ mod tests {
             serde_json::to_value(&ts_pid).unwrap(),
             serde_json::json!({ "kind": "mpeg-ts", "streamId": 257 })
         );
-        let decoded_ts_pid: StreamIdentity =
-            serde_json::from_value(serde_json::json!({ "kind": "mpeg-ts", "streamId": 257 }))
-                .unwrap();
-        assert_eq!(decoded_ts_pid, ts_pid);
+        assert_eq!(
+            serde_json::from_value::<TrackSelector>(
+                serde_json::json!({ "kind": "mpeg-ts", "streamId": 257 })
+            )
+            .unwrap(),
+            ts_pid
+        );
 
-        let ts_coupled = StreamIdentity::MpegTs {
+        let ts_coupled = TrackSelector::MpegTs {
             stream_id: 0x1100,
             codec: Some("truehd".to_owned()),
         };
@@ -463,46 +476,34 @@ mod tests {
             serde_json::to_value(&ts_coupled).unwrap(),
             serde_json::json!({ "kind": "mpeg-ts", "streamId": 4352, "codec": "truehd" })
         );
-        let decoded_ts_coupled: StreamIdentity = serde_json::from_value(
-            serde_json::json!({ "kind": "mpeg-ts", "streamId": 4352, "codec": "truehd" }),
-        )
-        .unwrap();
-        assert_eq!(decoded_ts_coupled, ts_coupled);
-
-        let src: SourceOf =
-            serde_json::from_value(serde_json::json!({ "source": "a.mkv", "track": 1 })).unwrap();
-        assert!(src.stream_identity.is_none());
         assert_eq!(
-            serde_json::to_value(&src).unwrap(),
-            serde_json::json!({ "source": "a.mkv", "track": 1 })
+            serde_json::from_value::<TrackSelector>(
+                serde_json::json!({ "kind": "mpeg-ts", "streamId": 4352, "codec": "truehd" })
+            )
+            .unwrap(),
+            ts_coupled
         );
 
         let src_with_id = SourceOf {
             source: "two.vob".into(),
-            track: 0,
-            audio_index: Some(0),
-            stream_identity: Some(ac3.clone()),
+            selector: ac3.clone(),
         };
         let src_json = serde_json::to_value(&src_with_id).unwrap();
         assert_eq!(
             src_json,
             serde_json::json!({
                 "source": "two.vob",
-                "track": 0,
-                "audioIndex": 0,
-                "streamIdentity": { "kind": "mpeg-ps", "streamId": 189, "subStreamId": 128 }
+                "selector": { "kind": "mpeg-ps", "streamId": 189, "subStreamId": 128 }
             })
         );
         assert_eq!(
-            serde_json::from_value::<SourceOf>(src_json).unwrap().stream_identity,
-            Some(ac3.clone())
+            serde_json::from_value::<SourceOf>(src_json).unwrap().selector,
+            ac3
         );
 
         let run_with_id = Run {
             source: "two.vob".into(),
-            track: 0,
-            audio_index: Some(0),
-            stream_identity: Some(ac3),
+            selector: ac3.clone(),
             output: "out.mka".into(),
             codec: Some("libopus".into()),
             bitrate: Some("128k".into()),
@@ -510,12 +511,9 @@ mod tests {
         };
         let run_json = serde_json::to_value(&run_with_id).unwrap();
         assert_eq!(
-            run_json["streamIdentity"],
+            run_json["selector"],
             serde_json::json!({ "kind": "mpeg-ps", "streamId": 189, "subStreamId": 128 })
         );
-        assert_eq!(
-            serde_json::from_value::<Run>(run_json).unwrap().stream_identity,
-            run_with_id.stream_identity
-        );
+        assert_eq!(serde_json::from_value::<Run>(run_json).unwrap().selector, ac3);
     }
 }

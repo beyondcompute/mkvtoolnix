@@ -168,7 +168,7 @@ impl Ffmpeg {
     pub fn resolve_source(
         &self,
         path: &Path,
-        selector: encode_protocol::TrackSelector<'_>,
+        selector: &encode_protocol::TrackSelector,
     ) -> Result<(Source, u64), String> {
         let output = Command::new(&self.path)
             .args(["-hide_banner", "-i"])
@@ -675,6 +675,7 @@ impl Running {
 /// `#0:1` is a prefix of `#0:10`, and ffmpeg does not always list streams in
 /// order: a multi-program MPEG-TS prints them grouped by program, so `#0:10`
 /// can come before `#0:1`.
+#[cfg(test)]
 fn stream_line(text: &str, track: u64) -> Option<&str> {
     let wanted = format!("Stream #0:{track}");
 
@@ -1041,14 +1042,6 @@ fn stream_bps_metadata(text: &str, stream_line: &str) -> Option<u64> {
     None
 }
 
-/// What `ffmpeg -i` says about one stream of its input, and the input's length.
-#[cfg_attr(not(test), allow(dead_code))]
-fn source_in(text: &str, track: u64) -> Source {
-    resolve_source_by(text, encode_protocol::TrackSelector::TrackIndex(track))
-        .map(|(source, _)| source)
-        .unwrap_or_default()
-}
-
 fn stderr_error_reason(text: &str) -> Option<String> {
     text.lines()
         .map(str::trim)
@@ -1071,35 +1064,22 @@ fn mpeg_ps_expected_stream_id(stream_id: u64, sub_stream_id: Option<u64>) -> Res
     }
 }
 
-#[cfg(test)]
-pub fn resolve_source_in(
-    text: &str,
-    track: u64,
-    audio_index: Option<u64>,
-    stream_identity: Option<&encode_protocol::StreamIdentity>,
-) -> Result<(Source, u64), String> {
-    resolve_source_by(
-        text,
-        encode_protocol::TrackSelector::from_parts(track, audio_index, stream_identity),
-    )
-}
-
 /// Resolves the target stream from `ffmpeg -i` output using an explicit [`encode_protocol::TrackSelector`].
 pub fn resolve_source_by(
     text: &str,
-    selector: encode_protocol::TrackSelector<'_>,
+    selector: &encode_protocol::TrackSelector,
 ) -> Result<(Source, u64), String> {
-    use encode_protocol::{StreamIdentity, TrackSelector};
+    use encode_protocol::TrackSelector;
 
     let duration_ms = duration_in(text);
     let input_formats = input_format_in(text);
     let input_start_us = input_start_us_in(text);
 
     let (resolved_track, line) = match selector {
-        TrackSelector::StreamIdentity(StreamIdentity::MpegPs {
+        TrackSelector::MpegPs {
             stream_id,
             sub_stream_id,
-        }) => {
+        } => {
             let expected = mpeg_ps_expected_stream_id(*stream_id, *sub_stream_id)?;
             let streams = streams_in(text);
             if streams.is_empty()
@@ -1128,7 +1108,7 @@ pub fn resolve_source_by(
                 }
             }
         }
-        TrackSelector::StreamIdentity(StreamIdentity::MpegTs { stream_id, codec }) => {
+        TrackSelector::MpegTs { stream_id, codec } => {
             let streams = streams_in(text);
             if streams.is_empty()
                 && let Some(reason) = stderr_error_reason(text)
@@ -1182,13 +1162,13 @@ pub fn resolve_source_by(
                 }
             }
         }
-        TrackSelector::AudioIndex(target_audio) => {
+        TrackSelector::AudioOrdinal { index: target_audio } => {
             let streams = streams_in(text);
             let mut audio_count = 0u64;
             let mut matched = None;
             for stream in &streams {
                 if stream.kind.eq_ignore_ascii_case("audio") {
-                    if audio_count == target_audio {
+                    if audio_count == *target_audio {
                         matched = Some(stream);
                         break;
                     }
@@ -1207,29 +1187,11 @@ pub fn resolve_source_by(
             };
             if !stream.kind.eq_ignore_ascii_case("audio") {
                 return Err(format!(
-                    "resolved stream {} (audioIndex {target_audio}) is {}, not audio",
+                    "resolved stream {} (audio-ordinal {target_audio}) is {}, not audio",
                     stream.global_index, stream.kind
                 ));
             }
             (stream.global_index, stream.line)
-        }
-        TrackSelector::TrackIndex(track) => {
-            let Some(line) = stream_line(text, track) else {
-                return Ok((
-                    Source {
-                        duration_ms,
-                        output_ts_offset_us: output_ts_offset_us(
-                            input_formats,
-                            input_start_us,
-                            None,
-                            false,
-                        ),
-                        ..Source::default()
-                    },
-                    track,
-                ));
-            };
-            (track, line)
         }
     };
 
@@ -1495,8 +1457,8 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        audio_encoders_in, bitrate_in, duration_in, kind_in, local_path, lossless_in, source_in,
-        stream_line, Job, Source,
+        audio_encoders_in, bitrate_in, duration_in, kind_in, local_path, lossless_in,
+        resolve_source_by, stream_line, Job, Source,
     };
 
     /// The legend ffmpeg prints above its list, real entries, and an experimental audio encoder.
@@ -1709,7 +1671,12 @@ Input #0, matroska,webm, from 'a.mkv':
   Stream #0:0(eng): Audio: ac3, 48000 Hz, 5.1(side), fltp, 384 kb/s (default), bogus kb/s
 ";
         assert_eq!(
-            source_in(text, 0),
+            resolve_source_by(
+                text,
+                &encode_protocol::TrackSelector::AudioOrdinal { index: 0 },
+            )
+            .expect("audio stream 0")
+            .0,
             Source {
                 channels: Some(6),
                 channel_layout: Some("5.1(side)".to_owned()),
@@ -1723,7 +1690,8 @@ Input #0, matroska,webm, from 'a.mkv':
 
     #[test]
     fn offset_parsing_and_output_ts_offset_preserve_source_sync_without_doubling() {
-        use super::resolve_source_in;
+        use encode_protocol::TrackSelector;
+        let audio0 = TrackSelector::AudioOrdinal { index: 0 };
 
         // Standalone Matroska audio starting at +2s (`mka_2s`).
         let mka_2s = "\
@@ -1731,7 +1699,7 @@ Input #0, matroska,webm, from '/tmp/audio_2s.mka':
   Duration: 00:00:01.00, start: 1.999997, bitrate: 184 kb/s
   Stream #0:0: Audio: flac, 48000 Hz, mono, s16, start 1.999997 (default)
 ";
-        let (parsed, _) = resolve_source_in(mka_2s, 0, Some(0), None).expect("mka_2s");
+        let (parsed, _) = resolve_source_by(mka_2s, &audio0).expect("mka_2s");
         assert_eq!(parsed.output_ts_offset_us, Some(1_999_997));
 
         let mut j = job(Some("libopus"));
@@ -1754,7 +1722,7 @@ Input #0, matroska,webm, from '/tmp/mkv_0_2.mkv':
   Stream #0:0: Video: h264, 64x64, 25 fps
   Stream #0:1: Audio: flac, 48000 Hz, mono, s16, start 2.000000 (default)
 ";
-        let (parsed_02, _) = resolve_source_in(mkv_0_2, 1, Some(0), None).expect("mkv_0_2");
+        let (parsed_02, _) = resolve_source_by(mkv_0_2, &audio0).expect("mkv_0_2");
         assert_eq!(parsed_02.output_ts_offset_us, None);
 
         // Matroska container with video at 5s and audio at 7s (`input_start == 5s` -> shift +5s).
@@ -1764,7 +1732,7 @@ Input #0, matroska,webm, from '/tmp/mkv_5_7.mkv':
   Stream #0:0: Video: h264, 64x64, 25 fps, start 5.000000
   Stream #0:1: Audio: flac, 48000 Hz, mono, s16, start 7.000000 (default)
 ";
-        let (parsed_57, _) = resolve_source_in(mkv_5_7, 1, Some(0), None).expect("mkv_5_7");
+        let (parsed_57, _) = resolve_source_by(mkv_5_7, &audio0).expect("mkv_5_7");
         assert_eq!(parsed_57.output_ts_offset_us, Some(5_000_000));
 
         // Negative Matroska start resets to 0 just like mkvmerge does.
@@ -1774,7 +1742,7 @@ Input #0, matroska,webm, from '/tmp/neg.mka':
   Stream #0:0: Audio: flac, 48000 Hz, mono, s16
 ";
         assert_eq!(
-            resolve_source_in(mkv_neg, 0, Some(0), None)
+            resolve_source_by(mkv_neg, &audio0)
                 .expect("mkv_neg")
                 .0
                 .output_ts_offset_us,
@@ -1789,7 +1757,7 @@ Input #0, mpegts, from '/tmp/off.ts':
   Stream #0:1[0x101]: Audio: mp2, 48000 Hz, mono, fltp, 384 kb/s, start 3.429978
 ";
         assert_eq!(
-            resolve_source_in(ts_off, 1, Some(0), None)
+            resolve_source_by(ts_off, &audio0)
                 .expect("ts_off")
                 .0
                 .output_ts_offset_us,
@@ -1803,14 +1771,12 @@ Input #0, mpeg, from '/tmp/off.vob':
   Stream #0:1[0x80]: Audio: ac3, 48000 Hz, mono, fltp, 96 kb/s, start 2.534667
 ";
         assert_eq!(
-            resolve_source_in(
+            resolve_source_by(
                 vob_off,
-                1,
-                Some(0),
-                Some(&encode_protocol::StreamIdentity::MpegPs {
+                &TrackSelector::MpegPs {
                     stream_id: 0xbd,
                     sub_stream_id: Some(0x80),
-                }),
+                },
             )
             .expect("vob_off")
             .0
@@ -1825,7 +1791,7 @@ Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '/tmp/off.mp4':
   Stream #0:1[0x2](und): Audio: aac, 48000 Hz, mono, fltp, 67 kb/s, start 1.978667 (default)
 ";
         assert_eq!(
-            resolve_source_in(mp4_off, 1, Some(0), None)
+            resolve_source_by(mp4_off, &audio0)
                 .expect("mp4_off")
                 .0
                 .output_ts_offset_us,
@@ -1839,7 +1805,7 @@ Input #0, ogg, from '/tmp/opus_2s.ogg':
   Stream #0:0: Audio: opus, 48000 Hz, mono, fltp, start 2.000000
 ";
         assert_eq!(
-            resolve_source_in(ogg_opus, 0, Some(0), None)
+            resolve_source_by(ogg_opus, &audio0)
                 .expect("ogg_opus")
                 .0
                 .output_ts_offset_us,
@@ -1851,7 +1817,7 @@ Input #0, ogg, from '/tmp/vorbis_2s.ogg':
   Stream #0:0: Audio: vorbis, 48000 Hz, stereo, fltp, 128 kb/s, start 2.000000
 ";
         assert_eq!(
-            resolve_source_in(ogg_vorbis, 0, Some(0), None)
+            resolve_source_by(ogg_vorbis, &audio0)
                 .expect("ogg_vorbis")
                 .0
                 .output_ts_offset_us,
@@ -2239,10 +2205,9 @@ Input #0, mpegts, from 'transport.ts':
 
     #[test]
     fn audio_index_resolves_mp4_stream_when_track_id_diverges() {
+        use encode_protocol::TrackSelector;
         // On MP4 with a timecode/data stream (#0:1), mkvmerge skips the data
         // stream and numbers the two audio tracks as trackId 1 and trackId 2.
-        // Without audioIndex, trackId 2 would hit #0:2 (the *first* audio track,
-        // stereo AAC) instead of #0:3 (the *second* audio track, 5.1 AC-3).
         let mp4 = "\
 Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'clip.mp4':
   Duration: 00:02:00.00, start: 0.000000, bitrate: 8000 kb/s
@@ -2252,31 +2217,25 @@ Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'clip.mp4':
   Stream #0:3(jpn): Audio: ac3 (ac-3 / 0x332D6361), 48000 Hz, 5.1(side), fltp, 384 kb/s
 ";
 
-        // Legacy caller (audio_index = None) uses `track` as global index:
-        // track=2 lands on #0:2 (stereo 128k), even if mkvmerge meant trackId 2 (#0:3).
-        let (legacy_source, legacy_resolved) =
-            super::resolve_source_in(mp4, 2, None, None).expect("legacy lookup");
-        assert_eq!(legacy_resolved, 2);
-        assert_eq!(legacy_source.channels, Some(2));
-        assert_eq!(legacy_source.bitrate_bps, Some(128_000));
-
-        // With audio_index = Some(1) (the second audio stream), it resolves to #0:3!
+        // Audio ordinal 1 selects #0:3 (5.1 AC-3), skipping video (#0:0) and data (#0:1).
         let (resolved_source, resolved_index) =
-            super::resolve_source_in(mp4, 2, Some(1), None).expect("audio_index=1 resolves to #0:3");
+            resolve_source_by(mp4, &TrackSelector::AudioOrdinal { index: 1 })
+                .expect("audio-ordinal 1 resolves to #0:3");
         assert_eq!(resolved_index, 3);
         assert_eq!(resolved_source.channels, Some(6));
         assert_eq!(resolved_source.bitrate_bps, Some(384_000));
         assert_eq!(resolved_source.kind.as_deref(), Some("Audio"));
 
-        // audio_index = Some(0) resolves to #0:2 even when mkvmerge trackId is 1 (Data).
+        // Audio ordinal 0 resolves to #0:2 even when stream 1 is Data.
         let (first_source, first_index) =
-            super::resolve_source_in(mp4, 1, Some(0), None).expect("audio_index=0 resolves to #0:2");
+            resolve_source_by(mp4, &TrackSelector::AudioOrdinal { index: 0 })
+                .expect("audio-ordinal 0 resolves to #0:2");
         assert_eq!(first_index, 2);
         assert_eq!(first_source.channels, Some(2));
         assert_eq!(first_source.bitrate_bps, Some(128_000));
 
-        // Out-of-bounds audio_index returns a clear error.
-        let err = super::resolve_source_in(mp4, 2, Some(2), None).unwrap_err();
+        // Out-of-bounds audio ordinal returns a clear error.
+        let err = resolve_source_by(mp4, &TrackSelector::AudioOrdinal { index: 2 }).unwrap_err();
         assert!(
             err.contains("out of bounds") && err.contains("2 audio stream(s)"),
             "unexpected error: {err}"
@@ -2285,6 +2244,7 @@ Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'clip.mp4':
 
     #[test]
     fn audio_index_respects_ffmpeg_stream_order_on_mpegts() {
+        use encode_protocol::TrackSelector;
         let ts = "\
 Input #0, mpegts, from 'transport.ts':
   Duration: 00:10:00.00, start: 1.400000, bitrate: 12000 kb/s
@@ -2295,12 +2255,14 @@ Input #0, mpegts, from 'transport.ts':
     Stream #0:1[0x101](jpn): Audio: aac, 48000 Hz, 5.1, fltp, 384 kb/s (default)
     Stream #0:11(ger): Subtitle: dvb_subtitle
 ";
-        let (first, first_idx) = super::resolve_source_in(ts, 99, Some(0), None).unwrap();
+        let (first, first_idx) =
+            resolve_source_by(ts, &TrackSelector::AudioOrdinal { index: 0 }).unwrap();
         assert_eq!(first_idx, 1);
         assert_eq!(first.channels, Some(6));
         assert_eq!(first.bitrate_bps, Some(384_000));
 
-        let (second, second_idx) = super::resolve_source_in(ts, 99, Some(1), None).unwrap();
+        let (second, second_idx) =
+            resolve_source_by(ts, &TrackSelector::AudioOrdinal { index: 1 }).unwrap();
         assert_eq!(second_idx, 10);
         assert_eq!(second.channels, Some(2));
         assert_eq!(second.bitrate_bps, Some(192_000));
@@ -2308,6 +2270,7 @@ Input #0, mpegts, from 'transport.ts':
 
     #[test]
     fn mkv_bps_metadata_supplies_bitrate_when_stream_line_omits_it() {
+        use encode_protocol::TrackSelector;
         let mkv = "\
 Input #0, matroska,webm, from 'opus.mkv':
   Duration: 00:01:00.00, start: 0.000000, bitrate: 1500 kb/s
@@ -2317,16 +2280,17 @@ Input #0, matroska,webm, from 'opus.mkv':
       DURATION        : 00:01:00.000000000
   Stream #0:1(jpn): Audio: aac (LC), 48000 Hz, stereo, fltp
 ";
-        let (opus, _) = super::resolve_source_in(mkv, 0, Some(0), None).unwrap();
+        let (opus, _) = resolve_source_by(mkv, &TrackSelector::AudioOrdinal { index: 0 }).unwrap();
         assert_eq!(opus.bitrate_bps, Some(64_000));
         assert_eq!(opus.channel_layout.as_deref(), Some("stereo"));
 
-        let (aac, _) = super::resolve_source_in(mkv, 0, Some(1), None).unwrap();
+        let (aac, _) = resolve_source_by(mkv, &TrackSelector::AudioOrdinal { index: 1 }).unwrap();
         assert_eq!(aac.bitrate_bps, None);
     }
 
     #[test]
     fn mpegts_shared_programs_deduplicate_streams_and_zero_streams_surfaces_ffmpeg_error() {
+        use encode_protocol::TrackSelector;
         let ts = "\
 Input #0, mpegts, from 'multi.ts':
   Program 1
@@ -2335,15 +2299,14 @@ Input #0, mpegts, from 'multi.ts':
     Stream #0:1[0x101](eng): Audio: ac3, 48000 Hz, stereo, fltp, 192 kb/s
     Stream #0:2[0x102](jpn): Audio: aac, 48000 Hz, 5.1, fltp, 384 kb/s
 ";
-        let (second, second_idx) = super::resolve_source_in(ts, 99, Some(1), None).unwrap();
+        let (second, second_idx) =
+            resolve_source_by(ts, &TrackSelector::AudioOrdinal { index: 1 }).unwrap();
         assert_eq!(second_idx, 2, "duplicate #0:1 across programs must not shift audio index 1");
         assert_eq!(second.channels, Some(6));
 
-        let err = super::resolve_source_in(
+        let err = resolve_source_by(
             "Input error: No such file or directory\nAt least one output file must be specified\n",
-            0,
-            Some(0),
-            None,
+            &TrackSelector::AudioOrdinal { index: 0 },
         )
         .unwrap_err();
         assert!(
@@ -2396,7 +2359,7 @@ Input #0, mpegts, from 'multi.ts':
 
     #[test]
     fn mpeg_ps_stream_identity_resolves_regardless_of_ordinal_and_rejects_errors() {
-        use encode_protocol::StreamIdentity;
+        use encode_protocol::TrackSelector;
 
         let parsed_with_lang =
             super::parse_stream_line("  Stream #0:1[0x101](eng): Audio: ac3, 48000 Hz, stereo");
@@ -2416,48 +2379,44 @@ Input #0, mpeg, from 'two.vob':
   Stream #0:0[0x1c0]: Audio: mp2, 48000 Hz, mono, s16p, 192 kb/s
   Stream #0:1[0x80]: Audio: ac3, 48000 Hz, stereo, fltp, 384 kb/s
 ";
-        let ac3_id = StreamIdentity::MpegPs {
+        let ac3_id = TrackSelector::MpegPs {
             stream_id: 0xbd,
             sub_stream_id: Some(0x80),
         };
         let (ac3_src, ac3_idx) =
-            super::resolve_source_in(vob, 0, Some(0), Some(&ac3_id)).expect("AC-3 by identity");
+            super::resolve_source_by(vob, &ac3_id).expect("AC-3 by identity");
         assert_eq!(ac3_idx, 1);
         assert_eq!(ac3_src.channels, Some(2));
         assert_eq!(ac3_src.bitrate_bps, Some(384_000));
 
-        let mp2_id = StreamIdentity::MpegPs {
+        let mp2_id = TrackSelector::MpegPs {
             stream_id: 0xc0,
             sub_stream_id: None,
         };
         let (mp2_src, mp2_idx) =
-            super::resolve_source_in(vob, 1, Some(1), Some(&mp2_id)).expect("MP2 by identity");
+            super::resolve_source_by(vob, &mp2_id).expect("MP2 by identity");
         assert_eq!(mp2_idx, 0);
         assert_eq!(mp2_src.channels, Some(1));
         assert_eq!(mp2_src.bitrate_bps, Some(192_000));
 
         // 0xbd without subStreamId refuses clearly.
-        let err = super::resolve_source_in(
+        let err = super::resolve_source_by(
             vob,
-            0,
-            Some(0),
-            Some(&StreamIdentity::MpegPs {
+            &TrackSelector::MpegPs {
                 stream_id: 0xbd,
                 sub_stream_id: None,
-            }),
+            },
         )
         .unwrap_err();
         assert!(err.contains("subStreamId"), "{err}");
 
-        // Nonexistent ID refuses rather than falling back to audio_index.
-        let missing = super::resolve_source_in(
+        // Nonexistent ID refuses rather than falling back to positional ordinal.
+        let missing = super::resolve_source_by(
             vob,
-            0,
-            Some(0),
-            Some(&StreamIdentity::MpegPs {
+            &TrackSelector::MpegPs {
                 stream_id: 0xbd,
                 sub_stream_id: Some(0x85),
-            }),
+            },
         )
         .unwrap_err();
         assert!(missing.contains("0x85"), "{missing}");
@@ -2468,8 +2427,7 @@ Input #0, mpeg, from 'priv.vob':
   Duration: 00:00:01.00, bitrate: 600 kb/s
   Stream #0:0[0xc0]: Audio: eac3, 48000 Hz, stereo, fltp, 384 kb/s
 ";
-        let no_collision =
-            super::resolve_source_in(private_c0, 0, Some(0), Some(&mp2_id)).unwrap_err();
+        let no_collision = super::resolve_source_by(private_c0, &mp2_id).unwrap_err();
         assert!(no_collision.contains("0x1c0"), "{no_collision}");
 
         // Duplicate matching IDs refuse as ambiguous.
@@ -2479,13 +2437,13 @@ Input #0, mpeg, from 'dup.vob':
   Stream #0:0[0x80]: Audio: ac3, 48000 Hz, stereo, fltp, 384 kb/s
   Stream #0:1[0x80]: Audio: ac3, 48000 Hz, stereo, fltp, 384 kb/s
 ";
-        let ambiguous = super::resolve_source_in(dup, 0, Some(0), Some(&ac3_id)).unwrap_err();
+        let ambiguous = super::resolve_source_by(dup, &ac3_id).unwrap_err();
         assert!(ambiguous.contains("ambiguous"), "{ambiguous}");
     }
 
     #[test]
     fn mpeg_ts_stream_identity_resolves_pid_and_disambiguates_coupled_streams() {
-        use encode_protocol::StreamIdentity;
+        use encode_protocol::TrackSelector;
 
         // mkvmerge drops unsupported Opus PID 0x100, reporting AC-3 PID 0x101 as audio ordinal 0.
         let ts = "\
@@ -2495,12 +2453,11 @@ Input #0, mpegts, from 'opus_ac3.ts':
     Stream #0:0[0x100]: Audio: opus (Opus / 0x7375704F), 48000 Hz, mono, fltp
     Stream #0:1[0x101]: Audio: ac3 (AC-3 / 0x332D4341), 44100 Hz, mono, fltp, 96 kb/s
 ";
-        let ac3_pid = StreamIdentity::MpegTs {
+        let ac3_pid = TrackSelector::MpegTs {
             stream_id: 0x101,
             codec: None,
         };
-        let (src, idx) =
-            super::resolve_source_in(ts, 0, Some(0), Some(&ac3_pid)).expect("AC-3 by PID");
+        let (src, idx) = super::resolve_source_by(ts, &ac3_pid).expect("AC-3 by PID");
         assert_eq!(idx, 1, "must pick #0:1[0x101] rather than ordinal 0 (#0:0)");
         assert_eq!(src.bitrate_bps, Some(96_000));
 
@@ -2512,27 +2469,23 @@ Input #0, mpegts, from 'bluray.m2ts':
     Stream #0:1[0x1100](eng): Audio: truehd (Dolby TrueHD), 48000 Hz, 7.1, s32p
     Stream #0:2[0x1100](eng): Audio: ac3, 48000 Hz, 5.1(side), fltp, 640 kb/s
 ";
-        let (thd_src, thd_idx) = super::resolve_source_in(
+        let (thd_src, thd_idx) = super::resolve_source_by(
             bluray,
-            0,
-            Some(0),
-            Some(&StreamIdentity::MpegTs {
+            &TrackSelector::MpegTs {
                 stream_id: 0x1100,
                 codec: Some("truehd".to_owned()),
-            }),
+            },
         )
         .expect("TrueHD by PID+codec");
         assert_eq!(thd_idx, 1);
         assert_eq!(thd_src.channels, Some(8));
 
-        let (core_src, core_idx) = super::resolve_source_in(
+        let (core_src, core_idx) = super::resolve_source_by(
             bluray,
-            1,
-            Some(1),
-            Some(&StreamIdentity::MpegTs {
+            &TrackSelector::MpegTs {
                 stream_id: 0x1100,
                 codec: Some("ac3".to_owned()),
-            }),
+            },
         )
         .expect("AC-3 core by PID+codec");
         assert_eq!(core_idx, 2);
@@ -2540,39 +2493,33 @@ Input #0, mpegts, from 'bluray.m2ts':
         assert_eq!(core_src.bitrate_bps, Some(640_000));
 
         // Shared PID without codec or missing PID refuses without fallback.
-        let ambig = super::resolve_source_in(
+        let ambig = super::resolve_source_by(
             bluray,
-            0,
-            Some(0),
-            Some(&StreamIdentity::MpegTs {
+            &TrackSelector::MpegTs {
                 stream_id: 0x1100,
                 codec: None,
-            }),
+            },
         )
         .unwrap_err();
         assert!(ambig.contains("ambiguous"), "{ambig}");
 
-        let missing = super::resolve_source_in(
+        let missing = super::resolve_source_by(
             ts,
-            0,
-            Some(0),
-            Some(&StreamIdentity::MpegTs {
+            &TrackSelector::MpegTs {
                 stream_id: 0x999,
                 codec: None,
-            }),
+            },
         )
         .unwrap_err();
         assert!(missing.contains("0x999"), "{missing}");
 
         // A requested codec must match even when FFmpeg sees only one stream on that PID.
-        let mismatch = super::resolve_source_in(
+        let mismatch = super::resolve_source_by(
             ts,
-            0,
-            Some(0),
-            Some(&StreamIdentity::MpegTs {
+            &TrackSelector::MpegTs {
                 stream_id: 0x101,
                 codec: Some("truehd".to_owned()),
-            }),
+            },
         )
         .unwrap_err();
         assert!(
@@ -2580,14 +2527,12 @@ Input #0, mpegts, from 'bluray.m2ts':
             "{mismatch}"
         );
 
-        let (matched_with_codec, matched_idx) = super::resolve_source_in(
+        let (matched_with_codec, matched_idx) = super::resolve_source_by(
             ts,
-            0,
-            Some(0),
-            Some(&StreamIdentity::MpegTs {
+            &TrackSelector::MpegTs {
                 stream_id: 0x101,
                 codec: Some("ac3".to_owned()),
-            }),
+            },
         )
         .expect("AC-3 by PID+codec on single-stream PID");
         assert_eq!(matched_idx, 1);
@@ -2603,7 +2548,7 @@ mod proptests {
 
     use proptest::prelude::*;
 
-    use super::{Job, out_time_of, percent_from, read_line_lossy, resolve_source_in, tail_utf8};
+    use super::{Job, out_time_of, percent_from, read_line_lossy, resolve_source_by, tail_utf8};
 
     fn ts_stream_fixture(dup_id0: bool, target_layout: &str, bitrate: u32, target_idx: usize) -> String {
         let mut out = String::from("Input #0, mpegts, from 'in.ts':\r\n  Duration: 00:01:00.00, bitrate: 1000 kb/s\r\n  Program 1\r\n    Stream #0:0[0x100]: Video: h264, 1920x1080\r\n    Stream #0:1[0x101](eng): Audio: aac, 48000 Hz, stereo, fltp, 128 kb/s\r\n");
@@ -2637,12 +2582,19 @@ mod proptests {
             arbitrary in ".*",
         ) {
             let txt = ts_stream_fixture(dup, layout, kb, 1);
-            let (src, idx) = resolve_source_in(&txt, 999, Some(1), None).expect("resolve audio index 1");
+            let (src, idx) = resolve_source_by(
+                &txt,
+                &encode_protocol::TrackSelector::AudioOrdinal { index: 1 },
+            )
+            .expect("resolve audio ordinal 1");
             prop_assert_eq!(idx, 2);
             prop_assert_eq!(src.bitrate_bps, Some(u64::from(kb) * 1000));
             prop_assert!(src.channels.is_some());
 
-            let _ = resolve_source_in(&arbitrary, 0, Some(0), None);
+            let _ = resolve_source_by(
+                &arbitrary,
+                &encode_protocol::TrackSelector::AudioOrdinal { index: 0 },
+            );
         }
 
         #[test]

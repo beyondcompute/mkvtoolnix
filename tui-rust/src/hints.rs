@@ -379,15 +379,12 @@ mod tests {
                 .expect("a state"),
             );
             application.set_editable_columns(vec![layout::Column::Language]);
-            application.learn_encoders(app::Encoders::Ready {
-                encoders: vec![app::Encoder {
-                    name: Some("libopus".to_owned()),
-                    description: "Opus".to_owned(),
-                    common: true,
-                    lossless: false,
-                }],
-                stream_identity: true,
-            });
+            application.learn_encoders(app::Encoders::Ready(vec![app::Encoder {
+                name: Some("libopus".to_owned()),
+                description: "Opus".to_owned(),
+                common: true,
+                lossless: false,
+            }]));
             application
         };
 

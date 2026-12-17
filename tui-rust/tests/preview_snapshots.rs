@@ -1534,14 +1534,11 @@ fn encoding_app_with(encoders: mkvtui::app::Encoders) -> mkvtui::app::App {
 }
 
 fn default_encoders() -> mkvtui::app::Encoders {
-    mkvtui::app::Encoders::Ready {
-        encoders: vec![
-            encoder("libopus", "libopus Opus (codec opus)", false, true),
-            encoder("flac", "FLAC (Free Lossless Audio Codec)", true, true),
-            encoder("aac", "AAC (Advanced Audio Coding)", false, true),
-        ],
-        stream_identity: true,
-    }
+    mkvtui::app::Encoders::Ready(vec![
+        encoder("libopus", "libopus Opus (codec opus)", false, true),
+        encoder("flac", "FLAC (Free Lossless Audio Codec)", true, true),
+        encoder("aac", "AAC (Advanced Audio Coding)", false, true),
+    ])
 }
 
 #[test]
@@ -1610,30 +1607,24 @@ fn the_bitrate_ladder_holds_its_columns() {
 
 #[test]
 fn the_re_encode_box_never_changes_size_under_the_cursor() {
-    let long = mkvtui::app::Encoders::Ready {
-        encoders: vec![
-            encoder("libopus", "libopus Opus (codec opus)", false, true),
-            encoder("flac", "FLAC (Free Lossless Audio Codec)", true, true),
-            encoder("aac_at", "aac (AudioToolbox) (codec aac)", false, true),
-            encoder("libmp3lame", "libmp3lame MP3 (MPEG audio layer 3)", false, true),
-            encoder(
-                "libtwolame",
-                "libtwolame MP2 (MPEG audio layer 2, as the TwoLAME encoder writes it)",
-                false,
-                false,
-            ),
-        ],
-        stream_identity: true,
-    };
-    let short = mkvtui::app::Encoders::Ready {
-        encoders: vec![
-            encoder("opus", "Opus", false, true),
-            encoder("flac", "FLAC", true, true),
-            encoder("aac", "AAC", false, true),
-            encoder("mp3", "MP3", false, false),
-        ],
-        stream_identity: true,
-    };
+    let long = mkvtui::app::Encoders::Ready(vec![
+        encoder("libopus", "libopus Opus (codec opus)", false, true),
+        encoder("flac", "FLAC (Free Lossless Audio Codec)", true, true),
+        encoder("aac_at", "aac (AudioToolbox) (codec aac)", false, true),
+        encoder("libmp3lame", "libmp3lame MP3 (MPEG audio layer 3)", false, true),
+        encoder(
+            "libtwolame",
+            "libtwolame MP2 (MPEG audio layer 2, as the TwoLAME encoder writes it)",
+            false,
+            false,
+        ),
+    ]);
+    let short = mkvtui::app::Encoders::Ready(vec![
+        encoder("opus", "Opus", false, true),
+        encoder("flac", "FLAC", true, true),
+        encoder("aac", "AAC", false, true),
+        encoder("mp3", "MP3", false, false),
+    ]);
 
     for encoders in [long, short] {
         check_the_box_holds_still(encoders);
@@ -3869,15 +3860,12 @@ fn live_stage_distinguishes_disabled_global_hidden_contextual_and_handover_hints
     // Selecting an eligible standalone audio track (`t2` has audio track at index 2) with encoders
     // ready activates `e encode` as a clickable handover hint rendered immediately in handover style.
     let audio_row = row_for_track(&undo_preview.app().state, 2).expect("audio track t2 row");
-    undo_preview.app_mut().learn_encoders(Encoders::Ready {
-        encoders: vec![Encoder {
-            name: Some("libopus".to_owned()),
-            description: "Opus".to_owned(),
-            common: true,
-            lossless: false,
-        }],
-        stream_identity: true,
-    });
+    undo_preview.app_mut().learn_encoders(Encoders::Ready(vec![Encoder {
+        name: Some("libopus".to_owned()),
+        description: "Opus".to_owned(),
+        common: true,
+        lossless: false,
+    }]));
     let mut audio_preview = undo_preview.row(audio_row);
     let settled = audio_preview.render(200, 24);
     let stext = settled.lines();

@@ -45,8 +45,8 @@ fn sidecar_discovery_shortlist_and_progress_without_duration_hint() {
         "the binary is built and was not found: {encoders:?}"
     );
     assert!(
-        !matches!(encoders, Encoders::Unstartable(_)),
-        "the sidecar would not start or would not answer: {encoders:?}"
+        !matches!(encoders, Encoders::Unstartable(_) | Encoders::Incompatible(_)),
+        "the sidecar would not start or was incompatible: {encoders:?}"
     );
 
     let Some(offered) = encoders.ready() else {
@@ -92,9 +92,7 @@ fn sidecar_discovery_shortlist_and_progress_without_duration_hint() {
     client
         .ask(mkvtui::wire::Encode {
             source: source.to_string_lossy().into_owned(),
-            track: 0,
-            audio_index: Some(0),
-            stream_identity: None,
+            selector: mkvtui::wire::TrackSelector::AudioOrdinal { index: 0 },
             output: target.to_string_lossy().into_owned(),
             codec: Some("libopus".to_owned()),
             bitrate: Some("64k".to_owned()),
