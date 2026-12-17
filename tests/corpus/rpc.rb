@@ -7375,7 +7375,7 @@ scenario "merge.extract extracts embedded attachments, raw binaries, chapters XM
   fin_img = c.wait_for_notification("merge.extractFinished")["params"]
   expect(fin_img["status"] == "ok" && File.binread(out_bin) == File.binread(img), "overwrite PNG extraction mismatch")
 
-  # 2. Extract embedded chapters XML -> lossless editions, nested atoms, ISO-8859-1 Ouvertüre preserved.
+  # 2. Extract embedded chapters XML -> full Matroska editions, nested atoms, ISO-8859-1 Ouvertüre preserved.
   out_chap = File.join(tmp_dir, "extracted_chapters.xml")
   c.result("merge.extract", "track" => chap["id"], "path" => out_chap)
   fin_chap = c.wait_for_notification("merge.extractFinished")["params"]
@@ -7384,7 +7384,7 @@ scenario "merge.extract extracts embedded attachments, raw binaries, chapters XM
   expect(chap_doc.elements.to_a("//EditionEntry").size == 1 &&
          chap_doc.elements.to_a("//ChapterAtom").size == 8 &&
          chap_doc.elements.to_a("//ChapterAtom/ChapterAtom").size == 6,
-         "expected lossless 1/8/6 chapters hierarchy in #{out_chap}")
+         "expected full 1/8/6 chapters hierarchy in #{out_chap}")
   expect(File.read(out_chap).force_encoding("UTF-8").include?("Ouvertüre"), "expected Ouvertüre preserved in extracted XML")
 
   # 3. Extract text subtitle via merge.extract.
@@ -7397,18 +7397,33 @@ scenario "merge.extract extracts embedded attachments, raw binaries, chapters XM
   if system("which ffmpeg > /dev/null 2>&1")
     meta_txt = File.join(tmp_dir, "ffmeta.txt")
     mp4_in   = File.join(tmp_dir, "with_chapters.mp4")
-    File.write(meta_txt, ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=MP4 Intro\n")
+    File.write(
+      meta_txt,
+      ";FFMETADATA1\n" \
+      "[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=550\ntitle=MP4 Intro\n" \
+      "[CHAPTER]\nTIMEBASE=1/1000\nSTART=550\nEND=1410\ntitle=MP4 Part Two\n"
+    )
     if system("ffmpeg", "-y", "-nostdin", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-i", meta_txt,
-              "-t", "1", "-map_metadata", "1", "-c:a", "aac", mp4_in, out: File::NULL, err: File::NULL)
+              "-t", "1.5", "-map_metadata", "1", "-c:a", "aac", mp4_in, out: File::NULL, err: File::NULL)
       mp4_state = c.result("merge.new", "paths" => [ mp4_in ])
       mp4_chap = mp4_state["tracks"].find { |t| t["type"] == "chapters" }
-      if mp4_chap
-        out_mp4_xml = File.join(tmp_dir, "mp4_chapters.xml")
-        c.result("merge.extract", "track" => mp4_chap["id"], "path" => out_mp4_xml)
-        fin_mp4 = c.wait_for_notification("merge.extractFinished")["params"]
-        expect(fin_mp4["status"] == "ok" && File.read(out_mp4_xml).include?("MP4 Intro"),
-               "MP4 bridged chapters extraction failed: #{fin_mp4.inspect}")
-      end
+      expect(mp4_chap, "expected chapters row in #{mp4_in}: #{mp4_state['tracks'].inspect}")
+
+      out_mp4_xml = File.join(tmp_dir, "mp4_chapters.xml")
+      c.result("merge.extract", "track" => mp4_chap["id"], "path" => out_mp4_xml)
+      fin_mp4 = c.wait_for_notification("merge.extractFinished")["params"]
+      expect(fin_mp4["status"] == "ok", "MP4 bridged chapters extraction failed: #{fin_mp4.inspect}")
+
+      mp4_xml = File.read(out_mp4_xml)
+      mp4_doc = REXML::Document.new(mp4_xml)
+      expect(mp4_doc.elements.to_a("//ChapterAtom").size == 2,
+             "expected 2 MP4 chapters in XML:\n#{mp4_xml}")
+      expect(mp4_doc.elements.to_a("//ChapterDisplay/ChapterString").map(&:text) == ["MP4 Intro", "MP4 Part Two"],
+             "unexpected MP4 chapter titles in XML:\n#{mp4_xml}")
+      expect(mp4_doc.elements.to_a("//ChapterTimeStart").map(&:text) == ["00:00:00.000000000", "00:00:00.550000000"],
+             "unexpected MP4 chapter start times in XML:\n#{mp4_xml}")
+      expect(mp4_doc.elements.to_a("//ChapterTimeEnd").empty?,
+             "expected no ChapterTimeEnd through mkvmerge MP4 bridge in XML:\n#{mp4_xml}")
     end
   end
 
