@@ -70,6 +70,12 @@ mm_proxy_io_c::get_proxied()
 }
 
 void
+mm_proxy_io_c::flush() {
+  if (p_func()->proxy_io)
+    p_func()->proxy_io->flush();
+}
+
+void
 mm_proxy_io_c::close() {
   close_proxy_io();
 }

@@ -351,6 +351,10 @@ close_extractors() {
     if (!extractor->m_master)
       extractor->finish_file();
 
+  for (auto &extractor : track_extractor_list)
+    if (extractor->m_out)
+      extractor->m_out->flush();
+
   track_extractors_by_track_number.clear();
   track_extractor_list.clear();
 }
@@ -549,6 +553,10 @@ extract_tracks(kax_analyzer_c &analyzer,
     }
 
     return true;
+  } catch (mtx::mm_io::exception const &ex) {
+    show_error(fmt::format(FY("Error writing output file: {0}.\n"), ex));
+
+    return false;
   } catch (...) {
     show_error(Y("Caught exception"));
 

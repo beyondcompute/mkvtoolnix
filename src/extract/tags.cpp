@@ -28,8 +28,11 @@ extract_tags(kax_analyzer_c &analyzer,
   if (options.m_no_track_tags)
     mtx::tags::remove_track_tags(tags);
 
-  if (tags->ListSize())
-    mtx::xml::ebml_tags_converter_c::write_xml(*tags, *open_output_file(options.m_output_file_name));
+  if (tags->ListSize()) {
+    auto output = open_output_file(options.m_output_file_name);
+    mtx::xml::ebml_tags_converter_c::write_xml(*tags, *output);
+    output->flush();
+  }
 
   return true;
 }

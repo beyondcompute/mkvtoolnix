@@ -33,6 +33,7 @@ public:
   virtual uint64_t get_real_file_pointer();
 #endif
   virtual void setFilePointer(int64_t offset, libebml::seek_mode mode = libebml::seek_beginning) override;
+  virtual void flush() override;
   virtual void close() override;
   virtual bool eof() override;
   virtual void clear_eof() override;

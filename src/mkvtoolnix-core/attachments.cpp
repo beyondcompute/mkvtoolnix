@@ -441,11 +441,30 @@ writeBytesAtomicallyToFile(QString const &path,
 
   auto wanted  = static_cast<qint64>(size);
   auto written = out.write(reinterpret_cast<char const *>(bytes), wanted);
+  auto flushed = (written == wanted) && out.flush();
+  auto preCloseError = out.error();
+  auto preCloseString = out.errorString();
   out.close();
 
-  if (written != wanted) {
+  auto postCloseError  = out.error();
+  auto postCloseString = out.errorString();
+  QFileInfo writtenInfo{path};
+  writtenInfo.refresh();
+
+  if (   (written != wanted)
+      || !flushed
+      || (preCloseError != QFileDevice::NoError)
+      || (postCloseError != QFileDevice::NoError)
+      || !writtenInfo.isFile()
+      || (writtenInfo.size() != wanted)) {
+    auto actualSize = writtenInfo.exists() ? writtenInfo.size() : written;
     QFile::remove(path);
-    error = Q("only %1 of %2 bytes could be written").arg(written).arg(wanted);
+    if (preCloseError != QFileDevice::NoError)
+      error = Q("could not write %1: %2").arg(path, preCloseString);
+    else if (postCloseError != QFileDevice::NoError)
+      error = Q("could not close %1: %2").arg(path, postCloseString);
+    else
+      error = Q("only %1 of %2 bytes could be written").arg(actualSize).arg(wanted);
     return false;
   }
 

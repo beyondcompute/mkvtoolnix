@@ -7458,6 +7458,78 @@ scenario "merge.extract extracts embedded attachments, raw binaries, chapters XM
          "merge.extractSubtitle must reject attachments")
 end
 
+scenario "merge.extract preserves existing outputs and leaves no new file on truncated writes under RLIMIT_FSIZE" do |c, tmp_dir|
+  unless Gem.win_platform?
+    ex2 = File.join(ROOT_DIR, "examples", "example-chapters-2.xml")
+    wav = write_wav(File.join(tmp_dir, "clip.wav"), 48_000)
+    srt_lines = (1..10).map do |i|
+      format("%d\n00:00:%02d,000 --> 00:00:%02d,500\nSubtitle line %d\n\n", i, i, i, i)
+    end.join
+    srt = File.join(tmp_dir, "long.srt")
+    File.write(srt, srt_lines)
+    raw_bin = File.join(tmp_dir, "big.bin")
+    File.binwrite(raw_bin, ("B" * 3072).b)
+
+    bundle = File.join(tmp_dir, "bundle.mkv")
+    expect(system(MKVMERGE, "-q", "-o", bundle,
+                  "--chapters", ex2,
+                  "--attachment-mime-type", "application/octet-stream", "--attach-file", raw_bin,
+                  wav, srt),
+           "failed to build bundle.mkv for RLIMIT_FSIZE test")
+
+    c.result("merge.new", "paths" => [ bundle ])
+    proj = File.join(tmp_dir, "extract_rlimit.mtxcfg")
+    c.result("merge.save", "path" => proj, "persistMetadata" => false)
+
+    rlimit_env = {
+      "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(tmp_dir, "prefs.ini"),
+      "MKVTOOLNIX_GUI_STATE_DIR"   => tmp_dir,
+      "PATH"                       => "#{File.dirname(MKVMERGE)}#{File::PATH_SEPARATOR}#{ENV['PATH']}",
+    }
+    py_exec = "import os, resource, signal, sys; " \
+              "signal.signal(signal.SIGXFSZ, signal.SIG_IGN); " \
+              "resource.setrlimit(resource.RLIMIT_FSIZE, (128, 128)); " \
+              "os.execv(sys.argv[1], sys.argv[1:])"
+    limited = Client.new([ "python3", "-c", py_exec, CORE, "serve" ], tmp_dir, rlimit_env)
+    begin
+      reopened = limited.result("merge.open", "path" => proj)
+      att_row  = reopened["tracks"].find { |t| t["type"] == "attachment" }
+      chap_row = reopened["tracks"].find { |t| t["type"] == "chapters" }
+      sub_row  = reopened["tracks"].find { |t| t["type"] == "subtitles" }
+      expect(att_row && chap_row && sub_row, "missing tracks in reopened bundle: #{reopened['tracks'].inspect}")
+
+      [
+        [ "attachment", att_row["id"],  "out.bin" ],
+        [ "chapters",   chap_row["id"], "out.xml" ],
+        [ "subtitle",   sub_row["id"],  "out.srt" ],
+      ].each do |kind, track_id, filename|
+        existing = File.join(tmp_dir, "existing_#{filename}")
+        seeded = ("good existing #{kind} bytes\n" * 4).b
+        File.binwrite(existing, seeded)
+
+        limited.result("merge.extract", "track" => track_id, "path" => existing, "overwrite" => true)
+        fin_overwrite = limited.wait_for_notification("merge.extractFinished")["params"]
+        expect(fin_overwrite["status"] == "failed",
+               "expected #{kind} overwrite extraction under RLIMIT_FSIZE=128 to fail, got #{fin_overwrite.inspect}")
+        expect(fin_overwrite["errors"].to_i > 0 || fin_overwrite["error"],
+               "expected error report on failed #{kind} extraction: #{fin_overwrite.inspect}")
+        expect(File.binread(existing) == seeded,
+               "truncated #{kind} extraction overwrote seeded file")
+
+        fresh = File.join(tmp_dir, "fresh_#{filename}")
+        limited.result("merge.extract", "track" => track_id, "path" => fresh, "overwrite" => false)
+        fin_fresh = limited.wait_for_notification("merge.extractFinished")["params"]
+        expect(fin_fresh["status"] == "failed",
+               "expected #{kind} fresh extraction under RLIMIT_FSIZE=128 to fail, got #{fin_fresh.inspect}")
+        expect(!File.exist?(fresh),
+               "truncated #{kind} extraction left partial fresh file #{fresh}")
+      end
+    ensure
+      limited.close
+    end
+  end
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

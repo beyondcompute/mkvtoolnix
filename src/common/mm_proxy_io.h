@@ -30,6 +30,7 @@ public:
   virtual uint64_t getFilePointer() override;
   virtual void clear_eof() override;
   virtual bool eof() override;
+  virtual void flush() override;
   virtual void close() override;
   virtual std::string get_file_name() const override;
   virtual mm_io_c *get_proxied() const;

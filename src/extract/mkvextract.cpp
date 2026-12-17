@@ -134,29 +134,33 @@ main(int argc,
   auto analyzer       = open_and_analyze(options.m_file_name, options.m_parse_mode);
   auto done_something = false;
 
-  for (auto &mode_options : options.m_modes) {
-    auto done_something_here = false;
+  try {
+    for (auto &mode_options : options.m_modes) {
+      auto done_something_here = false;
 
-    if (options_c::em_tracks == mode_options.m_extraction_mode)
-      done_something_here = extract_tracks(*analyzer, mode_options);
+      if (options_c::em_tracks == mode_options.m_extraction_mode)
+        done_something_here = extract_tracks(*analyzer, mode_options);
 
-    else if (options_c::em_tags == mode_options.m_extraction_mode)
-      done_something_here = extract_tags(*analyzer, mode_options);
+      else if (options_c::em_tags == mode_options.m_extraction_mode)
+        done_something_here = extract_tags(*analyzer, mode_options);
 
-    else if (options_c::em_attachments == mode_options.m_extraction_mode)
-     done_something_here = extract_attachments(*analyzer, mode_options);
+      else if (options_c::em_attachments == mode_options.m_extraction_mode)
+       done_something_here = extract_attachments(*analyzer, mode_options);
 
-    else if (options_c::em_chapters == mode_options.m_extraction_mode)
-      done_something_here = extract_chapters(*analyzer, mode_options);
+      else if (options_c::em_chapters == mode_options.m_extraction_mode)
+        done_something_here = extract_chapters(*analyzer, mode_options);
 
-    else if (options_c::em_cues == mode_options.m_extraction_mode)
-      done_something_here = extract_cues(*analyzer, mode_options);
+      else if (options_c::em_cues == mode_options.m_extraction_mode)
+        done_something_here = extract_cues(*analyzer, mode_options);
 
-    else if (options_c::em_cuesheet == mode_options.m_extraction_mode)
-      done_something_here = extract_cuesheet(*analyzer, mode_options);
+      else if (options_c::em_cuesheet == mode_options.m_extraction_mode)
+        done_something_here = extract_cuesheet(*analyzer, mode_options);
 
-    if (done_something_here)
-      done_something = true;
+      if (done_something_here)
+        done_something = true;
+    }
+  } catch (mtx::mm_io::exception const &ex) {
+    show_error(fmt::format(FY("Error writing output file: {0}.\n"), ex));
   }
 
   if (!done_something)

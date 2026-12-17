@@ -99,7 +99,7 @@ mm_file_io_c::_write(const void *buffer,
                      size_t size) {
   auto p          = p_func();
   size_t bwritten = fwrite(buffer, 1, size, p->file);
-  if (ferror(p->file) != 0)
+  if ((ferror(p->file) != 0) || (bwritten != size))
     throw mtx::mm_io::read_write_x{mtx::mm_io::make_error_code()};
 
   p->current_position += bwritten;
@@ -117,6 +117,14 @@ mm_file_io_c::_read(void *buffer,
   p->current_position += bread;
 
   return bread;
+}
+
+void
+mm_file_io_c::flush() {
+  auto p = p_func();
+
+  if (p->file && (p->mode != libebml::MODE_READ) && (fflush(p->file) != 0))
+    throw mtx::mm_io::read_write_x{mtx::mm_io::make_error_code()};
 }
 
 void

@@ -36,7 +36,10 @@ mm_write_buffer_io_c::mm_write_buffer_io_c(mm_write_buffer_io_private_c &p)
 }
 
 mm_write_buffer_io_c::~mm_write_buffer_io_c() {
-  close_write_buffer_io();
+  try {
+    close_write_buffer_io();
+  } catch (...) {
+  }
 }
 
 mm_io_cptr
@@ -143,9 +146,9 @@ mm_write_buffer_io_c::flush_buffer() {
   if (!p->fill)
     return;
 
-  size_t written = mm_proxy_io_c::_write(p->buffer, p->fill);
   size_t fill    = p->fill;
-  p->fill         = 0;
+  p->fill        = 0;
+  size_t written = mm_proxy_io_c::_write(p->buffer, fill);
 
   mxdebug_if(s_debug_write, fmt::format("flush_buffer() at {0} for {1} written {2}\n", mm_proxy_io_c::getFilePointer() - written, fill, written));
 

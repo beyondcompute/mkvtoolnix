@@ -190,7 +190,9 @@ extract_cuesheet(kax_analyzer_c &analyzer,
         all_chapters.PushElement(*edition_entry);
   }
 
-  write_cuesheet(analyzer.get_file().get_file_name(), all_chapters, *all_tags, -1, *open_output_file(options.m_output_file_name));
+  auto output = open_output_file(options.m_output_file_name);
+  write_cuesheet(analyzer.get_file().get_file_name(), all_chapters, *all_tags, -1, *output);
+  output->flush();
 
   while (all_chapters.ListSize() > 0)
     all_chapters.Remove(0);

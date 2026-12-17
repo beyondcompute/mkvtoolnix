@@ -47,5 +47,7 @@ extract_chapters(kax_analyzer_c &analyzer,
   else
     mtx::chapters::write_simple(*chapters, *output, options.m_simple_chapter_language);
 
+  output->flush();
+
   return true;
 }

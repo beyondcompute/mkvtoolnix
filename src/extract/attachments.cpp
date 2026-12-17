@@ -115,6 +115,7 @@ handle_attachments(libmatroska::KaxAttachments *atts,
     try {
       mm_file_io_c out(track.out_name, libebml::MODE_CREATE);
       out.write(attachment.fdata->GetBuffer(), attachment.fdata->GetSize());
+      out.flush();
     } catch (mtx::mm_io::exception &ex) {
       mxerror(fmt::format(FY("The file '{0}' could not be opened for writing: {1}.\n"), track.out_name, ex));
     }

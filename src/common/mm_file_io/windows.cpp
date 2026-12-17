@@ -79,6 +79,10 @@ mm_file_io_private_c::mm_file_io_private_c(std::string const &p_file_name,
 }
 
 void
+mm_file_io_c::flush() {
+}
+
+void
 mm_file_io_c::close() {
   auto p = p_func();
 
