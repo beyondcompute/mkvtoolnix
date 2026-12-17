@@ -295,7 +295,7 @@ try:
         assert path.read_bytes().startswith(bytes.fromhex("1a45dfa3")), f"{path.name} is not Matroska"
     qt_rel_info = json.loads(subprocess.check_output([mkvmerge, "-J", str(qt_rel_out)], text=True))
     qt_rel_ch = [t["properties"]["audio_channels"] for t in qt_rel_info["tracks"]]
-    assert qt_rel_ch == [1, 2], f"Qt resolved wrong symlink/leading-space target: {qt_rel_ch!r}"
+    assert qt_rel_ch == [2, 1], f"Qt resolved wrong symlink/leading-space target or order (expected [2, 1]; 6ch is the decoy): {qt_rel_ch!r}"
     assert not short_out.exists(), "Qt recovered a short input without foreground consent"
     short_errors = json.loads(short_job.read_text())["errors"]
     assert any("shorter" in message or "incomplete" in message.lower() for message in short_errors), short_errors
