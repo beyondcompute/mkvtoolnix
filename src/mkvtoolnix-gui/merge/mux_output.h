@@ -4,8 +4,11 @@
 #include <memory>
 
 #include <QDir>
+#include <QList>
 #include <QTemporaryDir>
 #include <QVariant>
+
+#include "mkvtoolnix-core/track_binding.h"
 
 namespace mtx::gui::Merge {
 
@@ -15,7 +18,8 @@ class MuxConfig;
 // the same checks when publishing the actual output names chosen by mkvmerge.
 class MuxOutput {
 public:
-  QString prepare(MuxConfig const &config, QStringList &options, QString const &workingDirectory = {});
+  QString prepare(MuxConfig const &config, QStringList &options, QString const &workingDirectory = {},
+                  QList<Core::TrackedMatroskaSource> const *preVerifiedSources = nullptr);
   static QString checkExistingDestinations(MuxConfig const &config, QStringList const &options,
                                            bool overwrite, QVariantList const &approvedFiles,
                                            QString const &workingDirectory = {});
@@ -26,6 +30,7 @@ private:
   QDir m_parent;
   std::unique_ptr<QTemporaryDir> m_stage;
   QStringList m_inputs;
+  QList<Core::TrackedMatroskaSource> m_matroskaSources;
 };
 
 struct ResolvedPath {

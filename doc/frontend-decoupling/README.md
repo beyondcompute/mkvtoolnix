@@ -43,10 +43,10 @@ which are captured against real GUI runs; see
 [establishing a known-good reference](learnings.md#3-establish-a-known-good-reference-early).
 
 Share rules when two entry points must enforce the same invariant. Because the
-Qt GUI can run jobs queued by the core, both share output staging and overwrite
-checks. Keep frontend presentation choices — such as how warnings are shown or
-which row has focus — on the frontend side. See
-[overwriting decisions](decisions.md#overwriting).
+Qt GUI can run jobs queued by the core, both share output staging, overwrite
+checks, and Matroska track-binding verification. Keep frontend presentation
+choices — such as how warnings are shown or which row has focus — on the
+frontend side. See [overwriting decisions](decisions.md#overwriting).
 
 ## Further extraction
 

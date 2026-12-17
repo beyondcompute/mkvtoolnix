@@ -29,6 +29,7 @@
 #include <functional>
 #include <QVariant>
 
+#include "mkvtoolnix-core/track_binding.h"
 #include "mkvtoolnix-gui/merge/mux_config.h"
 
 namespace mtx::gui::Core {
@@ -79,6 +80,7 @@ MuxInputCheck inspectMuxInputs(Merge::MuxConfig const &config);
 // progress and output through the callbacks as it goes.
 MuxOutcome runMux(Merge::MuxConfig const &config, MuxCallbacks const &callbacks = {}, bool overwrite = false,
                   QVariantList const &approvedFiles = {}, bool allowIncomplete = false,
-                  QString const &workingDirectory = {});
+                  QString const &workingDirectory = {},
+                  QList<TrackedMatroskaSource> const *preVerifiedSources = nullptr);
 
 }

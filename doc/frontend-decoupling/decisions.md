@@ -367,7 +367,13 @@ Every path-writing operation (`merge.save`, `merge.run`, `merge.extract`, and th
 
 ## Matroska track-binding verification and explicit `TrackSelector`
 
-Every use of a previously identified Matroska track — `merge.verifyTrack`, `merge.run` upfront and pre-publish on in-flight file changes, queued execution in `runMux`, `merge.installEncodedTrack`, and `merge.extract` — verifies that the physical container entry at `track_id` still matches the expected `TrackType`, `CodecID`, and `TrackUID` via [`verifyMatroskaTrackBinding`](../../src/mkvtoolnix-core/track_binding.h). `mkvtui` invokes `merge.verifyTrack` before both `encode.source` and `encode.run` (treating `-32601` gracefully for older cores), while [`TrackSelector`](../../encode-protocol/src/lib.rs) replaces positional parameter precedence with an explicit enum matched exhaustively in `mtx-encode`.
+Every use of a previously identified Matroska track — `merge.verifyTrack`, `merge.run` upfront and pre-publish on in-flight file changes, queued execution in both `mkvtoolnix-core` (`runMux`) and this fork's Qt `MuxJob` (sharing snapshot capture and pre-publish re-verification via [`Merge::MuxOutput`](../../src/mkvtoolnix-gui/merge/mux_output.h)), `merge.installEncodedTrack`, and `merge.extract` — verifies that the physical container entry at `track_id` still matches the expected `TrackType`, `CodecID`, and `TrackUID` via [`verifyMatroskaTrackBinding`](../../src/mkvtoolnix-core/track_binding.h) (`Rpc::Run` passes its verified snapshot to `runMux` so unchanged sources only parse `KaxTracks` once). Separately installed upstream Qt GUI binaries remain format-compatible with queued jobs but cannot enforce fork-added execution checks.
+
+`TrackUID` verification distinguishes saved identity from legacy projects lacking UID metadata:
+- Saved `uid != 0` with an equal current `TrackUID` proceeds; any different or absent/zero current `TrackUID` (such as an EBML-voided `TrackUID`) fails and asks for fresh identification.
+- Legacy saved `uid == 0` retains `track_id`, `TrackType`, and `CodecID` checks (and `TrackNumber` fallback when reading tags), though `TrackUID` identifies a track rather than certifying file bytes against same-extent in-place edits.
+
+`mkvtui` invokes `merge.verifyTrack` before both `encode.source` and `encode.run` (treating `-32601` gracefully for older cores), while [`TrackSelector`](../../encode-protocol/src/lib.rs) replaces positional parameter precedence with an explicit enum matched exhaustively in `mtx-encode`.
 
 ## Freezing queued job paths
 

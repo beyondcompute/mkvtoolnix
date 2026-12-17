@@ -27,6 +27,16 @@ namespace mtx::gui::Merge {
 
 namespace {
 
+bool
+extentChanged(Core::FileExtent const &before,
+              Core::FileExtent const &after) {
+  return (before.exists != after.exists)
+      || (before.onDisk != after.onDisk)
+      || (before.allocated != after.allocated)
+      || (before.modified != after.modified)
+      || (before.declared != after.declared);
+}
+
 std::optional<std::size_t>
 testFaultIndex(char const *name) {
   if (!qEnvironmentVariableIsSet("MTXCORE_TEST_MODE"))
@@ -450,6 +460,21 @@ bool
 MuxOutput::publish(bool overwrite,
                    QVariantList const &approvedFiles,
                    std::function<void(QString const &, bool)> const &report) const {
+  if (!m_matroskaSources.isEmpty()) {
+    QList<Core::ExpectedMatroskaSource> changedSources;
+    for (auto const &tracked : m_matroskaSources) {
+      if (extentChanged(tracked.extent, Core::measureExtent(tracked.source.path)))
+        changedSources << tracked.source;
+    }
+    if (!changedSources.isEmpty()) {
+      QString bindingError;
+      if (!Core::verifyMatroskaSources(changedSources, bindingError)) {
+        report(bindingError, false);
+        return false;
+      }
+    }
+  }
+
   QDir working{m_stage->path()};
   QList<PromotedOutput> outputs;
   auto transaction = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -601,7 +626,9 @@ MuxOutput::checkExistingDestinations(MuxConfig const &config,
 QString
 MuxOutput::prepare(MuxConfig const &config,
                    QStringList &options,
-                   QString const &workingDirectory) {
+                   QString const &workingDirectory,
+                   QList<Core::TrackedMatroskaSource> const *preVerifiedSources) {
+  m_matroskaSources.clear();
   auto const resolved = resolvePathParts(config.m_destination, workingDirectory);
   m_parent = QDir{resolved.parentPath};
 
@@ -641,6 +668,23 @@ MuxOutput::prepare(MuxConfig const &config,
         opt == Q("--output") || opt.startsWith(Q("--output=")) ||
         opt.startsWith(QLatin1Char{'@'}))
       return QY("The multiplexing destination cannot be overridden in additional options.");
+  }
+
+  QString bindingError;
+  if (preVerifiedSources) {
+    m_matroskaSources = *preVerifiedSources;
+    QList<Core::ExpectedMatroskaSource> changedSources;
+    for (auto &tracked : m_matroskaSources) {
+      auto current = Core::measureExtent(tracked.source.path);
+      if (extentChanged(tracked.extent, current)) {
+        tracked.extent = current;
+        changedSources << tracked.source;
+      }
+    }
+    if (!changedSources.isEmpty() && !Core::verifyMatroskaSources(changedSources, bindingError))
+      return bindingError;
+  } else if (!Core::captureAndVerifyMatroskaConfigBindings(config, workingDirectory, m_matroskaSources, bindingError)) {
+    return bindingError;
   }
 
   m_stage = std::make_unique<QTemporaryDir>(m_parent.filePath(Q(".mkvtoolnix-core-XXXXXX")));

@@ -2679,8 +2679,9 @@ Server::dispatch(Rpc::Request const &request) {
     if (!allowIncomplete && !inputCheck.incompleteMessage.isEmpty())
       return DispatchResult::error(RpcError::IncompleteInput, inputCheck.incompleteMessage);
 
+    auto verifiedMatroskaSources = std::make_shared<QList<TrackedMatroskaSource>>();
     QString bindingError;
-    if (!verifyMatroskaConfigBindings(*m_session.config, {}, bindingError))
+    if (!captureAndVerifyMatroskaConfigBindings(*m_session.config, {}, *verifiedMatroskaSources, bindingError))
       return DispatchResult::error(RpcError::InvalidParams, bindingError);
 
     // Started rather than performed. A mux is minutes; a reply that took
@@ -2701,7 +2702,7 @@ Server::dispatch(Rpc::Request const &request) {
                                      ? Q("a subtitle extraction is already running")
                                      : Q("a mux is already running"));
 
-    launchWorker(m_session, [this, config, overwrite, allowIncomplete]() {
+    launchWorker(m_session, [this, config, overwrite, allowIncomplete, verifiedMatroskaSources]() {
       MuxCallbacks callbacks;
 
       // Progress and output stream out as notifications while the mux runs.
@@ -2725,7 +2726,7 @@ Server::dispatch(Rpc::Request const &request) {
       QJsonObject params;
 
       try {
-        auto outcome = runMux(*config, callbacks, overwrite, {}, allowIncomplete);
+        auto outcome = runMux(*config, callbacks, overwrite, {}, allowIncomplete, {}, verifiedMatroskaSources.get());
 
         params[Q("status")]   = outcome.describe();
         params[Q("exitCode")] = outcome.exitCode;

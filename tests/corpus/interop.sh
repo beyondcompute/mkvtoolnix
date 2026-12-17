@@ -28,8 +28,11 @@ trap 'rm -rf "$WORK"' EXIT
 
 python3 - "$WORK" "$CORE" "$GUI" "$HARNESS" "$MKVMERGE" "$MKVEXTRACT" <<'TEST_PY'
 import json
+import math
 import os
 from pathlib import Path
+import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -54,8 +57,8 @@ subtitle.write_text("1\n00:00:01,000 --> 00:00:04,000\nText\n\n")
 config = work / "project.mtxcfg"
 queue = state / "jobQueue"
 
-def call(*args, cwd=None):
-    result = subprocess.run([core, *args], env=env, cwd=cwd, text=True, capture_output=True, timeout=15)
+def call(*args, cwd=None, custom_env=None):
+    result = subprocess.run([core, *args], env=custom_env or env, cwd=cwd, text=True, capture_output=True, timeout=15)
     if result.returncode:
         raise RuntimeError(result.stderr)
     return result.stdout
@@ -63,14 +66,15 @@ def call(*args, cwd=None):
 call("build", config, wave_path, subtitle)
 project = json.loads(config.read_text())
 
-def enqueue(name, cfg=config, base_project=None, cfg_data=None, cwd=None, **settings):
+def enqueue(name, cfg=config, base_project=None, cfg_data=None, cwd=None, custom_env=None, target_queue=queue, **settings):
     base = cfg_data or project
     destination = (cwd or work) / (name + ".mkv")
     global_settings = dict(base["global"], destination=str(destination), **settings)
     cfg.write_text(json.dumps({**base, "global": global_settings}))
-    before = set(queue.glob("*.mtxcfg"))
-    call("queue-add", cfg, "start", cwd=cwd)
-    job, = set(queue.glob("*.mtxcfg")) - before
+    target_queue.mkdir(parents=True, exist_ok=True)
+    before = set(target_queue.glob("*.mtxcfg"))
+    call("queue-add", cfg, "start", cwd=cwd, custom_env=custom_env)
+    job, = set(target_queue.glob("*.mtxcfg")) - before
     return job, destination
 
 def update_job(path, **changes):
@@ -184,6 +188,90 @@ call("build", qt_rel_cfg, "link_qt/../tone_qt.mka", " leading_qt.mka", cwd=dir_a
 qt_rel_proj = json.loads(qt_rel_cfg.read_text())
 qt_rel_job, qt_rel_out = enqueue("qt-rel-sym", cfg=qt_rel_cfg, cfg_data=qt_rel_proj, cwd=dir_a)
 
+# TrackUID mismatch after enqueueing must fail in both headless core queue-run and fork Qt GUI.
+def write_sine_wav(path, freq_hz, rate=48_000, frames=48_000):
+    pcm = struct.pack(f"<{frames}h", *(round(math.sin(2.0 * math.pi * freq_hz * i / rate) * 16_000) for i in range(frames)))
+    with wave.open(str(path), "wb") as audio:
+        audio.setparams((1, 2, rate, 0, "NONE", "uncompressed"))
+        audio.writeframes(pcm)
+    return pcm
+
+def verify_440hz_wav(wav_path, expected_pcm, label):
+    with wave.open(str(wav_path), "rb") as audio:
+        assert audio.getnchannels() == 1 and audio.getsampwidth() == 2 and audio.getframerate() == 48_000, label
+        nframes = audio.getnframes()
+        assert nframes == 48_000, f"{label}: expected 48,000 samples, got {nframes}"
+        pcm = audio.readframes(nframes)
+    assert pcm == expected_pcm, f"{label}: PCM payload mismatch"
+    samples = struct.unpack(f"<{nframes}h", pcm)
+    def energy(freq_hz):
+        omega = 2.0 * math.pi * freq_hz / 48_000.0
+        cos_sum = sum(s * math.cos(omega * i) for i, s in enumerate(samples))
+        sin_sum = sum(s * math.sin(omega * i) for i, s in enumerate(samples))
+        return math.hypot(cos_sum, sin_sum)
+    e440 = energy(440.0)
+    e880 = energy(880.0)
+    assert e440 > e880 * 10.0, f"{label}: expected 440 Hz ({e440}) > 10x 880 Hz ({e880})"
+
+tone_440_wav = work / "eng_440.wav"
+tone_880_wav = work / "jpn_880.wav"
+pcm_440 = write_sine_wav(tone_440_wav, 440.0)
+write_sine_wav(tone_880_wav, 880.0)
+
+eng_jpn_src = work / "eng_jpn_src.mkv"
+eng_jpn_reordered = work / "eng_jpn_reordered.mkv"
+eng_jpn_control = work / "eng_jpn_control.mkv"
+subprocess.check_call([mkvmerge, "-q", "-o", str(eng_jpn_src),
+                       "--language", "0:eng", str(tone_440_wav),
+                       "--language", "0:jpn", str(tone_880_wav)])
+subprocess.check_call([mkvmerge, "-q", "-o", str(eng_jpn_reordered), "--track-order", "0:1,0:0", str(eng_jpn_src)])
+orig_uids = [t["properties"]["uid"] for t in json.loads(subprocess.check_output([mkvmerge, "-J", str(eng_jpn_src)], text=True))["tracks"]]
+reordered_uids = [t["properties"]["uid"] for t in json.loads(subprocess.check_output([mkvmerge, "-J", str(eng_jpn_reordered)], text=True))["tracks"]]
+assert reordered_uids == [orig_uids[1], orig_uids[0]], f"UIDs did not follow reordered tracks: {orig_uids!r} vs {reordered_uids!r}"
+shutil.copyfile(eng_jpn_src, eng_jpn_control)
+
+swap_cfg = work / "swap_eng.mtxcfg"
+control_cfg = work / "control_eng.mtxcfg"
+call("build", swap_cfg, eng_jpn_src)
+assert call("muxthis", swap_cfg, swap_cfg, "1", "no").strip() == "applied no"
+swap_proj = json.loads(swap_cfg.read_text())
+call("build", control_cfg, eng_jpn_control)
+assert call("muxthis", control_cfg, control_cfg, "1", "no").strip() == "applied no"
+control_proj = json.loads(control_cfg.read_text())
+
+core_state = work / "core_state"
+core_state.mkdir()
+core_queue = core_state / "jobQueue"
+core_env = dict(env, MKVTOOLNIX_GUI_STATE_DIR=str(core_state))
+
+core_swap_absent, core_swap_absent_out = enqueue("core-swap-absent", cfg=swap_cfg, cfg_data=swap_proj, custom_env=core_env, target_queue=core_queue)
+core_swap_approved, core_swap_approved_out = enqueue("core-swap-approved", cfg=swap_cfg, cfg_data=swap_proj, custom_env=core_env, target_queue=core_queue)
+core_control, core_control_out = enqueue("core-control", cfg=control_cfg, cfg_data=control_proj, custom_env=core_env, target_queue=core_queue)
+
+qt_swap_absent, qt_swap_absent_out = enqueue("qt-swap-absent", cfg=swap_cfg, cfg_data=swap_proj)
+qt_swap_approved, qt_swap_approved_out = enqueue("qt-swap-approved", cfg=swap_cfg, cfg_data=swap_proj)
+qt_control, qt_control_out = enqueue("qt-control", cfg=control_cfg, cfg_data=control_proj)
+
+for approved_job, approved_dest in ((core_swap_approved, core_swap_approved_out), (qt_swap_approved, qt_swap_approved_out)):
+    approved_dest.write_bytes(sentinel)
+    approve(approved_job, approved_dest)
+
+shutil.copyfile(eng_jpn_reordered, eng_jpn_src)
+
+core_run = subprocess.run([core, "queue-run", str(swap_cfg)], env=core_env, text=True, capture_output=True, timeout=30)
+assert core_run.returncode == 1, f"expected core queue-run failure exit 1, got {core_run.returncode}: {core_run.stdout}\n{core_run.stderr}"
+for swapped_job in (core_swap_absent, core_swap_approved):
+    saved = json.loads(swapped_job.read_text())
+    assert saved["status"] == 5, f"expected core swapped job failure: {saved}"
+    assert any("UID mismatch" in msg for msg in saved["errors"]), saved["errors"]
+assert not core_swap_absent_out.exists(), "core swapped job created absent destination"
+assert core_swap_approved_out.read_bytes() == sentinel, "core swapped job overwrote approved destination"
+core_ctrl_saved = json.loads(core_control.read_text())
+assert core_ctrl_saved["status"] == 3, f"expected core control job ok: {core_ctrl_saved}"
+core_ctrl_wav = work / "core_control_extracted.wav"
+subprocess.check_call([mkvextract, "-q", str(core_control_out), "tracks", f"0:{core_ctrl_wav}"])
+verify_440hz_wav(core_ctrl_wav, pcm_440, "core queued control")
+
 print("  handing core jobs to the Qt GUI")
 gui_log = work / "gui.log"
 with gui_log.open("w") as log:
@@ -191,7 +279,8 @@ with gui_log.open("w") as log:
 try:
     expected = {ordinary: 3, blocked: 5, approved: 3, replaced: 5, canonical: 3, actual_path: 3,
                 interrupted: 6, split: 5, renamed_completed: 3,
-                short_job: 5, completed_job: 3, wd_job: 3, qt_rel_job: 3}
+                short_job: 5, completed_job: 3, wd_job: 3, qt_rel_job: 3,
+                qt_swap_absent: 5, qt_swap_approved: 5, qt_control: 3}
     for _ in range(150):
         if all(json.loads(job.read_text())["status"] == status for job, status in expected.items()):
             break
@@ -228,8 +317,16 @@ try:
     assert not (work / "split-3.mkv").exists(), "Qt published part of a blocked split mux"
     split_errors = json.loads(split.read_text())["errors"]
     assert any(split_collision.name in message for message in split_errors), split_errors
+    for qt_swapped_job in (qt_swap_absent, qt_swap_approved):
+        qt_swapped_errors = json.loads(qt_swapped_job.read_text())["errors"]
+        assert any("UID mismatch" in message for message in qt_swapped_errors), qt_swapped_errors
+    assert not qt_swap_absent_out.exists(), "Qt swapped job created absent destination"
+    assert qt_swap_approved_out.read_bytes() == sentinel, "Qt swapped job overwrote approved destination"
+    qt_ctrl_wav = work / "qt_control_extracted.wav"
+    subprocess.check_call([mkvextract, "-q", str(qt_control_out), "tracks", f"0:{qt_ctrl_wav}"])
+    verify_440hz_wav(qt_ctrl_wav, pcm_440, "Qt queued control")
     statuses = sorted(line.split()[1] for line in call("queue-list", config).splitlines())
-    assert statuses == ["aborted", "failed", "failed", "failed", "failed", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok"], statuses
+    assert statuses == ["aborted", "failed", "failed", "failed", "failed", "failed", "failed", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok"], statuses
     print("interop: both front ends agree on results and keep unapproved files intact")
 finally:
     if process.poll() is None:

@@ -54,7 +54,7 @@ CFFIXED_USER_HOME="$qt_test_home" ruby tests/corpus/rpc.rb
 | Qt model differential | Whether mirrored tree operations match real Qt item models; use the [manual GUI check](../../tests/corpus/GUI-CHECK.md) for rules above the models, such as automatic destination naming |
 | Identification and real-core RPC | Whether real media and the public RPC surface produce the expected state, replies, EOF orphan cleanup, and atomic save failure recovery |
 | Rust client, PTY & 3-way fault suites | Cross-process RPC/encoder integration, full encodes, 3-way `Stage`+core+sidecar fault injection, and real PTY raw/cooked, Ctrl+C/signal/`SIGKILL`, delayed SSH/grace OSC 11, and `$EDITOR` behavior |
-| Qt job handoff | Whether the GUI can execute a job written by the core and honor its output protections |
+| Qt job handoff | Whether the GUI can execute a job written by the core and honor its output and track-binding protections |
 | Scan lifecycle schedule replays | Deterministic `MTXCORE_TEST_SCAN_PAUSE` schedule replays and rapid measure churn against the C++ core (and under TSan) |
 | Stateful fuzzers & stress suites | Randomized core RPC + `mkvmerge` invariants, lockstep Qt model parity, TUI `Stage` render/input/hit-geometry invariants, parser/framing/ffmpeg properties, and `merge.measure` + `mtx-encode` worker lifecycle concurrency |
 

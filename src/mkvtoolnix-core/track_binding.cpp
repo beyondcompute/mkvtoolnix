@@ -10,7 +10,6 @@
 #include "common/ebml.h"
 #include "common/kax_analyzer.h"
 #include "common/qt.h"
-#include "mkvtoolnix-core/subtitle_extractor.h"
 #include "mkvtoolnix-core/track_binding.h"
 #include "mkvtoolnix-gui/merge/mux_config.h"
 #include "mkvtoolnix-gui/merge/mux_output.h"
@@ -100,7 +99,7 @@ verifyAgainstEntries(QString const &fileName,
                      QString const &expectedCodecId,
                      uint64_t expectedUid,
                      QString &error,
-                     QString const &expectedSubtitleExtension) {
+                     QString *actualCodecId = nullptr) {
   if (trackId < 0) {
     error = Q("Invalid %1 track ID %2.").arg(trackTypeLabel(expectedType)).arg(trackId);
     return false;
@@ -125,15 +124,6 @@ verifyAgainstEntries(QString const &fileName,
     return false;
   }
 
-  if (!expectedSubtitleExtension.isEmpty()) {
-    auto const actualExt = subtitleExtensionFor({}, actual.codecId);
-    if (!actualExt || (actualExt->compare(expectedSubtitleExtension, Qt::CaseInsensitive) != 0)) {
-      error = Q("Track ID %1 in %2 no longer matches the expected subtitle codec (%3); reopen the file to refresh its tracks.")
-                .arg(trackId).arg(fileName, expectedSubtitleExtension);
-      return false;
-    }
-  }
-
   if (expectedUid != 0) {
     if (actual.uid == 0) {
       error = Q("Track ID %1 in %2 no longer has a track UID; reopen the file to refresh its tracks.").arg(trackId).arg(fileName);
@@ -145,10 +135,104 @@ verifyAgainstEntries(QString const &fileName,
     }
   }
 
+  if (actualCodecId)
+    *actualCodecId = actual.codecId;
+
   return true;
 }
 
 } // namespace
+
+QList<ExpectedMatroskaSource>
+collectMatroskaConfigBindings(Merge::MuxConfig const &config,
+                              QString const &workingDirectory) {
+  QList<ExpectedMatroskaSource> sources;
+  QHash<QString, qsizetype> indexByPath;
+
+  auto appendFile = [&](Merge::SourceFile const &file) {
+    if (file.m_type != mtx::file_type_e::matroska)
+      return;
+
+    QList<ExpectedMatroskaTrack> expectedTracks;
+    for (auto const &track : file.m_tracks) {
+      if (!track->isRegular() || !track->m_muxThis)
+        continue;
+      expectedTracks << ExpectedMatroskaTrack{
+        track->m_id,
+        track->m_type,
+        track->m_properties.value(Q("codec_id")).toString(),
+        track->m_properties.value(Q("uid")).toULongLong(),
+      };
+    }
+
+    if (expectedTracks.isEmpty())
+      return;
+
+    auto const resolved = Merge::resolvePathPreservingLeaf(file.m_fileName, workingDirectory);
+    if (auto it = indexByPath.constFind(resolved); it != indexByPath.cend()) {
+      sources[*it].tracks += expectedTracks;
+      return;
+    }
+
+    indexByPath.insert(resolved, sources.size());
+    sources << ExpectedMatroskaSource{resolved, std::move(expectedTracks)};
+  };
+
+  for (auto const &file : config.m_files) {
+    appendFile(*file);
+    for (auto const &appended : file->m_appendedFiles)
+      appendFile(*appended);
+  }
+
+  return sources;
+}
+
+bool
+verifyMatroskaSources(QList<ExpectedMatroskaSource> const &sources,
+                      QString &error) {
+  for (auto const &source : sources) {
+    QList<InspectedTrack> entries;
+    if (!readMatroskaTracks(source.path, entries, error))
+      return false;
+
+    for (auto const &track : source.tracks) {
+      if (!verifyAgainstEntries(source.path,
+                                entries,
+                                track.trackId,
+                                track.type,
+                                track.codecId,
+                                track.uid,
+                                error))
+        return false;
+    }
+  }
+
+  return true;
+}
+
+bool
+captureAndVerifyMatroskaConfigBindings(Merge::MuxConfig const &config,
+                                       QString const &workingDirectory,
+                                       QList<TrackedMatroskaSource> &captured,
+                                       QString &error) {
+  captured.clear();
+  auto sources = collectMatroskaConfigBindings(config, workingDirectory);
+  if (sources.isEmpty())
+    return true;
+
+  QList<TrackedMatroskaSource> next;
+  next.reserve(sources.size());
+  // Measure extents before reading KaxTracks so a concurrent replacement between
+  // measurement and verification is seen as an extent change before publication.
+  for (auto const &source : sources)
+    next << TrackedMatroskaSource{source, measureExtent(source.path)};
+
+  if (!verifyMatroskaSources(sources, error))
+    return false;
+
+  captured = std::move(next);
+  return true;
+}
 
 bool
 verifyMatroskaTrackBinding(QString const &fileName,
@@ -157,7 +241,7 @@ verifyMatroskaTrackBinding(QString const &fileName,
                            QString const &expectedCodecId,
                            uint64_t expectedUid,
                            QString &error,
-                           QString const &expectedSubtitleExtension) {
+                           QString *actualCodecId) {
   if (trackId < 0) {
     error = Q("Invalid %1 track ID %2.").arg(trackTypeLabel(expectedType)).arg(trackId);
     return false;
@@ -174,60 +258,14 @@ verifyMatroskaTrackBinding(QString const &fileName,
                               expectedCodecId,
                               expectedUid,
                               error,
-                              expectedSubtitleExtension);
+                              actualCodecId);
 }
 
 bool
 verifyMatroskaConfigBindings(Merge::MuxConfig const &config,
                              QString const &workingDirectory,
                              QString &error) {
-  QHash<QString, QList<InspectedTrack>> cache;
-
-  auto checkFile = [&](Merge::SourceFile const &file) -> bool {
-    if (file.m_type != mtx::file_type_e::matroska)
-      return true;
-
-    auto const hasActiveRegular = std::any_of(file.m_tracks.cbegin(), file.m_tracks.cend(),
-                                              [](auto const &track) { return track->isRegular() && track->m_muxThis; });
-    if (!hasActiveRegular)
-      return true;
-
-    auto const resolved = Merge::resolvePathPreservingLeaf(file.m_fileName, workingDirectory);
-    if (!cache.contains(resolved)) {
-      QList<InspectedTrack> entries;
-      if (!readMatroskaTracks(resolved, entries, error))
-        return false;
-      cache.insert(resolved, std::move(entries));
-    }
-
-    auto const &entries = cache.value(resolved);
-    for (auto const &track : file.m_tracks) {
-      if (!track->isRegular() || !track->m_muxThis)
-        continue;
-      if (!verifyAgainstEntries(resolved,
-                                entries,
-                                track->m_id,
-                                track->m_type,
-                                track->m_properties.value(Q("codec_id")).toString(),
-                                track->m_properties.value(Q("uid")).toULongLong(),
-                                error,
-                                {}))
-        return false;
-    }
-
-    return true;
-  };
-
-  for (auto const &file : config.m_files) {
-    if (!checkFile(*file))
-      return false;
-    for (auto const &appended : file->m_appendedFiles) {
-      if (!checkFile(*appended))
-        return false;
-    }
-  }
-
-  return true;
+  return verifyMatroskaSources(collectMatroskaConfigBindings(config, workingDirectory), error);
 }
 
 }

@@ -348,13 +348,26 @@ verifyMatroskaSubtitleTrack(QString const &fileName,
                             uint64_t expectedUid,
                             QString const &expectedExtension,
                             QString &error) {
-  return verifyMatroskaTrackBinding(fileName,
-                                    trackId,
-                                    Merge::TrackType::Subtitles,
-                                    {},
-                                    expectedUid,
-                                    error,
-                                    expectedExtension);
+  QString actualCodecId;
+  if (!verifyMatroskaTrackBinding(fileName,
+                                  trackId,
+                                  Merge::TrackType::Subtitles,
+                                  {},
+                                  expectedUid,
+                                  error,
+                                  &actualCodecId))
+    return false;
+
+  if (!expectedExtension.isEmpty()) {
+    auto const actualExt = subtitleExtensionFor({}, actualCodecId);
+    if (!actualExt || (actualExt->compare(expectedExtension, Qt::CaseInsensitive) != 0)) {
+      error = Q("Track ID %1 in %2 no longer matches the expected subtitle codec (%3); reopen the file to refresh its tracks.")
+                .arg(trackId).arg(fileName, expectedExtension);
+      return false;
+    }
+  }
+
+  return true;
 }
 
 } // namespace
