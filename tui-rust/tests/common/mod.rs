@@ -74,6 +74,10 @@ pub fn mkvmerge_binary() -> Option<PathBuf> {
     resolve_binary("MKVMERGE_BIN", "src/mkvmerge", "mkvmerge")
 }
 
+pub fn mkvextract_binary() -> Option<PathBuf> {
+    resolve_binary("MKVEXTRACT_BIN", "src/mkvextract", "mkvextract")
+}
+
 pub fn encode_binary() -> Option<PathBuf> {
     if let Some(overridden) = std::env::var_os("MTX_ENCODE")
         && !overridden.is_empty()

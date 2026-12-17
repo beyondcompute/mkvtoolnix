@@ -2789,27 +2789,6 @@ fn core_stateful_invariant_fuzzer() {
     }
 }
 
-fn swap_mkvextract_binary() -> Option<PathBuf> {
-    if let Some(overridden) = std::env::var_os("MKVEXTRACT_BIN")
-        && !overridden.is_empty()
-    {
-        let p = PathBuf::from(overridden);
-        assert!(
-            p.is_file(),
-            "MKVEXTRACT_BIN points to missing mkvextract: {}",
-            p.display()
-        );
-        return Some(p);
-    }
-    let p = common::repo_root().join("src/mkvextract");
-    if p.is_file() {
-        Some(p)
-    } else {
-        common::skip_or_fail(&format!("mkvextract binary not found at {}", p.display()));
-        None
-    }
-}
-
 fn write_sine_wav_pcm(path: &Path, freq_hz: f64, frames: usize, sample_rate: u32) {
     let mut pcm = Vec::with_capacity(frames * 4);
     for i in 0..frames {
@@ -3559,7 +3538,7 @@ fn core_underlying_file_swap_fuzzer() {
     let Some(mkvmerge) = common::mkvmerge_binary() else {
         return;
     };
-    let Some(mkvextract) = swap_mkvextract_binary() else {
+    let Some(mkvextract) = common::mkvextract_binary() else {
         return;
     };
     let scratch = tempfile::tempdir().expect("swap fuzzer scratch");

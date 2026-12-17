@@ -809,8 +809,9 @@ sys.exit(3)
         sigint_ready.to_string_lossy(),
     );
     common::make_executable(&fake_editor, &editor_script);
+    let project = dir.path().join("Rich.mtxcfg");
 
-    {
+    let saved_tag_path = {
         let mut session = PtySession::spawn_tui(
             dir.path(),
             &core,
@@ -883,11 +884,85 @@ sys.exit(3)
         let kept = std::fs::read_to_string(&tag_path1).expect("first tag edit should survive");
         assert!(kept.contains("PTYTitle"), "canceled edit overwrote active tags file: {kept:?}");
 
+        // Save via the actual keymap. Quitting discards the editor's scratch directory.
+        session.write_bytes(b"s\r");
+        session.wait_until("saved project", Duration::from_secs(5), |s| {
+            project.is_file() && s.plain_output().contains("saved")
+        });
+
         // (e) Clean quit.
         session.write_bytes(b"q");
         let status = session.wait_exit(Duration::from_secs(5));
         assert!(status.success(), "expected clean quit 0, got {status:?}");
         assert!(session.term_is_cooked());
+        tag_path1
+    };
+
+    assert!(
+        !saved_tag_path.exists(),
+        "editor tag scratch file survived clean quit: {}",
+        saved_tag_path.display()
+    );
+    let scratch_root = saved_tag_path
+        .parent()
+        .and_then(Path::parent)
+        .expect("editor scratch root");
+    assert!(
+        !scratch_root.exists(),
+        "editor scratch directory survived clean quit: {}",
+        scratch_root.display()
+    );
+
+    // A fresh process must be able to mux the edits using only the saved project
+    // and its persistent assets. Check the media after both processes exit.
+    if let Some(mkvextract) = common::mkvextract_binary() {
+        let output = dir.path().join("Rich.mka");
+        let mut session = PtySession::spawn_tui(
+            dir.path(),
+            &core,
+            &[project.to_str().unwrap()],
+            &[],
+        );
+        session.wait_until("reopened project rendered", Duration::from_secs(10), |s| {
+            let out = s.plain_output();
+            out.contains("Rich.mkv") && out.contains("PTY Edited Track")
+        });
+        session.write_bytes(b"m");
+        session.wait_until("mux after reopen", Duration::from_secs(10), |s| {
+            output.is_file() && s.plain_output().contains("muxing finished")
+        });
+        assert!(
+            !session.plain_output().to_ascii_lowercase().contains("warning"),
+            "unexpected warning in reopen mux:\n{}",
+            session.plain_output()
+        );
+        session.write_bytes(b"q");
+        assert!(session.wait_exit(Duration::from_secs(5)).success());
+        assert!(session.term_is_cooked());
+
+        let run_tool = |tool: &Path, args: &[&str]| {
+            let result = Command::new(tool).args(args).output().expect("inspect mux");
+            assert!(
+                result.status.success(),
+                "{} {:?} failed: {}{}",
+                tool.display(),
+                args,
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr),
+            );
+            String::from_utf8(result.stdout).expect("UTF-8 media metadata")
+        };
+        let out_str = output.to_str().unwrap();
+        let info: serde_json::Value =
+            serde_json::from_str(&run_tool(&mkvmerge, &["-J", out_str])).expect("identify");
+        assert_eq!(info["tracks"].as_array().map(Vec::len), Some(1));
+        assert_eq!(info["tracks"][0]["properties"]["track_name"], "PTY Edited Track");
+        let chapters = run_tool(&mkvextract, &[out_str, "chapters"]);
+        assert!(chapters.contains("<ChapterString>PTY Intro</ChapterString>"), "{chapters}");
+        assert!(!chapters.contains("<ChapterString>Intro</ChapterString>"), "{chapters}");
+        let tags = run_tool(&mkvextract, &[out_str, "tags"]);
+        assert!(tags.contains("<String>PTYTitle</String>"), "{tags}");
+        assert!(!tags.contains("FuzzTitle") && !tags.contains("CORRUPT_DO_NOT_USE"), "{tags}");
     }
 
     // (f) Missing $EDITOR binary reports clear error and reclaims terminal cleanly.
