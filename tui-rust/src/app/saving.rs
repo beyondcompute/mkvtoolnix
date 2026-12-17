@@ -150,19 +150,19 @@ impl Saving {
         {
             return None;
         }
-        let trimmed = self.name().trim();
+        let name = self.name();
         match &self.purpose {
             SavingPurpose::Destination => {
                 let abs_dir = crate::paths::absolutize(&self.listing_dir());
-                let candidate = std::path::Path::new(&abs_dir).join(trimmed);
+                let candidate = std::path::Path::new(&abs_dir).join(name);
                 (!candidate.is_dir() && std::fs::symlink_metadata(&candidate).is_ok()).then(|| {
-                    format!("{trimmed} exists — mux will ask before overwriting")
+                    format!("{name} exists — mux will ask before overwriting")
                 })
             }
             SavingPurpose::Extract {
                 kind: ExtractKind::Subtitle { extension },
                 ..
-            } => crate::paths::mismatched_subtitle_extension(trimmed, extension).map(|typed_ext| {
+            } => crate::paths::mismatched_subtitle_extension(name, extension).map(|typed_ext| {
                 let format = crate::paths::subtitle_format_label(extension);
                 format!("writes {format} as-is — .{typed_ext} will not convert it")
             }),
@@ -198,11 +198,11 @@ impl Saving {
     }
 
     pub fn can_save(&self) -> bool {
-        let trimmed = self.name().trim();
+        let name = self.name();
         self.directory_error.is_none()
-            && !trimmed.is_empty()
-            && !matches!(trimmed, "." | ".." | "~")
-            && !self.name().contains(std::path::is_separator)
+            && !name.trim().is_empty()
+            && !matches!(name, "." | ".." | "~")
+            && !name.contains(std::path::is_separator)
     }
 
     pub fn on_directory(&self) -> bool {
@@ -1306,7 +1306,7 @@ impl App {
 
             let directory = crate::paths::absolutize(&field.listing_dir());
             let raw_path = std::path::Path::new(&directory)
-                .join(field.name().trim())
+                .join(field.name())
                 .to_string_lossy()
                 .into_owned();
 
@@ -2366,6 +2366,107 @@ mod tests {
         app.act(Action::Extract);
         check_all_spots(&mut app, "extract-overridden-chapters");
         app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn file_dialogs_preserve_exact_filenames_with_leading_or_trailing_spaces() {
+        let at = scratch("leading-space-save");
+        let spaced_cfg = at.join(" job.mtxcfg");
+        let plain_cfg = at.join("job.mtxcfg");
+        std::fs::write(&spaced_cfg, "{\"spaced\":true}").expect("spaced cfg");
+        std::fs::write(&plain_cfg, "{\"plain\":true}").expect("plain cfg");
+
+        let mut app = App::starting_from(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": at.join("Film.mkv"), "container": "Matroska"}],
+                "tracks": [],
+                "global": {"destination": at.join("Film.mkv")}
+            }))
+            .expect("state"),
+            Some(crate::paths::with_separator(&at)),
+        );
+
+        // 1. Remembered project `" job.mtxcfg"` keeps its leading space and prompts for that exact file.
+        app.remember_project_path(spaced_cfg.to_string_lossy().into_owned());
+        app.act(Action::Save);
+        assert_eq!(app.saving().unwrap().name(), " job.mtxcfg");
+        assert!(app.saving().unwrap().can_save());
+
+        assert_eq!(app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE), None);
+        let question = app
+            .mode()
+            .confirming()
+            .expect("overwrite confirm")
+            .question()
+            .to_owned();
+        assert_eq!(question, " job.mtxcfg already exists — replace it?");
+        let req = app
+            .key_in_confirm(KeyCode::Char('y'), KeyModifiers::NONE)
+            .expect("save request");
+        assert_eq!(
+            req,
+            Request::SaveConfig {
+                path: crate::paths::absolutize(&spaced_cfg.to_string_lossy()),
+            }
+        );
+
+        // 2. Selecting `" job.mtxcfg"` from the file list preserves its exact name when both spellings exist.
+        app.clear_project_path();
+        app.act(Action::Save);
+        let row_idx = app
+            .saving()
+            .unwrap()
+            .matches()
+            .iter()
+            .position(|entry| entry.name == " job.mtxcfg")
+            .expect("spaced entry listed");
+        let list_target = usize::from(app.saving().unwrap().has_parent()) + row_idx;
+        assert!(app.point_in_saving(list_target));
+        assert_eq!(app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE), None);
+        assert_eq!(app.saving().unwrap().name(), " job.mtxcfg");
+        assert_eq!(app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE), None);
+        let selected_question = app
+            .mode()
+            .confirming()
+            .expect("selected overwrite confirm")
+            .question()
+            .to_owned();
+        assert_eq!(selected_question, " job.mtxcfg already exists — replace it?");
+        let selected_req = app
+            .key_in_confirm(KeyCode::Char('y'), KeyModifiers::NONE)
+            .expect("selected save request");
+        assert_eq!(
+            selected_req,
+            Request::SaveConfig {
+                path: crate::paths::absolutize(&spaced_cfg.to_string_lossy()),
+            }
+        );
+
+        // 3. Destination warning checks the exact spaced filename, and whitespace-only names are refused.
+        let clear_name = |app: &mut App| {
+            app.key_in_saving(KeyCode::End, KeyModifiers::NONE);
+            while !app.saving().unwrap().name().is_empty() {
+                app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
+            }
+        };
+        let spaced_mkv = at.join(" movie.mkv");
+        std::fs::write(&spaced_mkv, "mkv").expect("spaced mkv");
+        app.act(Action::EditDestination);
+        clear_name(&mut app);
+        typed_save(&mut app, " movie.mkv");
+        assert_eq!(app.saving().unwrap().name(), " movie.mkv");
+        assert_eq!(
+            app.saving().unwrap().warning().as_deref(),
+            Some(" movie.mkv exists — mux will ask before overwriting")
+        );
+        clear_name(&mut app);
+        typed_save(&mut app, "movie.mkv");
+        assert_eq!(app.saving().unwrap().warning(), None);
+        clear_name(&mut app);
+        typed_save(&mut app, "   ");
+        assert!(!app.saving().unwrap().can_save());
 
         let _ = std::fs::remove_dir_all(&at);
     }
