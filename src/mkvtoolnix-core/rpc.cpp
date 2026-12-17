@@ -895,9 +895,8 @@ committedEdit(Session const &session,
 
 bool
 continuesMove(UndoStack const &history,
-              bool continues,
               QString const &afterMove) {
-  return afterMove.isEmpty() ? continues : afterMove == history.checkpoint();
+  return !afterMove.isEmpty() && (afterMove == history.checkpoint());
 }
 
 DispatchResult
@@ -1900,11 +1899,7 @@ Server::dispatch(Rpc::Request const &request) {
                      computeDestination(*m_session.config, m_session.config->m_destination, false,
                                         DestinationEnv::defaults()));
 
-    // `continues` still, for a front-end that appends several files as one
-    // gesture. It is no longer what makes un-appending one step -- that has its
-    // own method now -- but a drag that drops four files is still one thing to
-    // take back.
-    m_session.recordUndo(Q("appending"), before, *m_session.config, command->continues);
+    m_session.recordUndo(Q("appending"), before, *m_session.config);
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session, true));
   }
@@ -2013,7 +2008,7 @@ Server::dispatch(Rpc::Request const &request) {
                       attachments.end());
 
     m_session.recordUndo(wanted.size() > 1 ? Q("removing attachments") : Q("removing an attachment"),
-                          before, *m_session.config, command->continues);
+                          before, *m_session.config);
     return DispatchResult::ok(stateObject(m_session));
   }
 
@@ -2216,8 +2211,7 @@ Server::dispatch(Rpc::Request const &request) {
     // destroyed -- and an undo puts back the file that was closed rather than a
     // fresh reading of the same path. Its id, its ticks and what a scan learned
     // about it all come back with it.
-    m_session.recordUndo(files.size() > 1 ? Q("closing files") : Q("closing a file"), before, *m_session.config,
-                          command->continues);
+    m_session.recordUndo(files.size() > 1 ? Q("closing files") : Q("closing a file"), before, *m_session.config);
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session, true));
   }
@@ -2329,8 +2323,7 @@ Server::dispatch(Rpc::Request const &request) {
     refreshDestination(*m_session.config);
 
     // Keep the derived destination in the same undo step as the selection.
-    m_session.recordUndo(tracks.size() > 1 ? Q("copying") : Q("copy"), before, *m_session.config,
-                          command->continues);
+    m_session.recordUndo(tracks.size() > 1 ? Q("copying") : Q("copy"), before, *m_session.config);
 
     // A later track can change an earlier one through a shared slot or an
     // append relationship. Report the final effective values in request order.
@@ -2416,7 +2409,7 @@ Server::dispatch(Rpc::Request const &request) {
     // reason every other property method has it: a saved document can contain
     // globals and track properties, and the front-end is the only thing that
     // knows those calls were one gesture.
-    m_session.recordUndo(Q("edit"), before, *m_session.config, command->continues);
+    m_session.recordUndo(Q("edit"), before, *m_session.config);
 
     result[Q("key")]   = key;
     // The stored value, which is not always the one sent: a language is
@@ -2528,7 +2521,7 @@ Server::dispatch(Rpc::Request const &request) {
     if (!outcome.error.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, outcome.error);
 
-    m_session.recordUndo(Q("edit"), before, *m_session.config, command->continues);
+    m_session.recordUndo(Q("edit"), before, *m_session.config);
     return trackEditsReply(m_session, outcome.outcomes);
   }
 
@@ -2639,9 +2632,9 @@ Server::dispatch(Rpc::Request const &request) {
       refreshDestination(*m_session.config);
 
     // A move destroys nothing, but it reorders the list a record holds, so it is
-    // recorded like any other edit -- and `continues` folds a drag into one step,
+    // recorded like any other edit -- and `afterMove` folds a drag into one step,
     // as it does for tracks.
-    auto continues = continuesMove(m_session.undo, command->continues, command->afterMove);
+    auto continues = continuesMove(m_session.undo, command->afterMove);
     auto moved = m_session.recordUndo(Q("moving a file"), before, *m_session.config, continues);
     m_session.refreshIds();
     return moveReply(m_session, moved);
@@ -2661,7 +2654,7 @@ Server::dispatch(Rpc::Request const &request) {
 
     auto before = Snapshot::of(*m_session.config);
     moveTracksUpOrDown(*m_session.config, tracks, command->direction == Rpc::Direction::Up);
-    auto continues = continuesMove(m_session.undo, command->continues, command->afterMove);
+    auto continues = continuesMove(m_session.undo, command->afterMove);
     auto moved = m_session.recordUndo(Q("reorder"), before, *m_session.config, continues);
 
     m_session.refreshIds();

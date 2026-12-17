@@ -181,19 +181,19 @@ and destination.
 | `merge.addFiles {paths, select?, attachments?}` | identifies and adds (`select` defaults to `true`), validating optional `attachments` and external chapter XML upfront in one undo step; returns state plus optional `notices` |
 | `merge.verifyTrack {track}` | verifies a regular Matroska track still matches its saved container binding (`track_id`, type, codec, UID) on disk; returns `{ok}` |
 | `merge.installEncodedTrack {track, path}` | validates a replacement file that is new to the project, installs it for a standalone audio track (refusing `short`/`sparse` sources), and returns `{track, state}` with the replacement’s ID |
-| `merge.appendFiles {paths?, files?, target, continues?}` | appends rather than muxing beside |
+| `merge.appendFiles {paths?, files?, target}` | appends rather than muxing beside |
 | `merge.unappendFiles {files}` | an appended file becomes one of its own |
 | `merge.chaptersOf {file}` | the chapters inside a source file, flattened |
 | `merge.viewAttachment {track, into}` | writes one attachment out; `{path, kind, bytes}` |
 | `merge.addAttachments {paths}` | attaches the paths as files in one undoable edit and returns the state |
-| `merge.removeAttachments {attachments, continues?}` | removes added file attachments in one undoable edit and returns the state |
+| `merge.removeAttachments {attachments}` | removes added file attachments in one undoable edit and returns the state |
 | `merge.coverArt` | `{images, slots}` for the current Matroska project |
 | `merge.previewCoverArt {choices}` | `{names, renames}` for the draft, without changing the project |
 | `merge.applyCoverArt {choices, preview}` | applies the reviewed draft as one undoable edit and returns the state |
 | `merge.editTags {track, into}` | writes one tags row out as XML, to be edited and handed back; `{path}` |
-| `merge.removeFiles {files, continues?}` | |
-| `merge.moveFiles {files, direction, continues?, afterMove?}` | one position per call, with `moved` and an optional `moveCheckpoint` beside the state fields |
-| `merge.moveTracks {tracks, direction, continues?, afterMove?}` | one position per call, with `moved` and an optional `moveCheckpoint` beside the state fields |
+| `merge.removeFiles {files}` | |
+| `merge.moveFiles {files, direction, afterMove?}` | one position per call, with `moved` and an optional `moveCheckpoint` beside the state fields |
+| `merge.moveTracks {tracks, direction, afterMove?}` | one position per call, with `moved` and an optional `moveCheckpoint` beside the state fields |
 | `merge.canDrop {tracks, target?}` | a query, so a frontend can refuse before trying |
 
 Cover slots are ordered poster, small poster, landscape, small landscape. The
@@ -211,9 +211,10 @@ name.
 For multi-step drag gestures, pass the `moveCheckpoint` returned by a
 successful move as `afterMove` on the next step to group the drag into one Undo
 entry. If another edit, Undo, or Redo occurs between steps, the next move
-starts a new Undo entry; blocked moves do not touch history. `continues` is
-retained for legacy clients when `afterMove` is omitted (the first call’s label
-wins).
+starts a new Undo entry; blocked moves do not touch history. Multi-track or
+multi-file changes use dedicated batch RPCs (`merge.editTracks`,
+`merge.replaceMetadata`, or array parameters) rather than a generic continuation
+flag.
 
 Adding and removing files are undoable: removed files are held in the Undo
 record with their original IDs, flags, and measured sizes, though they are not
@@ -291,10 +292,10 @@ so unsigned 64-bit UIDs cannot be rounded by Qt 6's `QJsonValue::fromVariant`
 | method | answers |
 |---|---|
 | `merge.replaceMetadata {track, path}` | atomically replaces that chapters/tags row (or edits/removes standalone `track: "chapters"` when `path` is empty); returns state |
-| `merge.setCopy {track?, tracks?, copy, continues?}` | `{applied, state}` with final effective values in request order, or one value for a single row |
-| `merge.setTrack {tracks, props, continues?}` | `{applied, skipped, state}` |
+| `merge.setCopy {track?, tracks?, copy}` | `{applied, state}` with final effective values in request order, or one value for a single row |
+| `merge.setTrack {tracks, props}` | `{applied, skipped, state}` |
 | `merge.editTracks {edits}` | applies a document of track edits as one undo step and returns `{applied, skipped, state}` |
-| `merge.set {key, value, continues?}` | one global, with `{key, value, state}` containing the stored value |
+| `merge.set {key, value}` | one global, with `{key, value, state}` containing the stored value |
 | `merge.trackSchema` | the 16 track properties, their kinds and what they apply to |
 | `merge.globalSchema` | the globals, their kinds, and their current values |
 

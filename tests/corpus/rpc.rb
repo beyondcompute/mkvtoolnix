@@ -1755,7 +1755,7 @@ scenario "each method reads the parameters it is documented to take" do |_c, _tm
     [method, source[from...to]]
   end
 
-  # What the documentation promises, from the tables: `merge.appendFiles {paths?, files?, target, continues?}`.
+  # What the documentation promises, from the tables: `merge.appendFiles {paths?, files?, target}`.
   # A trailing `?` marks one that is optional.
   doc_params = {}
   doc.lines.grep(/^\| `/).each do |row|
@@ -1977,13 +1977,13 @@ scenario "an edit can be taken back, and the ids survive it" do |c, tmp_dir|
   expect(state["tracks"].map { |t| t["id"] } == order, "and comes back in one step")
 
   # A drag is several calls and one gesture. It crosses one row at a time --
-  # that is what makes the row move under the pointer -- and only the front-end
-  # knows where it ends, so it says so and this folds them into one step.
+  # that is what makes the row move under the pointer -- and passing the
+  # returned `moveCheckpoint` as `afterMove` folds them into one step.
   order = c.result("merge.state")["tracks"].map { |t| t["id"] }
   moving = order[0]
 
-  c.result("merge.moveTracks", "tracks" => [ moving ], "direction" => "down")
-  c.result("merge.moveTracks", "tracks" => [ moving ], "direction" => "down", "continues" => true)
+  step1 = c.result("merge.moveTracks", "tracks" => [ moving ], "direction" => "down")
+  c.result("merge.moveTracks", "tracks" => [ moving ], "direction" => "down", "afterMove" => step1.fetch("moveCheckpoint"))
   after = c.result("merge.state")["tracks"].map { |t| t["id"] }
   expect(after != order, "two moves changed the order")
 
@@ -1993,8 +1993,8 @@ scenario "an edit can be taken back, and the ids survive it" do |c, tmp_dir|
   expect(state["tracks"].map { |t| t["id"] } == order, "and one undo takes back the whole gesture")
 
   # And a gesture that ends where it started is not an edit at all.
-  c.result("merge.moveTracks", "tracks" => [ moving ], "direction" => "down")
-  c.result("merge.moveTracks", "tracks" => [ moving ], "direction" => "up", "continues" => true)
+  step_back = c.result("merge.moveTracks", "tracks" => [ moving ], "direction" => "down")
+  c.result("merge.moveTracks", "tracks" => [ moving ], "direction" => "up", "afterMove" => step_back.fetch("moveCheckpoint"))
   expect(c.result("merge.state")["tracks"].map { |t| t["id"] } == order, "back where it started")
   expect(c.result("merge.state")["undo"]["label"] != "reorder",
          "so it is not on the stack, got #{c.result('merge.state')['undo']['label'].inspect}")
@@ -2265,33 +2265,33 @@ scenario "a global is undoable, and folds with the tick that goes with it" do |c
   c.result("merge.undo")
   expect(c.result("merge.state")["global"]["title"] == "", "undo did not take the title back")
 
-  # And the pair, which is two different calls and so has no label in common --
-  # the fold keeps the first one's.
-  c.result("merge.set", "key" => "chapters", "value" => edited)
-  c.result("merge.setCopy", "track" => row["id"], "copy" => false, "continues" => true)
-
-  replaced = c.result("merge.state")
+  # And chapter replacement installs the file and supersedes the embedded row atomically in one step.
+  replaced = c.result("merge.replaceMetadata", "track" => row["id"], "path" => edited)
+  replaced_row = replaced["tracks"].find { |t| t["id"] == row["id"] }
   expect(replaced["global"]["chapters"] == edited, "the chapter file was not set")
-  expect(replaced["tracks"].find { |t| t["id"] == row["id"] }["copy"] == false, "the row still supplies its chapters")
+  expect(replaced_row["overridden"] && replaced_row["copy"], "the row was not overridden: #{replaced_row.inspect}")
+  opts = c.result("merge.buildOptions")["options"]
+  expect(opts.include?("--no-chapters") && opts.include?("--chapters"),
+         "expected --no-chapters and replacement --chapters in #{opts.inspect}")
 
   # One press, and *both* halves go. Half of it is the state that puts two sets of
   # chapters in the output.
   back = c.result("merge.undo")
+  back_row = back["tracks"].find { |t| t["id"] == row["id"] }
   expect(back["global"]["chapters"] == "", "undo left the chapter file set: #{back['global']['chapters'].inspect}")
-  expect(back["tracks"].find { |t| t["id"] == row["id"] }["copy"] == true, "undo left the row unticked")
+  expect(!back_row.key?("overridden") && back_row["copy"] == true, "undo left the row overridden: #{back_row.inspect}")
   expect(back["undo"]["label"] == was.to_s, "more than one step was recorded: #{back['undo'].inspect}")
 
   # And redo puts the whole gesture back rather than half of it.
   again = c.result("merge.redo")
+  again_row = again["tracks"].find { |t| t["id"] == row["id"] }
   expect(again["global"]["chapters"] == edited, "redo lost the chapter file")
-  expect(again["tracks"].find { |t| t["id"] == row["id"] }["copy"] == false, "redo lost the tick")
+  expect(again_row["overridden"] && again_row["copy"], "redo lost the override: #{again_row.inspect}")
 end
 
 scenario "a column of different values is one thing to take back" do |c, tmp_dir|
-  # merge.setTrack writes one set of values across many tracks, so many tracks
-  # with many *different* values -- a column edited somewhere else and handed
-  # back -- is one call each. Undoing those one at a time is not undoing what the
-  # caller did, and `continues` is how the caller says where the gesture ended.
+  # `merge.editTracks` applies heterogeneous per-track property and copy changes
+  # in one atomic undoable call.
   source = bare_mkv(tmp_dir, "Three.mkv", 1, [ "--language", "0:und" ])
 
   state = c.result("merge.addFiles", "paths" => [ source, bare_mkv(tmp_dir, "Four.mkv", 1) ])
@@ -2300,9 +2300,10 @@ scenario "a column of different values is one thing to take back" do |c, tmp_dir
 
   was = c.result("merge.state")["undo"]["label"]
 
-  # The shape a front-end sends: the first names the gesture, the rest join it.
-  c.result("merge.setTrack", "tracks" => [ tracks[0] ], "props" => { "name" => "First" })
-  c.result("merge.setTrack", "tracks" => [ tracks[1] ], "props" => { "name" => "Second" }, "continues" => true)
+  c.result("merge.editTracks", "edits" => [
+    { "kind" => "property", "track" => tracks[0], "key" => "name", "value" => "First" },
+    { "kind" => "property", "track" => tracks[1], "key" => "name", "value" => "Second" },
+  ])
 
   named = c.result("merge.state")
   expect(named["tracks"].find { |t| t["id"] == tracks[0] }["name"] == "First", "the first name did not take")
@@ -2787,14 +2788,12 @@ scenario "added attachments report their disk path and can be removed and undone
   expect(restored.map { |t| t["id"] } == rows.map { |t| t["id"] }, "undo did not restore the original attachment ids")
   expect(restored.first["path"] == first, "undo lost the attachment disk path")
 
-  # Removing two attachments with continues folds into the preceding edit.
-  c.result("merge.removeAttachments", "attachments" => [ by_name.fetch("first.txt")["id"] ])
-  folded = c.result("merge.removeAttachments",
-                    "attachments" => [ by_name.fetch("second.txt")["id"] ],
-                    "continues" => true)
-  expect(folded["tracks"].none? { |t| t["type"] == "attachment" }, "second removal did not clear attachments")
+  # Removing two attachments in one batch call is a single undoable step.
+  removed_both = c.result("merge.removeAttachments",
+                          "attachments" => [ by_name.fetch("first.txt")["id"], by_name.fetch("second.txt")["id"] ])
+  expect(removed_both["tracks"].none? { |t| t["type"] == "attachment" }, "batch removal did not clear attachments")
   back = c.result("merge.undo")
-  expect(back["tracks"].count { |t| t["type"] == "attachment" } == 2, "continues did not fold both removals")
+  expect(back["tracks"].count { |t| t["type"] == "attachment" } == 2, "undo did not restore both attachments")
 end
 
 scenario "closing the last media file clears added attachments and undo restores both" do |c, tmp_dir|
@@ -3914,7 +3913,6 @@ scenario "malformed parameters and empty paths reach neither the session nor the
     [ "merge.setCopy",     { "track" => track, "copy" => "true" },                        nil ],
     [ "merge.setCopy",     { "copy" => false },                                           nil ],
     [ "merge.setCopy",     { "track" => track, "tracks" => [ track ], "copy" => false },  "track" ],
-    [ "merge.setCopy",     { "track" => track, "copy" => false, "continues" => 1 },       "continues" ],
     [ "merge.moveTracks",  { "tracks" => [ track ] },                                     nil ],
     [ "merge.moveTracks",  { "tracks" => [ track ], "direction" => "Up" },                nil ],
     [ "merge.moveFiles",   { "files" => [ file ] },                                       nil ],
@@ -9044,6 +9042,97 @@ scenario "CLI state is retired and CLI muxthis shares replacement-aware tag and 
   expect(!bad_st.success? && bad_err.include?("Remove external chapters first"),
          "expected muxthis yes to refuse parked chapter edit while standalone chapters active: err=#{bad_err.inspect}")
   expect(!File.exist?(bad_proj), "refused muxthis wrote #{bad_proj}")
+end
+
+scenario "moveCheckpoint drag returning to origin preserves previous edit boundary across tracks and files" do |c, tmp_dir|
+  wav_a = write_wav(File.join(tmp_dir, "drag_a.wav"), 2_400)
+  wav_b = write_wav(File.join(tmp_dir, "drag_b.wav"), 2_400)
+
+  init = c.result("merge.new", "paths" => [ wav_a, wav_b ])
+  orig_tracks = init["tracks"].map { |t| t["id"] }
+  orig_files  = init["files"].map { |f| f["id"] }
+  expect(orig_tracks.size == 2 && orig_files.size == 2, "expected 2 files and 2 tracks")
+
+  # Track drag: set PREVIOUS title, then down -> up (origin) -> down using moveCheckpoint/afterMove.
+  c.result("merge.set", "key" => "title", "value" => "PREVIOUS")
+  t0 = orig_tracks[0]
+  t1 = orig_tracks[1]
+
+  blocked_up = c.result("merge.moveTracks", "tracks" => [ t0 ], "direction" => "up")
+  expect(blocked_up["moved"] == false && !blocked_up.key?("moveCheckpoint"),
+         "blocked move should omit moveCheckpoint: #{blocked_up.inspect}")
+  expect(c.result("merge.state")["undo"]["label"] == "edit", "blocked move touched undo stack")
+
+  r1 = c.result("merge.moveTracks", "tracks" => [ t0 ], "direction" => "down")
+  expect(r1["moved"] == true && r1["undo"]["label"] == "reorder", "expected reorder step: #{r1['undo'].inspect}")
+  expect(r1["tracks"].map { |t| t["id"] } == [ t1, t0 ], "track did not move down")
+  cp1 = r1.fetch("moveCheckpoint")
+
+  # Blocked move mid-drag keeps the earlier valid checkpoint intact.
+  blocked_down = c.result("merge.moveTracks", "tracks" => [ t0 ], "direction" => "down", "afterMove" => cp1)
+  expect(blocked_down["moved"] == false && !blocked_down.key?("moveCheckpoint"),
+         "blocked mid-drag move should omit moveCheckpoint: #{blocked_down.inspect}")
+
+  r2 = c.result("merge.moveTracks", "tracks" => [ t0 ], "direction" => "up", "afterMove" => cp1)
+  expect(r2["moved"] == true && r2["tracks"].map { |t| t["id"] } == orig_tracks,
+         "returning move should restore initial order")
+  expect(r2["undo"]["label"] == "edit",
+         "returning drag to origin should expose PREVIOUS title edit, got #{r2['undo'].inspect}")
+  cp2 = r2.fetch("moveCheckpoint")
+
+  r3 = c.result("merge.moveTracks", "tracks" => [ t0 ], "direction" => "down", "afterMove" => cp2)
+  expect(r3["moved"] == true && r3["tracks"].map { |t| t["id"] } == [ t1, t0 ],
+         "subsequent move did not move down")
+  expect(r3["undo"]["label"] == "reorder",
+         "new drag step after return-to-origin must not fold into PREVIOUS title edit: #{r3['undo'].inspect}")
+  cp3 = r3.fetch("moveCheckpoint")
+
+  # Undoing once restores track order while keeping PREVIOUS; second undo removes PREVIOUS.
+  u1 = c.result("merge.undo")
+  expect(u1["tracks"].map { |t| t["id"] } == orig_tracks && u1["global"]["title"] == "PREVIOUS",
+         "first undo must restore track order and keep PREVIOUS: #{u1.inspect}")
+  u2 = c.result("merge.undo")
+  expect(u2["global"]["title"] == "", "second undo must remove PREVIOUS title: #{u2['global'].inspect}")
+
+  # Stale checkpoint (cp3 after undo/edit) starts its own undo step rather than folding.
+  c.result("merge.set", "key" => "title", "value" => "ANOTHER")
+  stale_move = c.result("merge.moveTracks", "tracks" => [ t0 ], "direction" => "down", "afterMove" => cp3)
+  expect(stale_move["moved"] == true && stale_move["undo"]["label"] == "reorder",
+         "stale afterMove checkpoint must start a fresh undo step")
+  after_stale_undo = c.result("merge.undo")
+  expect(after_stale_undo["tracks"].map { |t| t["id"] } == orig_tracks && after_stale_undo["global"]["title"] == "ANOTHER",
+         "undoing stale-checkpoint move folded into unrelated title edit")
+  c.result("merge.undo")
+
+  # File drag: same PREVIOUS -> down -> up (origin) -> down -> undo -> undo boundary check.
+  c.result("merge.set", "key" => "title", "value" => "PREVIOUS")
+  f0 = orig_files[0]
+  f1 = orig_files[1]
+
+  fr1 = c.result("merge.moveFiles", "files" => [ f0 ], "direction" => "down")
+  expect(fr1["moved"] == true && fr1["undo"]["label"] == "moving a file",
+         "expected moving a file label: #{fr1['undo'].inspect}")
+  expect(fr1["files"].map { |f| f["id"] } == [ f1, f0 ], "file did not move down")
+  fcp1 = fr1.fetch("moveCheckpoint")
+
+  fr2 = c.result("merge.moveFiles", "files" => [ f0 ], "direction" => "up", "afterMove" => fcp1)
+  expect(fr2["moved"] == true && fr2["files"].map { |f| f["id"] } == orig_files,
+         "returning file drag should restore initial file order")
+  expect(fr2["undo"]["label"] == "edit",
+         "returning file drag to origin should expose PREVIOUS title edit: #{fr2['undo'].inspect}")
+  fcp2 = fr2.fetch("moveCheckpoint")
+
+  fr3 = c.result("merge.moveFiles", "files" => [ f0 ], "direction" => "down", "afterMove" => fcp2)
+  expect(fr3["moved"] == true && fr3["files"].map { |f| f["id"] } == [ f1, f0 ],
+         "subsequent file move did not move down")
+  expect(fr3["undo"]["label"] == "moving a file",
+         "new file drag step after return-to-origin must not fold into PREVIOUS: #{fr3['undo'].inspect}")
+
+  fu1 = c.result("merge.undo")
+  expect(fu1["files"].map { |f| f["id"] } == orig_files && fu1["global"]["title"] == "PREVIOUS",
+         "first file undo must restore file order and keep PREVIOUS: #{fu1.inspect}")
+  fu2 = c.result("merge.undo")
+  expect(fu2["global"]["title"] == "", "second file undo must remove PREVIOUS title: #{fu2['global'].inspect}")
 end
 
 puts

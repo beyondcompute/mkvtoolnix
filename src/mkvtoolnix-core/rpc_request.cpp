@@ -178,20 +178,19 @@ decodeRequest(QString const &method,
     auto hasFiles = p.has(Q("files"));
     if (hasPaths == hasFiles)
       p.invalid(Q("paths or files"), Q("must name exactly one source list"));
-    auto continues = p.flag(Q("continues"));
     if (hasPaths)
-      return AppendFiles{target, AppendFiles::Paths{p.list(Q("paths"))}, continues};
-    return AppendFiles{target, AppendFiles::OpenFiles{p.list(Q("files"))}, continues};
+      return AppendFiles{target, AppendFiles::Paths{p.list(Q("paths"))}};
+    return AppendFiles{target, AppendFiles::OpenFiles{p.list(Q("files"))}};
   }
   if (method == Q("merge.unappendFiles"))
     return UnappendFiles{p.list(Q("files"))};
   if (method == Q("merge.removeFiles"))
-    return RemoveFiles{p.list(Q("files")), p.flag(Q("continues"))};
+    return RemoveFiles{p.list(Q("files"))};
   if (method == Q("merge.moveFiles"))
-    return MoveFiles{p.list(Q("files")), p.direction(Q("direction")), p.flag(Q("continues")),
+    return MoveFiles{p.list(Q("files")), p.direction(Q("direction")),
                      p.has(Q("afterMove")) ? p.text(Q("afterMove")) : QString{}};
   if (method == Q("merge.moveTracks"))
-    return MoveTracks{p.list(Q("tracks")), p.direction(Q("direction")), p.flag(Q("continues")),
+    return MoveTracks{p.list(Q("tracks")), p.direction(Q("direction")),
                       p.has(Q("afterMove")) ? p.text(Q("afterMove")) : QString{}};
   if (method == Q("merge.canDrop"))
     return CanDrop{p.list(Q("tracks"), true), p.optionalText(Q("target"))};
@@ -205,7 +204,7 @@ decodeRequest(QString const &method,
   if (method == Q("merge.addAttachments"))
     return AddAttachments{p.list(Q("paths"))};
   if (method == Q("merge.removeAttachments"))
-    return RemoveAttachments{p.list(Q("attachments")), p.flag(Q("continues"))};
+    return RemoveAttachments{p.list(Q("attachments"))};
   if (method == Q("merge.previewCoverArt"))
     return PreviewCoverArt{p.array(Q("choices"))};
   if (method == Q("merge.applyCoverArt"))
@@ -221,10 +220,10 @@ decodeRequest(QString const &method,
     if (hasTrack == hasTracks)
       p.invalid(Q("track or tracks"), Q("must name exactly one selection"));
     auto tracks = hasTrack ? QStringList{p.text(Q("track"))} : p.list(Q("tracks"));
-    return SetCopy{std::move(tracks), p.flag(Q("copy"), true), p.flag(Q("continues"))};
+    return SetCopy{std::move(tracks), p.flag(Q("copy"), true)};
   }
   if (method == Q("merge.setTrack"))
-    return SetTrack{p.list(Q("tracks")), p.object(Q("props")), p.flag(Q("continues"))};
+    return SetTrack{p.list(Q("tracks")), p.object(Q("props"))};
   if (method == Q("merge.editTracks")) {
     QList<TrackEdit> edits;
     QSet<std::pair<QString, QString>> seen;
@@ -249,7 +248,7 @@ decodeRequest(QString const &method,
     return EditTracks{std::move(edits)};
   }
   if (method == Q("merge.set"))
-    return SetGlobal{p.text(Q("key")), p.value(Q("value")), p.flag(Q("continues"))};
+    return SetGlobal{p.text(Q("key")), p.value(Q("value"))};
 
   if (method == Q("prefs.languages"))
     return Languages{p.optionalText(Q("query")), p.integer(Q("limit"), 40)};

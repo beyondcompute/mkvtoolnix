@@ -89,7 +89,6 @@ struct AppendFiles {
   struct OpenFiles { QStringList files; };
   QString target;
   std::variant<Paths, OpenFiles> sources;
-  bool continues;
 };
 
 struct UnappendFiles {
@@ -100,14 +99,12 @@ struct UnappendFiles {
 struct RemoveFiles {
   static constexpr auto busyPolicy = BusyPolicy::RefuseWhileBusy;
   QStringList files;
-  bool continues;
 };
 
 struct MoveFiles {
   static constexpr auto busyPolicy = BusyPolicy::RefuseWhileBusy;
   QStringList files;
   Direction direction;
-  bool continues;
   QString afterMove;
 };
 
@@ -115,7 +112,6 @@ struct MoveTracks {
   static constexpr auto busyPolicy = BusyPolicy::RefuseWhileBusy;
   QStringList tracks;
   Direction direction;
-  bool continues;
   QString afterMove;
 };
 
@@ -140,7 +136,6 @@ struct AddAttachments {
 struct RemoveAttachments {
   static constexpr auto busyPolicy = BusyPolicy::RefuseWhileBusy;
   QStringList attachments;
-  bool continues;
 };
 struct PreviewCoverArt {
   static constexpr auto busyPolicy = BusyPolicy::AllowWhileBusy;
@@ -164,7 +159,7 @@ struct ReplaceMetadata {
 struct SetCopy {
   static constexpr auto busyPolicy = BusyPolicy::RefuseWhileBusy;
   QStringList tracks;
-  bool copy, continues;
+  bool copy;
 };
 
 // Property names select their value types through the merge property tables.
@@ -173,7 +168,6 @@ struct SetTrack {
   static constexpr auto busyPolicy = BusyPolicy::RefuseWhileBusy;
   QStringList tracks;
   QJsonObject props;
-  bool continues;
 };
 
 struct TrackEdit {
@@ -192,7 +186,6 @@ struct SetGlobal {
   static constexpr auto busyPolicy = BusyPolicy::RefuseWhileBusy;
   QString key;
   QJsonValue value;
-  bool continues;
 };
 
 struct Undo { static constexpr auto busyPolicy = BusyPolicy::RefuseWhileBusy; };
