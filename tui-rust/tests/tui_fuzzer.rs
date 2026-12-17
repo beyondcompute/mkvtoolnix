@@ -474,7 +474,7 @@ impl Host for StubHost {
                     self.adopt_doc(application);
                 }
             }
-            Request::StartFrom { .. } | Request::AddFiles { .. } | Request::OpenConfig { .. } => {
+            Request::AddFiles { .. } | Request::OpenConfig { .. } => {
                 application.finish_opening();
                 self.push_undo();
                 let which = self.next_id % 3;

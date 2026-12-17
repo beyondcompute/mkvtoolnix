@@ -57,10 +57,6 @@ pub enum Request {
     AddAttachments {
         paths: Vec<String>,
     },
-    /// Start a fresh configuration from command-line paths via `merge.new` (clears undo history).
-    StartFrom {
-        paths: Vec<String>,
-    },
     /// Concatenate files onto `target`.
     AppendFiles {
         paths: Vec<String>,
@@ -160,8 +156,7 @@ impl Request {
         match self {
             Self::AddFiles { .. }
             | Self::AppendFiles { .. }
-            | Self::OpenConfig { .. }
-            | Self::StartFrom { .. } => true,
+            | Self::OpenConfig { .. } => true,
             Self::Encode { .. } | Self::AbortEncode => false,
 
             // Undo/redo can restore a closed file; `merge.measure` skips already-measured files.
@@ -215,10 +210,6 @@ mod tests {
         .brings_files());
         assert!(Request::OpenConfig { path: path() }.brings_files());
         assert!(!Request::SaveConfig { path: path() }.brings_files());
-        assert!(Request::StartFrom {
-            paths: vec![path()]
-        }
-        .brings_files());
 
         assert!(!Request::Detach {
             file: "f1".to_owned()

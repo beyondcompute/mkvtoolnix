@@ -2444,7 +2444,7 @@ mod tests {
         );
 
         // 2. Selecting `" job.mtxcfg"` from the file list preserves its exact name when both spellings exist.
-        app.clear_project_path();
+        app.project_path = None;
         app.act(Action::Save);
         let row_idx = app
             .saving()

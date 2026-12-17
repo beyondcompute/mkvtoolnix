@@ -454,10 +454,6 @@ impl App {
         self.project_path = Some(abs);
     }
 
-    pub fn clear_project_path(&mut self) {
-        self.project_path = None;
-    }
-
     pub fn project_path(&self) -> Option<&str> {
         self.project_path.as_deref()
     }

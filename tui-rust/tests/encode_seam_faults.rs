@@ -608,30 +608,15 @@ fn two_alike_tracks_late_abort_installs_intended_payload_once_and_inflight_swap_
     );
     let orig_bytes = std::fs::read(&orig_mkv).expect("read orig mkv");
 
-    let mut reordering = None;
-    mkvtui::session::apply(
-        &mut h.core,
-        &mut h.encoder,
-        &mut h.stage.app,
-        Request::StartFrom {
+    let reply = h
+        .core
+        .ask(wire::NewConfig {
             paths: vec![orig_mkv.to_string_lossy().into_owned()],
-        },
-        &mut reordering,
-    );
+        })
+        .expect("merge.new orig mkv");
+    h.stage.app.adopt(reply.state);
     let mkv_track0 = h.stage.app.state.tracks[0].id.clone();
-    for _ in 0..8 {
-        h.act(Action::MoveCursor(Direction::Up));
-    }
-    h.act(Action::Focus(Pane::Tracks));
-    for _ in 0..8 {
-        if h.stage.app.focus() == mkvtui::app::Focus::Tracks
-            && h.stage.app.selected().as_slice() == [mkv_track0.as_str()]
-        {
-            break;
-        }
-        h.act(Action::MoveCursor(Direction::Down));
-    }
-    h.act(Action::Focus(Pane::Tracks));
+    h.act(Action::Point(Pane::Tracks, Some(0)));
     assert_eq!(h.stage.app.selected(), vec![mkv_track0.clone()]);
 
     let _ = std::fs::remove_file(&h.release_flag);

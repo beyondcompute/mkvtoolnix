@@ -265,20 +265,18 @@ fn the_requests_the_app_sends_are_the_ones_the_core_answers() {
             scratch,
             &["Part1.eng.wav", "Part2.eng.wav", "Extra.ger.srt"],
         );
-        let mut app = App::new(State::default());
+        let reply = client
+            .ask(mkvtui::wire::NewConfig {
+                paths: vec![paths[0].clone()],
+            })
+            .expect("merge.new initial");
+        let mut app = App::new(reply.state);
         let mut encoder = None;
         let mut reordering = None;
         let mut send = |app: &mut App, request| {
             mkvtui::session::apply(&mut client, &mut encoder, app, request, &mut reordering);
         };
 
-        // StartFrom opens initial files without pushing an undo step and derives destination.
-        send(
-            &mut app,
-            Request::StartFrom {
-                paths: vec![paths[0].clone()],
-            },
-        );
         assert_eq!(app.state.files.len(), 1, "start files missing: {:?}", app.message());
         assert!(!app.state.undo.can, "starting files must not be undoable");
         assert!(!app.state.global.destination.is_empty(), "destination not derived");
@@ -1524,21 +1522,16 @@ fn save_and_extract_remember_accepted_paths_against_core() {
             .expect("mkvmerge");
         assert!(status.success());
 
-        let mut app = App::new(State::default());
+        let reply = client
+            .ask(mkvtui::wire::NewConfig {
+                paths: vec![with_sub.to_string_lossy().into_owned()],
+            })
+            .expect("merge.new with_sub");
+        let mut app = App::new(reply.state);
         app.learn_extract(true);
         app.set_viewport(8, 8, 8, 8);
         let mut encoder = None;
         let mut reordering = None;
-
-        mkvtui::session::apply(
-            &mut client,
-            &mut encoder,
-            &mut app,
-            Request::StartFrom {
-                paths: vec![with_sub.to_string_lossy().into_owned()],
-            },
-            &mut reordering,
-        );
 
         // Save project into `exports/custom.mtxcfg`.
         let saved_cfg = exports.join("custom.mtxcfg");
@@ -1819,22 +1812,17 @@ fn saved_subtitle_row_refuses_mismatched_track_after_in_place_remux_and_preserve
                 .success()
         );
 
-        let mut app = App::new(State::default());
+        let reply = client
+            .ask(mkvtui::wire::NewConfig {
+                paths: vec![source.to_string_lossy().into_owned()],
+            })
+            .expect("merge.new source");
+        let mut app = App::new(reply.state);
         app.learn_extract(true);
         app.learn_extract_subtitle(true);
         app.set_viewport(8, 8, 8, 8);
         let mut encoder = None;
         let mut reordering = None;
-
-        mkvtui::session::apply(
-            &mut client,
-            &mut encoder,
-            &mut app,
-            Request::StartFrom {
-                paths: vec![source.to_string_lossy().into_owned()],
-            },
-            &mut reordering,
-        );
         let cfg_path = scratch.join("project.mtxcfg");
         mkvtui::session::apply(
             &mut client,

@@ -366,13 +366,6 @@ pub fn apply(
                 Some(added.state)
             }),
         Request::AddAttachments { paths } => client.ask(wire::AddAttachments { paths }).map(Some),
-        Request::StartFrom { paths } => client.ask(wire::NewConfig { paths }).map(|added| {
-            application.clear_project_path();
-            if !added.notices.is_empty() {
-                note = Some(app::Notice::Info(added.notices.join(" · ")));
-            }
-            Some(added.state)
-        }),
         Request::AppendFiles { paths, target } => {
             client.ask(wire::AppendFiles { paths, target }).map(Some)
         }
