@@ -126,6 +126,10 @@ std::optional<Viewable> extractEmbeddedAttachment(Merge::Track const &track,
                                                   QString const &namePrefix,
                                                   QString &error);
 
+/// Returns true only when `track` is an image attachment on a Matroska file
+/// that carries a Vorbis stream (which may expose cover art without KaxAttachments).
+bool mayBeVorbisPictureAttachment(Merge::Track const &track);
+
 /// Extracts raw bytes of an embedded Matroska attachment directly to `destPath`
 /// with normal user-writable permissions (without MIME sniffing or rewriting).
 bool extractRawAttachment(QString const &fileName,

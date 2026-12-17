@@ -7530,6 +7530,86 @@ scenario "merge.extract preserves existing outputs and leaves no new file on tru
   end
 end
 
+scenario "merge.extract refuses mismatched Matroska attachments after source changes while keeping matching stale sources and FLAC cover art working" do |c, tmp_dir|
+  wav = write_wav(File.join(tmp_dir, "clip.wav"), 9 * 8_000 * 2, channels: 1, rate: 8_000)
+  a_bytes = ("A" * 256 + "\x00\x01a.bin").b
+  b_bytes = ("B" * 256 + "\x02\x03b.bin").b
+  a_path = File.join(tmp_dir, "a.bin")
+  b_path = File.join(tmp_dir, "b.bin")
+  File.binwrite(a_path, a_bytes)
+  File.binwrite(b_path, b_bytes)
+
+  full_a = File.join(tmp_dir, "full_a.mkv")
+  mkv_b  = File.join(tmp_dir, "with_b.mkv")
+  expect(system(MKVMERGE, "-q", "--cluster-length", "1000ms", "-o", full_a,
+                "--attachment-mime-type", "application/octet-stream", "--attach-file", a_path, wav),
+         "failed to build full_a.mkv")
+  expect(system(MKVMERGE, "-q", "-o", mkv_b,
+                "--attachment-mime-type", "application/octet-stream", "--attach-file", b_path, wav),
+         "failed to build with_b.mkv")
+
+  src_mkv = File.join(tmp_dir, "source.mkv")
+  File.binwrite(src_mkv, File.binread(full_a))
+
+  st = c.result("merge.new", "paths" => [ src_mkv ])
+  att = st["tracks"].find { |t| t["type"] == "attachment" }
+  expect(att && att["name"] == "a.bin", "expected a.bin attachment in #{st['tracks'].inspect}")
+
+  # Replace source.mkv with with_b.mkv (different KaxFileUID at the same ordinal 1).
+  sleep 0.05
+  File.binwrite(src_mkv, File.binread(mkv_b))
+  refreshed = c.result("merge.state")
+  expect(refreshed["files"].first["stale"] == true && refreshed["files"].first["completeness"] == "complete",
+         "expected stale complete file after replacement: #{refreshed['files'].first.inspect}")
+
+  dest_att = File.join(tmp_dir, "kept_a.bin")
+  seeded = "do not replace with b.bin\n".b
+  File.binwrite(dest_att, seeded)
+
+  c.result("merge.extract", "track" => att["id"], "path" => dest_att, "overwrite" => true)
+  fin_mismatch = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(fin_mismatch["status"] == "failed" && fin_mismatch["errors"].to_i > 0,
+         "expected UID mismatch extraction to fail: #{fin_mismatch.inspect}")
+  expect(File.binread(dest_att) == seeded, "mismatched attachment extraction overwrote destination")
+
+  # Stale complete download finishing (truncated MKV grown to full_a.mkv with matching UID) succeeds.
+  full_a_bytes = File.binread(full_a)
+  grow_mkv = File.join(tmp_dir, "growing.mkv")
+  File.binwrite(grow_mkv, full_a_bytes.byteslice(0, (full_a_bytes.bytesize * 2) / 3))
+  grow_st = c.result("merge.new", "paths" => [ grow_mkv ])
+  grow_att = grow_st["tracks"].find { |t| t["type"] == "attachment" }
+  expect(grow_st["files"].first["completeness"] == "short",
+         "expected short completeness initially: #{grow_st['files'].first.inspect}")
+
+  sleep 0.05
+  File.binwrite(grow_mkv, full_a_bytes)
+  grow_done = c.result("merge.state")
+  expect(grow_done["files"].first["stale"] == true && grow_done["files"].first["completeness"] == "complete",
+         "expected stale complete state after download finished: #{grow_done['files'].first.inspect}")
+
+  c.result("merge.extract", "track" => grow_att["id"], "path" => dest_att, "overwrite" => true)
+  fin_ok = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(fin_ok["status"] == "ok", "expected matching stale complete extraction to succeed: #{fin_ok.inspect}")
+  expect(File.binread(dest_att) == a_bytes, "extracted stale complete bytes did not match a.bin")
+
+  # Embedded FLAC cover art still extracts via merge.extract.
+  if system("which ffmpeg > /dev/null 2>&1")
+    png = write_png(File.join(tmp_dir, "cover_flac.png"), 16, 16)
+    flac = File.join(tmp_dir, "covered.flac")
+    if system("ffmpeg", "-v", "error", "-i", wav, "-i", png, "-map", "0:a", "-map", "1:v",
+              "-c:a", "flac", "-c:v", "copy", "-disposition:v", "attached_pic", flac)
+      flac_st = c.result("merge.new", "paths" => [ flac ])
+      flac_att = flac_st["tracks"].find { |t| t["type"] == "attachment" }
+      expect(flac_att, "expected embedded FLAC picture attachment: #{flac_st['tracks'].inspect}")
+      out_flac_png = File.join(tmp_dir, "extracted_flac_cover.png")
+      c.result("merge.extract", "track" => flac_att["id"], "path" => out_flac_png)
+      fin_flac = c.wait_for_notification("merge.extractFinished")["params"]
+      expect(fin_flac["status"] == "ok" && File.binread(out_flac_png) == File.binread(png),
+             "FLAC embedded cover art extraction via merge.extract failed: #{fin_flac.inspect}")
+    end
+  end
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

@@ -494,7 +494,7 @@ runExtraction(ExtractJob const &job,
       if (extractedDirectly) {
         if (callbacks.progress)
           callbacks.progress(100);
-      } else if (job.directMatroska && !notFound) {
+      } else if (job.directMatroska && (!notFound || !job.allowVorbisBridge)) {
         reportLine(outcome, callbacks, err, 'e');
         return outcome;
       } else {
@@ -545,6 +545,7 @@ runSubtitleExtraction(SubtitleExtractJob const &job,
     job.trackId,
     0,
     0,
+    false,
     job.destination,
     job.directMatroska,
     job.overwrite,

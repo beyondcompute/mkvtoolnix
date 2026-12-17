@@ -41,6 +41,7 @@ struct ExtractJob {
   int64_t          trackId{};
   uint64_t         attachmentUid{};
   uint64_t         attachmentOrdinal{};
+  bool             allowVorbisBridge{};
   QString          destination;
   bool             directMatroska{true};
   bool             overwrite{};

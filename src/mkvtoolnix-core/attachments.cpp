@@ -511,9 +511,18 @@ withAttachedData(QString const &fileName,
 
     auto attached = attachmentIn(*holder, uid, ordinal);
     if (!attached) {
-      if (notFoundInContainer)
-        *notFoundInContainer = true;
-      error = Q("that attachment is not in %1").arg(fileName);
+      uint64_t physicalCount = 0;
+      for (auto const &child : *holder)
+        if (dynamic_cast<libmatroska::KaxAttached *>(child))
+          ++physicalCount;
+
+      if ((ordinal > 0) && (physicalCount >= ordinal)) {
+        error = Q("that attachment is no longer in %1 (source file changed)").arg(fileName);
+      } else {
+        if (notFoundInContainer)
+          *notFoundInContainer = true;
+        error = Q("that attachment is not in %1").arg(fileName);
+      }
       return false;
     }
 
@@ -602,6 +611,24 @@ extractAttachment(QString const &fileName,
 }
 
 bool
+mayBeVorbisPictureAttachment(Merge::Track const &track) {
+  if (!track.isAttachment() || !track.m_file || (track.m_file->m_type != mtx::file_type_e::matroska))
+    return false;
+  if (!track.m_codec.startsWith(Q("image/"), Qt::CaseInsensitive))
+    return false;
+
+  return std::any_of(track.m_file->m_tracks.cbegin(),
+                     track.m_file->m_tracks.cend(),
+                     [](auto const &candidate) {
+    if (!candidate->isAudio())
+      return false;
+    auto codecId = candidate->m_properties.value(Q("codec_id")).toString();
+    return (codecId.compare(Q("A_VORBIS"), Qt::CaseInsensitive) == 0)
+        || (candidate->m_codec.compare(Q("Vorbis"), Qt::CaseInsensitive) == 0);
+  });
+}
+
+bool
 extractRawAttachment(QString const &fileName,
                      uint64_t uid,
                      uint64_t ordinal,
@@ -632,7 +659,7 @@ extractEmbeddedAttachment(Merge::Track const &track,
     bool notFound{};
     if (auto direct = extractAttachment(source, uid, ordinal, into, namePrefix, error, &notFound); direct)
       return direct;
-    if (!notFound)
+    if (!notFound || !mayBeVorbisPictureAttachment(track))
       return {};
     // Matroska files with Vorbis-comment METADATA_BLOCK_PICTURE cover art expose
     // the attachment during identification without storing it in KaxAttachments;

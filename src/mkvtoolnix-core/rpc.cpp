@@ -2922,6 +2922,7 @@ Server::dispatch(Rpc::Request const &request) {
     if (kind == ExtractAssetKind::Attachment) {
       job.attachmentUid     = track->m_properties.value(Q("uid")).toULongLong();
       job.attachmentOrdinal = static_cast<uint64_t>(std::max<int64_t>(track->m_id, 0));
+      job.allowVorbisBridge = mayBeVorbisPictureAttachment(*track);
     }
     job.destination    = destination;
     job.directMatroska = (track->m_file->m_type == mtx::file_type_e::matroska) && track->m_file->m_additionalParts.isEmpty() && !track->m_file->m_isPlaylist;
