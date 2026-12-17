@@ -1332,3 +1332,165 @@ fn webm_chapter_warning_follows_destination_and_reappears_on_reopen() {
         assert!(properties.contains("Warning") && properties.contains("ChapterFlagHidden"), "{properties}");
     });
 }
+
+#[test]
+fn extract_and_add_orig_on_overridden_chapters_parks_edit_and_undo_restores_it() {
+    let Some(mkvmerge) = common::mkvmerge_binary() else {
+        return;
+    };
+
+    with_core!(client, scratch, {
+        let wav = generate_inputs(scratch, &["Story.wav"]);
+        let orig_xml = scratch.join("orig.xml");
+        std::fs::write(
+            &orig_xml,
+            r#"<?xml version="1.0"?><Chapters><EditionEntry><ChapterAtom>
+                <ChapterTimeStart>00:00:00.000</ChapterTimeStart>
+                <ChapterDisplay><ChapterString>Original Act</ChapterString></ChapterDisplay>
+            </ChapterAtom></EditionEntry></Chapters>"#,
+        )
+        .expect("write orig.xml");
+
+        let source = scratch.join("Story.mkv");
+        common::run_mkvmerge(
+            &mkvmerge,
+            &source,
+            &["--chapters", orig_xml.to_str().unwrap(), &wav[0]],
+        );
+
+        let state: State = serde_json::from_value(
+            client
+                .call("merge.addFiles", json!({ "paths": [source.to_str().unwrap()] }))
+                .expect("add Story.mkv"),
+        )
+        .expect("state");
+
+        let mut app = App::new(state);
+        app.learn_extract(true);
+        app.set_viewport(12, 8, 8, 8);
+        let mut encoder = None;
+        let mut reordering = None;
+
+        let chap_id = app
+            .state
+            .tracks
+            .iter()
+            .find(|t| t.is_chapters() && !t.is_external_chapters())
+            .expect("embedded chapters track")
+            .id
+            .clone();
+
+        let edited_path = scratch.join("edited_chapters.txt");
+        std::fs::write(
+            &edited_path,
+            "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Edited First\nCHAPTER02=00:00:00.500\nCHAPTER02NAME=Edited Second\n",
+        )
+        .expect("write edited_chapters.txt");
+
+        let replaced: State = serde_json::from_value(
+            client
+                .call(
+                    "merge.replaceMetadata",
+                    json!({ "track": chap_id, "path": edited_path.to_str().unwrap() }),
+                )
+                .expect("replaceMetadata"),
+        )
+        .expect("replaced state");
+        app.adopt(replaced);
+
+        let chap_row = app
+            .rows()
+            .iter()
+            .position(|row| {
+                row.track()
+                    .and_then(|idx| app.state.track(idx))
+                    .is_some_and(|t| t.is_chapters() && !t.is_external_chapters())
+            })
+            .expect("embedded chapters row");
+        app.tracks.move_to(chap_row, app.rows().len(), 8);
+
+        let overridden = app.current_track().expect("current chapters track");
+        assert!(overridden.is_overridden());
+        assert!(overridden.copy);
+        assert_eq!(overridden.entries(), Some(2));
+        assert_eq!(app.reads_as(Action::Extract), ("extract original", true));
+
+        assert_eq!(app.act(Action::Extract), None);
+        assert_eq!(
+            app.saving().expect("extract dialog").extract_kind(),
+            Some(&mkvtui::command::ExtractKind::Chapters { overridden: true })
+        );
+        app.key_in_saving(crossterm::event::KeyCode::Tab, crossterm::event::KeyModifiers::NONE);
+        app.key_in_saving(crossterm::event::KeyCode::Tab, crossterm::event::KeyModifiers::NONE);
+        app.key_in_saving(crossterm::event::KeyCode::Right, crossterm::event::KeyModifiers::NONE);
+        let req = app
+            .key_in_saving(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::NONE)
+            .expect("Enter on Extract & add orig");
+        mkvtui::session::apply(&mut client, &mut encoder, &mut app, req, &mut reordering);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while app.activity() == mkvtui::app::Activity::Extracting {
+            assert!(std::time::Instant::now() < deadline, "chapters extract timed out");
+            let _ = mkvtui::session::drain_notifications(&mut client, &mut app);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        let extracted_xml = scratch.join("Story.chapters.xml");
+        assert!(extracted_xml.is_file(), "expected extracted Story.chapters.xml");
+        let xml_body = std::fs::read_to_string(&extracted_xml).expect("read extracted xml");
+        assert!(xml_body.contains("Original Act"), "missing original chapter in {xml_body}");
+        assert!(!xml_body.contains("Edited First"), "unexpected edited chapter in {xml_body}");
+
+        let msg = app.message().expect("status message after Extract & add orig");
+        assert!(
+            msg.contains("replaced edited chapters with Story.chapters.xml") && msg.contains("u to undo"),
+            "unexpected notice: {msg}"
+        );
+        assert!(!msg.contains("edited_chapters.txt"), "notice leaked scratch filename: {msg}");
+
+        let standalone = app
+            .state
+            .tracks
+            .iter()
+            .find(|t| t.is_external_chapters())
+            .expect("imported standalone chapters row");
+        assert!(standalone.copy);
+        assert_eq!(standalone.entries(), Some(1));
+
+        let parked = app
+            .state
+            .tracks
+            .iter()
+            .find(|t| t.is_chapters() && !t.is_external_chapters())
+            .expect("embedded chapters row");
+        assert!(parked.is_overridden());
+        assert_eq!(parked.entries(), Some(2));
+        assert!(!parked.copy, "edited chapters should remain parked while §+ is active");
+
+        let opts_after_import: Vec<String> = serde_json::from_value(
+            client.call("merge.buildOptions", json!({})).expect("buildOptions")["options"].clone(),
+        )
+        .expect("options vec");
+        assert!(opts_after_import.iter().any(|o| o.ends_with("Story.chapters.xml")), "{opts_after_import:?}");
+        assert!(!opts_after_import.iter().any(|o| o.ends_with("edited_chapters.txt")), "{opts_after_import:?}");
+
+        mkvtui::session::apply(&mut client, &mut encoder, &mut app, Request::Undo, &mut reordering);
+        assert!(!app.state.tracks.iter().any(|t| t.is_external_chapters()));
+        let restored = app
+            .state
+            .tracks
+            .iter()
+            .find(|t| t.is_chapters() && !t.is_external_chapters())
+            .expect("restored embedded chapters row");
+        assert!(restored.is_overridden());
+        assert_eq!(restored.entries(), Some(2));
+        assert!(restored.copy, "Undo should reactivate edited chapters");
+
+        let opts_after_undo: Vec<String> = serde_json::from_value(
+            client.call("merge.buildOptions", json!({})).expect("buildOptions")["options"].clone(),
+        )
+        .expect("options vec");
+        assert!(opts_after_undo.iter().any(|o| o.ends_with("edited_chapters.txt")), "{opts_after_undo:?}");
+        assert!(!opts_after_undo.iter().any(|o| o.ends_with("Story.chapters.xml")), "{opts_after_undo:?}");
+    });
+}
