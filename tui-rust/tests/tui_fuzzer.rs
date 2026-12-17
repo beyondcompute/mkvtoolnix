@@ -260,6 +260,9 @@ struct StubHost {
     redo: Vec<Value>,
     pending_async: VecDeque<StubAsync>,
     next_id: usize,
+    extract_starts: usize,
+    extract_completions: usize,
+    extract_aborts: usize,
 }
 
 impl StubHost {
@@ -271,6 +274,9 @@ impl StubHost {
             redo: Vec::new(),
             pending_async: VecDeque::new(),
             next_id: 100,
+            extract_starts: 0,
+            extract_completions: 0,
+            extract_aborts: 0,
         }
     }
 
@@ -512,11 +518,16 @@ impl Host for StubHost {
             }
             Request::Extract { path, after, .. } => {
                 application.start_extract(path, after);
+                self.extract_starts += 1;
                 self.pending_async.push_back(StubAsync::ExtractProgress(Some(35)));
                 self.pending_async.push_back(StubAsync::ExtractFinishedOk);
             }
             Request::AbortExtract => {
-                application.finish_extract();
+                if let Some((path, _)) = application.finish_extract()
+                    && !path.is_empty()
+                {
+                    self.extract_aborts += 1;
+                }
                 application.set_notice("extraction stopped".to_owned());
             }
             Request::OpenCoverArt { track } => {
@@ -673,11 +684,18 @@ impl Host for StubHost {
                 }
                 StubAsync::ExtractFinishedOk => {
                     if let Some((path, after)) = application.finish_extract() {
+                        if !path.is_empty() {
+                            self.extract_completions += 1;
+                        }
                         application.set_notice(format!("extracted {path} ({after:?})"));
                     }
                 }
                 StubAsync::ExtractFinishedFailed => {
-                    application.finish_extract();
+                    if let Some((path, _)) = application.finish_extract()
+                        && !path.is_empty()
+                    {
+                        self.extract_completions += 1;
+                    }
                     let msg = "extraction failed: simulated error".to_owned();
                     application.post(app::Severity::Failed, &msg, 1);
                     application.set_error(msg);
@@ -1359,8 +1377,9 @@ struct StubCoverage {
     hint_clicks: usize,
     bar_drags: usize,
     async_encoded: usize,
-    extract_started: usize,
-    extract_finished: usize,
+    extract_starts: usize,
+    extract_completions: usize,
+    extract_aborts: usize,
     ticks: usize,
 }
 
@@ -1645,14 +1664,8 @@ fn tui_stage_stub_host_invariants() {
                         6 => StubAsync::MuxFinishedOk,
                         7 => StubAsync::MuxFinishedFailed,
                         8 => StubAsync::ExtractProgress(Some(60)),
-                        9 => {
-                            c.extract_finished += 1;
-                            StubAsync::ExtractFinishedOk
-                        }
-                        _ => {
-                            c.extract_finished += 1;
-                            StubAsync::ExtractFinishedFailed
-                        }
+                        9 => StubAsync::ExtractFinishedOk,
+                        _ => StubAsync::ExtractFinishedFailed,
                     };
                     host.pending_async.push_back(item);
                     let _ = stage.step_tick(&mut host);
@@ -1693,9 +1706,6 @@ fn tui_stage_stub_host_invariants() {
                 Mode::Help(_) => c.helping += 1,
                 Mode::Browsing => {}
             }
-            if matches!(stage.app.activity(), app::Activity::Extracting) {
-                c.extract_started += 1;
-            }
             if matches!(stage.app.log(), app::Log::Viewer { .. }) {
                 c.log_viewer += 1;
             }
@@ -1709,6 +1719,10 @@ fn tui_stage_stub_host_invariants() {
             )?;
         }
 
+        c.extract_starts += host.extract_starts;
+        c.extract_completions += host.extract_completions;
+        c.extract_aborts += host.extract_aborts;
+
         Ok(())
     });
 
@@ -1716,7 +1730,7 @@ fn tui_stage_stub_host_invariants() {
     eprintln!(
         "tui_fuzzer(stub): cases={} seed={} elapsed={:.2}s steps={} \
          modes(choose={}, enter={}, confirm={}, open={}, save_dest={}, save_cfg={}, save_ext={}, encode={}, cover={}, help={}, log={}) \
-         events(plain={}, hints={}, bars={}, async_enc={}, ext_run={}, ext_fin={}, ticks={})",
+         events(plain={}, hints={}, bars={}, async_enc={}, ext_start={}, ext_done={}, ext_abort={}, ticks={})",
         c.cases,
         seed,
         start.elapsed().as_secs_f64(),
@@ -1736,8 +1750,9 @@ fn tui_stage_stub_host_invariants() {
         c.hint_clicks,
         c.bar_drags,
         c.async_encoded,
-        c.extract_started,
-        c.extract_finished,
+        c.extract_starts,
+        c.extract_completions,
+        c.extract_aborts,
         c.ticks,
     );
 
@@ -1750,9 +1765,10 @@ fn tui_stage_stub_host_invariants() {
     if cases >= 16 {
         assert!(c.saving_destination > 0, "expected Mode::Saving(Destination) coverage");
         assert!(c.saving_save > 0, "expected Mode::Saving(Save) coverage");
+        // Extraction start/finish/abort flows are covered deterministically by
+        // `tui_fuzzer_deterministic_saving_and_extract_purposes`; the stub fuzzer still
+        // reports transition counts (`ext_start`, `ext_done`, `ext_abort`) above.
         assert!(c.saving_extract > 0, "expected Mode::Saving(Extract) coverage");
-        assert!(c.extract_started > 0, "expected active extraction coverage");
-        assert!(c.extract_finished > 0, "expected finished extraction coverage");
     }
 
     if cases >= 24 {
