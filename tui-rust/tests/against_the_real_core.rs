@@ -1623,3 +1623,137 @@ fn save_and_extract_remember_accepted_paths_against_core() {
         assert_eq!(reopened.saving().unwrap().name(), "custom.mtxcfg");
     });
 }
+
+#[cfg(unix)]
+#[test]
+fn extract_through_symlink_parent_traversal_targets_resolved_directory() {
+    let Some(mkvmerge) = common::mkvmerge_binary() else {
+        return;
+    };
+    with_core!(client, scratch, {
+        let other = scratch.join("other");
+        let child = other.join("child");
+        std::fs::create_dir_all(&child).expect("other/child");
+        let link = scratch.join("link");
+        std::os::unix::fs::symlink(&child, &link).expect("symlink");
+
+        let top_picked = scratch.join("picked.srt");
+        let other_picked = other.join("picked.srt");
+        std::fs::write(&top_picked, "TOP SENTINEL\n").expect("write top picked");
+        std::fs::write(&other_picked, "OTHER OLD\n").expect("write other picked");
+
+        let sub_in = scratch.join("input.srt");
+        std::fs::write(&sub_in, "1\n00:00:01,000 --> 00:00:02,000\nExtracted via symlink\n\n")
+            .expect("write input srt");
+        let audio = generate_inputs(scratch, &["Show.eng.wav"]);
+        let source = scratch.join("Show.mkv");
+        let built = std::process::Command::new(&mkvmerge)
+            .args([
+                "-q",
+                "-o",
+                source.to_str().unwrap(),
+                audio[0].as_str(),
+                "--language",
+                "0:eng",
+                sub_in.to_str().unwrap(),
+            ])
+            .status()
+            .expect("run mkvmerge");
+        assert!(built.success(), "mkvmerge fixture build failed: {built:?}");
+
+        let state: State = serde_json::from_value(
+            client
+                .call("merge.addFiles", json!({ "paths": [source.to_str().unwrap()] }))
+                .expect("adding mkv"),
+        )
+        .expect("state");
+
+        let mut app = App::new(state);
+        app.learn_extract(true);
+        app.set_viewport(8, 8, 8, 8);
+        let sub_row = app
+            .rows()
+            .iter()
+            .position(|row| {
+                row.track()
+                    .and_then(|idx| app.state.track(idx))
+                    .is_some_and(|t| t.kind == "subtitles")
+            })
+            .expect("subtitle row");
+        app.tracks.move_to(sub_row, app.rows().len(), 8);
+
+        let mut encoder = None;
+        let mut reordering = None;
+
+        // 1. Pasting `link/../picked.srt` lists `other/`, prompts overwrite, replaces `other/picked.srt`, leaves `top/picked.srt` untouched.
+        assert_eq!(app.act(Action::Extract), None);
+        let pasted = format!("{}/../picked.srt", link.display());
+        assert!(app.paste_in_saving(&pasted));
+        assert_eq!(
+            std::fs::canonicalize(app.saving().unwrap().directory()).expect("canon dir"),
+            std::fs::canonicalize(&other).expect("canon other")
+        );
+        assert!(app.saving().unwrap().matches().iter().any(|e| e.name == "picked.srt"));
+
+        assert_eq!(
+            app.key_in_saving(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::NONE),
+            None,
+            "expected overwrite confirmation for existing other/picked.srt"
+        );
+        assert!(
+            app.mode()
+                .confirming()
+                .is_some_and(|c| c.question().contains("picked.srt"))
+        );
+        let req = app
+            .key_in_confirm(
+                crossterm::event::KeyCode::Char('y'),
+                crossterm::event::KeyModifiers::NONE,
+            )
+            .expect("extract overwrite request");
+        mkvtui::session::apply(&mut client, &mut encoder, &mut app, req, &mut reordering);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while app.activity() == mkvtui::app::Activity::Extracting {
+            assert!(std::time::Instant::now() < deadline, "extract timed out");
+            let _ = mkvtui::session::drain_notifications(&mut client, &mut app);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        assert!(
+            std::fs::read_to_string(&other_picked)
+                .expect("read other/picked.srt")
+                .contains("Extracted via symlink")
+        );
+        assert_eq!(
+            std::fs::read_to_string(&top_picked).expect("read top picked.srt"),
+            "TOP SENTINEL\n"
+        );
+
+        // 2. When only `top/picked.srt` exists, `link/../picked.srt` does not prompt overwrite and never touches `top/picked.srt`.
+        std::fs::remove_file(&other_picked).expect("remove other picked");
+        assert_eq!(app.act(Action::Extract), None);
+        assert!(app.paste_in_saving(&pasted));
+        let fresh_req = app
+            .key_in_saving(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::NONE)
+            .expect("fresh extract without overwrite prompt");
+        mkvtui::session::apply(&mut client, &mut encoder, &mut app, fresh_req, &mut reordering);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while app.activity() == mkvtui::app::Activity::Extracting {
+            assert!(std::time::Instant::now() < deadline, "extract timed out");
+            let _ = mkvtui::session::drain_notifications(&mut client, &mut app);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        assert!(
+            std::fs::read_to_string(&other_picked)
+                .expect("read fresh other/picked.srt")
+                .contains("Extracted via symlink")
+        );
+        assert_eq!(
+            std::fs::read_to_string(&top_picked).expect("read top picked.srt"),
+            "TOP SENTINEL\n"
+        );
+    });
+}

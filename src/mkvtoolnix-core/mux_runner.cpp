@@ -209,7 +209,7 @@ runMux(Merge::MuxConfig const &config,
   }
 
   if (!config.m_chapters.isEmpty() && effectiveWebmMode(config)) {
-    auto path = QDir{workingDirectory}.absoluteFilePath(config.m_chapters);
+    auto path = Merge::resolvePathPreservingLeaf(config.m_chapters, workingDirectory);
     if (auto warning = webmChapterWarning(path); !warning.isEmpty())
       report(warning, true);
   }

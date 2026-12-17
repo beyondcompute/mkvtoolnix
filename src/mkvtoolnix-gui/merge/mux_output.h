@@ -28,6 +28,16 @@ private:
   QStringList m_inputs;
 };
 
+struct ResolvedPath {
+  QString path;
+  QString parentPath;
+  QString fileName;
+  bool    parentResolved{true};
+};
+
+ResolvedPath resolvePathParts(QString const &rawPath, QString const &baseDir = {});
+QString resolvePathPreservingLeaf(QString const &rawPath, QString const &baseDir = {});
+
 QStringList activeAdditionalOptionTokens(MuxConfig const &config);
 bool splitOutputMatches(QString const &splitDestination, QString const &candidatePath);
 QStringList existingMuxOutputs(MuxConfig const &config);

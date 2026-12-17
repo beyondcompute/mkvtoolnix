@@ -7613,6 +7613,115 @@ scenario "merge.extract refuses mismatched Matroska attachments after source cha
   end
 end
 
+scenario "extract, mux, and chapter import resolve symlinked parents before collapsing '..'" do |c, tmp_dir|
+  other = File.join(tmp_dir, "other")
+  child = File.join(other, "child")
+  FileUtils.mkdir_p(child)
+  link = File.join(tmp_dir, "link")
+  File.symlink(child, link)
+
+  wav = write_wav(File.join(tmp_dir, "clip.wav"), 8_000, channels: 1, rate: 8_000)
+  sub_in = File.join(tmp_dir, "source.srt")
+  File.write(sub_in, "1\n00:00:01,000 --> 00:00:02,000\nExtracted via symlink\n\n")
+  sub_mkv = File.join(tmp_dir, "sub_source.mkv")
+  expect(system(MKVMERGE, "-q", "-o", sub_mkv, wav, sub_in), "failed to build sub_source.mkv")
+
+  # 1. Extract through `link/../picked.srt` updates `other/picked.srt` and never touches top-level `picked.srt`.
+  top_picked   = File.join(tmp_dir, "picked.srt")
+  other_picked = File.join(other, "picked.srt")
+  File.write(top_picked, "TOP PICKED\n")
+  File.write(other_picked, "OTHER OLD\n")
+
+  st = c.result("merge.new", "paths" => [ sub_mkv ])
+  sub = st["tracks"].find { |t| t["type"] == "subtitles" }
+  expect(sub, "expected subtitle track in #{st['tracks'].inspect}")
+
+  c.result("merge.extract", "track" => sub["id"], "path" => File.join(link, "..", "picked.srt"), "overwrite" => true)
+  fin = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(fin["status"] == "ok", "symlink extract overwrite failed: #{fin.inspect}")
+  expect(File.read(other_picked).include?("Extracted via symlink"), "other/picked.srt was not updated")
+  expect(File.read(top_picked) == "TOP PICKED\n", "top-level picked.srt was clobbered: #{File.read(top_picked).inspect}")
+
+  # When only the unrelated top-level file exists, `overwrite => false` writes `other/picked.srt` cleanly.
+  File.delete(other_picked)
+  c.result("merge.extract", "track" => sub["id"], "path" => File.join(link, "..", "picked.srt"), "overwrite" => false)
+  fin_new = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(fin_new["status"] == "ok", "symlink extract fresh failed: #{fin_new.inspect}")
+  expect(File.read(other_picked).include?("Extracted via symlink"), "other/picked.srt was not created")
+  expect(File.read(top_picked) == "TOP PICKED\n", "top-level picked.srt was touched on fresh extract")
+
+  # Broken symlink `..` must be rejected rather than lexically collapsed to top-level `picked.srt`.
+  broken = File.join(tmp_dir, "broken_link")
+  File.symlink(File.join(tmp_dir, "missing", "child"), broken)
+  broken_err = c.call("merge.extract", "track" => sub["id"], "path" => File.join(broken, "..", "picked.srt"), "overwrite" => true)["error"]
+  expect(broken_err && broken_err["code"] == -32602, "expected InvalidParams for broken symlink extract: #{broken_err.inspect}")
+  expect(File.read(top_picked) == "TOP PICKED\n", "broken symlink clobbered top-level picked.srt")
+
+  # 2. Mux to `link/../movie.mka` updates `other/movie.mka` and leaves top-level `movie.mka` untouched.
+  top_mka   = File.join(tmp_dir, "movie.mka")
+  other_mka = File.join(other, "movie.mka")
+  File.binwrite(top_mka, "TOP MKA".b)
+  File.binwrite(other_mka, "OTHER MKA".b)
+
+  c.result("merge.new", "paths" => [ wav ])
+  set_dest = c.result("merge.set", "key" => "destination", "value" => File.join(link, "..", "movie.mka"))
+  expect(set_dest["state"]["global"]["destinationExists"] == true, "expected destinationExists for other/movie.mka")
+  c.result("merge.run", "overwrite" => true)
+  mux_over = c.wait_for_notification("merge.finished")["params"]
+  expect(mux_over["status"] == "ok", "symlink mux overwrite failed: #{mux_over.inspect}")
+  expect(File.binread(other_mka) != "OTHER MKA".b && File.size(other_mka) > 100, "other/movie.mka was not overwritten")
+  expect(File.binread(top_mka) == "TOP MKA".b, "top-level movie.mka was clobbered on mux")
+
+  File.delete(other_mka)
+  c.result("merge.set", "key" => "destination", "value" => File.join(link, "..", "movie.mka"))
+  st_fresh = c.result("merge.state")
+  expect(st_fresh["global"]["destinationExists"] == false, "unexpected destinationExists from unrelated top-level movie.mka")
+  c.result("merge.run", "overwrite" => false)
+  mux_fresh = c.wait_for_notification("merge.finished")["params"]
+  expect(mux_fresh["status"] == "ok", "symlink mux fresh failed: #{mux_fresh.inspect}")
+  expect(File.exist?(other_mka) && File.size(other_mka) > 100, "other/movie.mka was not created")
+  expect(File.binread(top_mka) == "TOP MKA".b, "top-level movie.mka was touched on fresh mux")
+
+  # 3. Importing `link/../chap.xml` loads `other/chap.xml`, never top-level `chap.xml`.
+  write_chap = lambda do |path, title|
+    File.write(path, <<~XML)
+      <?xml version="1.0"?>
+      <!DOCTYPE Chapters SYSTEM "matroskachapters.dtd">
+      <Chapters>
+        <EditionEntry>
+          <ChapterAtom>
+            <ChapterTimeStart>00:00:00.000000000</ChapterTimeStart>
+            <ChapterDisplay>
+              <ChapterString>#{title}</ChapterString>
+              <ChapterLanguage>eng</ChapterLanguage>
+            </ChapterDisplay>
+          </ChapterAtom>
+        </EditionEntry>
+      </Chapters>
+    XML
+  end
+  top_chap   = File.join(tmp_dir, "chap.xml")
+  other_chap = File.join(other, "chap.xml")
+  write_chap.call(top_chap, "Top Chapter")
+  write_chap.call(other_chap, "Other Chapter")
+
+  c.result("merge.new", "paths" => [ wav, File.join(link, "..", "chap.xml") ])
+  chap_out = File.join(tmp_dir, "chap_out.mka")
+  c.result("merge.set", "key" => "destination", "value" => chap_out)
+  c.result("merge.run")
+  chap_mux = c.wait_for_notification("merge.finished")["params"]
+  expect(chap_mux["status"] == "ok", "chapter mux failed: #{chap_mux.inspect}")
+  extracted_chap, st_chap = Open3.capture2(MKVEXTRACT, chap_out, "chapters")
+  expect(st_chap.success?, "mkvextract chapters failed")
+  expect(extracted_chap.include?("Other Chapter") && !extracted_chap.include?("Top Chapter"),
+         "expected Other Chapter from symlinked path, got:\n#{extracted_chap}")
+
+  File.delete(other_chap)
+  c.result("merge.new", "paths" => [ wav ])
+  missing_err = c.call("merge.addFiles", "paths" => [ File.join(link, "..", "chap.xml") ])["error"]
+  expect(missing_err, "expected error importing deleted other/chap.xml instead of falling back to top-level chap.xml")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

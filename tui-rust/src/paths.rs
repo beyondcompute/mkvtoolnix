@@ -188,6 +188,45 @@ fn normalize_path(path: &Path) -> PathBuf {
     normalized
 }
 
+fn resolve_parent_traversal(abs: &Path, is_dir_path: bool) -> PathBuf {
+    let normalized = normalize_path(abs);
+    if !normalized
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return normalized;
+    }
+
+    let mut cur = normalized.clone();
+    let leaf = if !is_dir_path
+        && let Some(std::path::Component::Normal(name)) = cur.components().next_back()
+    {
+        let owned = name.to_os_string();
+        let _ = cur.pop();
+        Some(owned)
+    } else {
+        None
+    };
+
+    let mut tail = Vec::new();
+    loop {
+        if let Ok(mut resolved) = std::fs::canonicalize(&cur) {
+            for segment in tail.into_iter().rev() {
+                resolved.push(segment);
+            }
+            if let Some(leaf) = leaf {
+                resolved.push(leaf);
+            }
+            return resolved;
+        }
+        let Some(std::path::Component::Normal(segment)) = cur.components().next_back() else {
+            return normalized;
+        };
+        tail.push(segment.to_os_string());
+        let _ = cur.pop();
+    }
+}
+
 /// Parent of the directory currently being listed and the name of the directory being left.
 /// Uses `std::path::absolute` without canonicalizing so symlinks are not rewritten.
 pub fn parent_directory(typed: &str) -> Option<(String, String)> {
@@ -196,14 +235,7 @@ pub fn parent_directory(typed: &str) -> Option<(String, String)> {
     } else {
         split(typed).0
     };
-    let mut directory = normalize_path(&std::path::absolute(path).ok()?);
-    if matches!(
-        directory.components().next_back(),
-        Some(std::path::Component::ParentDir)
-    ) && let Ok(resolved) = std::fs::canonicalize(&directory)
-    {
-        directory = resolved;
-    }
+    let directory = resolve_parent_traversal(&std::path::absolute(path).ok()?, true);
     let left = directory.file_name()?.to_str()?.to_owned();
     let parent = directory.parent()?;
     parent.to_str()?;
@@ -239,7 +271,7 @@ pub fn absolutize(typed: &str) -> String {
     let trailing_slash = expanded.ends_with(std::path::is_separator) && expanded.len() > 1;
     let path = Path::new(&expanded);
     let resolved = std::path::absolute(path)
-        .map(|abs| normalize_path(&abs))
+        .map(|abs| resolve_parent_traversal(&abs, trailing_slash))
         .unwrap_or_else(|_| path.to_path_buf());
     if trailing_slash {
         with_separator(&resolved)
@@ -804,9 +836,62 @@ mod tests {
         let input = format!("{}/../s2/ep.mkv", link.display());
         let resolved = absolutize(&input);
         assert!(
+            !resolved.contains(".."),
+            "absolutize left '..' uncollapsed: {resolved}"
+        );
+        assert!(
             std::path::Path::new(&resolved).is_file(),
             "absolutize collapsed symlink/.. to a nonexistent path: {resolved}"
         );
+        assert_eq!(
+            std::fs::canonicalize(&resolved).expect("canon resolved"),
+            std::fs::canonicalize(&target_file).expect("canon target")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn absolutize_resolves_symlink_parent_preserving_leaf_and_leaves_broken_symlink_uncollapsed() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let other = root.path().join("other");
+        let child = other.join("child");
+        std::fs::create_dir_all(&child).expect("other/child");
+
+        let top_picked = root.path().join("picked.srt");
+        let other_picked = other.join("picked.srt");
+        std::fs::write(&top_picked, b"top").expect("top picked");
+        std::fs::write(&other_picked, b"other").expect("other picked");
+
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&child, &link).expect("symlink");
+
+        // Even when the leaf does not exist yet or is distinct, `link/../leaf` resolves through `other/`.
+        let resolved_existing = absolutize(&format!("{}/../picked.srt", link.display()));
+        assert_eq!(
+            resolved_existing,
+            other
+                .canonicalize()
+                .expect("canon other")
+                .join("picked.srt")
+                .to_string_lossy()
+        );
+
+        let resolved_new = absolutize(&format!("{}/../fresh.srt", link.display()));
+        assert_eq!(
+            resolved_new,
+            other
+                .canonicalize()
+                .expect("canon other")
+                .join("fresh.srt")
+                .to_string_lossy()
+        );
+
+        // Broken symlink must not lexically collapse onto `root/picked.srt`.
+        let broken = root.path().join("broken_link");
+        std::os::unix::fs::symlink(root.path().join("missing/child"), &broken).expect("broken symlink");
+        let resolved_broken = absolutize(&format!("{}/../picked.srt", broken.display()));
+        assert_ne!(resolved_broken, top_picked.to_string_lossy());
+        assert!(resolved_broken.contains(".."), "expected uncollapsed '..': {resolved_broken}");
     }
 
     #[test]

@@ -38,6 +38,7 @@
 #include "common/xml/ebml_tags_converter.h"
 #include "mkvtoolnix-core/attachments.h"
 #include "mkvtoolnix-core/chapters.h"
+#include "mkvtoolnix-gui/merge/mux_output.h"
 #include "mkvtoolnix-core/chapters_xml.h"
 #include "mkvtoolnix-core/cover_art.h"
 #include "mkvtoolnix-core/destination.h"
@@ -245,7 +246,8 @@ sameMetadataPath(QString const &a,
                  QString const &b) {
   return !a.isEmpty()
       && !b.isEmpty()
-      && (QDir::fromNativeSeparators(QDir::cleanPath(a)) == QDir::fromNativeSeparators(QDir::cleanPath(b)));
+      && (QDir::fromNativeSeparators(Merge::resolvePathPreservingLeaf(a))
+          == QDir::fromNativeSeparators(Merge::resolvePathPreservingLeaf(b)));
 }
 
 bool
@@ -302,7 +304,8 @@ classifyOpenInputs(QStringList const &paths,
   PreparedOpenInputs prepared;
   QStringList chapterPaths;
 
-  for (auto const &path : paths) {
+  for (auto const &rawPath : paths) {
+    auto const path = Merge::resolvePathPreservingLeaf(rawPath);
     if (classifyXml && hasXmlExtension(path)) {
       auto classified = classifyOpenXml(path);
       if ((classified.role == XmlRole::Invalid) || (classified.role == XmlRole::Unsupported)) {
@@ -324,7 +327,7 @@ classifyOpenInputs(QStringList const &paths,
   }
 
   if (!chapterPaths.isEmpty())
-    prepared.chapterPath = QFileInfo{chapterPaths.first()}.absoluteFilePath();
+    prepared.chapterPath = chapterPaths.first();
 
   return prepared;
 }
@@ -1337,7 +1340,8 @@ Server::dispatch(Rpc::Request const &request) {
   }
 
   if (auto const *command = std::get_if<Rpc::Open>(&request)) {
-    auto const &path = command->path;
+    auto const resolved = Merge::resolvePathParts(command->path);
+    auto const &path = resolved.path;
 
     QFileInfo openInfo{path};
     if (!openInfo.exists())
@@ -1371,7 +1375,12 @@ Server::dispatch(Rpc::Request const &request) {
   }
 
   if (auto const *command = std::get_if<Rpc::Save>(&request)) {
-    auto const &path = command->path;
+    if (command->path.trimmed().isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams, Q("path must not be empty"));
+    auto const resolved = Merge::resolvePathParts(command->path);
+    if (!resolved.parentResolved || resolved.fileName.isEmpty() || QFileInfo{resolved.path}.isDir())
+      return DispatchResult::error(RpcError::InvalidParams, Q("saving %1 failed: invalid destination").arg(command->path));
+    auto const &path = resolved.path;
 
     auto options = m_session.config->buildMkvmergeOptions().effectiveOptions(Util::DontEscape);
     auto inputs  = Merge::collectInputPaths(*m_session.config, options);
@@ -1612,7 +1621,7 @@ Server::dispatch(Rpc::Request const &request) {
     // hermetic identification by putting a fake mkvmerge on PATH, with no
     // patch at all, so the door would buy a second route to a property we
     // already have at a price we have been avoiding paying.
-    auto const &path = command->path;
+    auto const path = Merge::resolvePathPreservingLeaf(command->path);
 
     QString error;
     auto file = identifyFile(path, error);
@@ -1664,13 +1673,14 @@ Server::dispatch(Rpc::Request const &request) {
       if (effectiveWebmMode(*m_session.config))
         return DispatchResult::error(RpcError::InvalidParams, Q("WebM does not support attachments"));
 
-      for (auto const &path : command->attachments) {
-        QFileInfo info{path};
+      for (auto const &rawAttachmentPath : command->attachments) {
+        auto const resolvedPath = Merge::resolvePathPreservingLeaf(rawAttachmentPath);
+        QFileInfo info{resolvedPath};
         if (!info.isFile() || !info.isReadable() || (info.size() <= 0))
-          return DispatchResult::error(RpcError::InvalidParams, Q("Cannot attach %1").arg(path));
-        auto prep = prepareAttachment(*m_session.config, info.absoluteFilePath(), true);
+          return DispatchResult::error(RpcError::InvalidParams, Q("Cannot attach %1").arg(rawAttachmentPath));
+        auto prep = prepareAttachment(*m_session.config, resolvedPath, true);
         if (!prep.attachment)
-          return DispatchResult::error(RpcError::InvalidParams, Q("Attachment %1 exceeds the Matroska size limit").arg(path));
+          return DispatchResult::error(RpcError::InvalidParams, Q("Attachment %1 exceeds the Matroska size limit").arg(rawAttachmentPath));
         additions << prep.attachment;
       }
     }
@@ -1949,9 +1959,11 @@ Server::dispatch(Rpc::Request const &request) {
     if (!hasRegularTrack)
       return DispatchResult::error(RpcError::InvalidParams, Q("there are no regular tracks to append to"));
 
-    auto const &paths = std::get<Rpc::AppendFiles::Paths>(command->sources).paths;
+    QStringList resolvedPaths;
+    for (auto const &rawPath : std::get<Rpc::AppendFiles::Paths>(command->sources).paths)
+      resolvedPaths << Merge::resolvePathPreservingLeaf(rawPath);
     QString error;
-    auto identified = identifyAll(paths, error);
+    auto identified = identifyAll(resolvedPaths, error);
 
     if (!identified)
       return DispatchResult::error(RpcError::IdentifyFailed, error);
@@ -2042,13 +2054,14 @@ Server::dispatch(Rpc::Request const &request) {
     if (effectiveWebmMode(*m_session.config))
       return DispatchResult::error(RpcError::InvalidParams, Q("WebM does not support attachments"));
     QList<Merge::AttachmentPtr> additions;
-    for (auto const &path : command->paths) {
-      QFileInfo info{path};
+    for (auto const &rawAttachmentPath : command->paths) {
+      auto const resolvedPath = Merge::resolvePathPreservingLeaf(rawAttachmentPath);
+      QFileInfo info{resolvedPath};
       if (!info.isFile() || !info.isReadable() || (info.size() <= 0))
-        return DispatchResult::error(RpcError::InvalidParams, Q("Cannot attach %1").arg(path));
-      auto result = prepareAttachment(*m_session.config, info.absoluteFilePath(), true);
+        return DispatchResult::error(RpcError::InvalidParams, Q("Cannot attach %1").arg(rawAttachmentPath));
+      auto result = prepareAttachment(*m_session.config, resolvedPath, true);
       if (!result.attachment)
-        return DispatchResult::error(RpcError::InvalidParams, Q("Attachment %1 exceeds the Matroska size limit").arg(path));
+        return DispatchResult::error(RpcError::InvalidParams, Q("Attachment %1 exceeds the Matroska size limit").arg(rawAttachmentPath));
       additions << result.attachment;
     }
     auto before = Snapshot::of(*m_session.config);
@@ -2284,8 +2297,8 @@ Server::dispatch(Rpc::Request const &request) {
   }
 
   if (auto const *command = std::get_if<Rpc::ReplaceMetadata>(&request)) {
-    auto const &id   = command->track;
-    auto const &path = command->path;
+    auto const &id = command->track;
+    auto const path = command->path.isEmpty() ? QString{} : Merge::resolvePathPreservingLeaf(command->path);
 
     if (id == Q("chapters")) {
       if (!hasStandaloneChapters(*m_session.config))
@@ -2302,9 +2315,8 @@ Server::dispatch(Rpc::Request const &request) {
         return DispatchResult::error(RpcError::InvalidParams, checked.error);
 
       auto before = Snapshot::of(*m_session.config);
-      auto absPath = QFileInfo{path}.absoluteFilePath();
-      m_session.config->m_chapters = absPath;
-      m_session.markStandaloneChaptersEdit(absPath);
+      m_session.config->m_chapters = path;
+      m_session.markStandaloneChaptersEdit(path);
       m_session.recordUndo(Q("editing chapters"), before, *m_session.config);
       return DispatchResult::ok(stateObject(m_session));
     }
@@ -2889,23 +2901,23 @@ Server::dispatch(Rpc::Request const &request) {
       if (auto incompleteError = checkExtent(part->m_fileName))
         return DispatchResult::error(RpcError::InvalidParams, *incompleteError);
 
-    auto const destRaw = rawPath.trimmed();
-    if (destRaw.isEmpty())
+    if (rawPath.trimmed().isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, Q("path must not be empty"));
 
-    QFileInfo destInfo{destRaw};
-    if (!QFileInfo{destInfo.dir().absolutePath()}.isDir())
-      return DispatchResult::error(RpcError::InvalidParams, Q("output folder does not exist: %1").arg(destInfo.dir().absolutePath()));
+    auto const resolved = Merge::resolvePathParts(rawPath);
+    if (!resolved.parentResolved || !QFileInfo{resolved.parentPath}.isDir())
+      return DispatchResult::error(RpcError::InvalidParams, Q("output folder does not exist: %1").arg(resolved.parentPath));
 
-    if (destInfo.isDir())
-      return DispatchResult::error(RpcError::InvalidParams, Q("the destination is a directory: %1").arg(destInfo.absoluteFilePath()));
+    QFileInfo destInfo{resolved.path};
+    if (resolved.fileName.isEmpty() || destInfo.isDir())
+      return DispatchResult::error(RpcError::InvalidParams, Q("the destination is a directory: %1").arg(resolved.path));
 
     auto protectedPaths = Merge::collectInputPaths(*m_session.config, {}, true);
     protectedPaths << track->m_file->m_fileName;
     for (auto const &part : track->m_file->m_additionalParts)
       protectedPaths << part->m_fileName;
 
-    auto const destination = destInfo.absoluteFilePath();
+    auto const &destination = resolved.path;
     if (Merge::isSourcePath(destination, protectedPaths))
       return DispatchResult::error(RpcError::InvalidParams, Q("the destination would overwrite a source file: %1").arg(destination));
 

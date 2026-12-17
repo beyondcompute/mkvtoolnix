@@ -20,7 +20,7 @@ namespace {
 
 QString
 destinationKey(QString const &path) {
-  auto clean = QDir::toNativeSeparators(QDir::cleanPath(QFileInfo{path}.absoluteFilePath()));
+  auto clean = QDir::toNativeSeparators(Merge::resolvePathPreservingLeaf(path));
 #if defined(SYS_APPLE)
   return clean.normalized(QString::NormalizationForm_D).toLower();
 #elif defined(SYS_WINDOWS)

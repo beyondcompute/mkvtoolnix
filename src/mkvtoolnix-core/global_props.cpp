@@ -6,6 +6,7 @@
 #include "common/bcp47.h"
 #include "common/qt.h"
 #include "mkvtoolnix-core/global_props.h"
+#include "mkvtoolnix-gui/merge/mux_output.h"
 
 namespace mtx::gui::Core {
 
@@ -190,7 +191,7 @@ setGlobalProperty(Merge::MuxConfig &config,
   }
 
   if      (key == Q("destination")) {
-    config.m_destination = text;
+    config.m_destination = (!text.isEmpty() && text.contains(Q(".."))) ? Merge::resolvePathPreservingLeaf(text) : text;
 
     // What was last *derived* is deliberately left alone, because that is what
     // says this one was not: the policy keeps a destination the user chose by
@@ -212,14 +213,14 @@ setGlobalProperty(Merge::MuxConfig &config,
     }
   }
   else if (key == Q("title"))                           config.m_title                          = text;
-  else if (key == Q("globalTags"))                      config.m_globalTags                     = text;
-  else if (key == Q("segmentInfo"))                     config.m_segmentInfo                    = text;
+  else if (key == Q("globalTags"))                      config.m_globalTags                     = (!text.isEmpty() && text.contains(Q(".."))) ? Merge::resolvePathPreservingLeaf(text) : text;
+  else if (key == Q("segmentInfo"))                     config.m_segmentInfo                    = (!text.isEmpty() && text.contains(Q(".."))) ? Merge::resolvePathPreservingLeaf(text) : text;
   else if (key == Q("split-options"))                   config.m_splitOptions                   = text;
   else if (key == Q("additional-options"))              config.m_additionalOptions              = text;
   else if (key == Q("segment-uids"))                    config.m_segmentUIDs                    = text;
   else if (key == Q("previous-segment-uid"))            config.m_previousSegmentUID             = text;
   else if (key == Q("next-segment-uid"))                config.m_nextSegmentUID                 = text;
-  else if (key == Q("chapters"))                        config.m_chapters                       = text;
+  else if (key == Q("chapters"))                        config.m_chapters                       = (!text.isEmpty() && text.contains(Q(".."))) ? Merge::resolvePathPreservingLeaf(text) : text;
   else if (key == Q("chapter-charset"))                 config.m_chapterCharacterSet            = text;
   else if (key == Q("chapter-delay"))                   config.m_chapterDelay                   = text;
   else if (key == Q("chapter-stretch-by"))              config.m_chapterStretchBy               = text;

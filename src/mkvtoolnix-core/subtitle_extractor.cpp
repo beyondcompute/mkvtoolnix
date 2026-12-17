@@ -352,26 +352,26 @@ runExtraction(ExtractJob const &job,
     return outcome;
   }
 
-  QFileInfo destInfo{job.destination};
-  auto const parentPath = destInfo.dir().absolutePath();
-  if (!QFileInfo{parentPath}.isDir()) {
-    reportLine(outcome, callbacks, Q("Output folder does not exist: %1").arg(parentPath), 'e');
+  auto const resolvedDest = Merge::resolvePathParts(job.destination);
+  if (!resolvedDest.parentResolved || !QFileInfo{resolvedDest.parentPath}.isDir()) {
+    reportLine(outcome, callbacks, Q("Output folder does not exist: %1").arg(resolvedDest.parentPath), 'e');
     return outcome;
   }
-  QDir parentDir{parentPath};
+  QDir parentDir{resolvedDest.parentPath};
 
-  if (destInfo.isDir()) {
-    reportLine(outcome, callbacks, Q("The destination is a directory: %1").arg(job.destination), 'e');
+  QFileInfo destInfo{resolvedDest.path};
+  if (resolvedDest.fileName.isEmpty() || destInfo.isDir()) {
+    reportLine(outcome, callbacks, Q("The destination is a directory: %1").arg(resolvedDest.path), 'e');
     return outcome;
   }
 
-  if (Merge::isSourcePath(job.destination, job.protectedPaths)) {
-    reportLine(outcome, callbacks, Q("The destination would overwrite a source file: %1").arg(job.destination), 'e');
+  if (Merge::isSourcePath(resolvedDest.path, job.protectedPaths)) {
+    reportLine(outcome, callbacks, Q("The destination would overwrite a source file: %1").arg(resolvedDest.path), 'e');
     return outcome;
   }
 
   if ((destInfo.exists() || destInfo.isSymLink()) && !job.overwrite) {
-    reportLine(outcome, callbacks, Q("The destination already exists: %1").arg(job.destination), 'e');
+    reportLine(outcome, callbacks, Q("The destination already exists: %1").arg(resolvedDest.path), 'e');
     return outcome;
   }
 
@@ -381,7 +381,7 @@ runExtraction(ExtractJob const &job,
     return outcome;
   }
 
-  auto stagedPath = stage.filePath(destInfo.fileName());
+  auto stagedPath = stage.filePath(resolvedDest.fileName);
   auto mkvextract = Util::Settings::exeWithPath(Q("mkvextract"));
 
   // Start optimistically so stage helpers preserve DoneWarnings across stages.
@@ -390,9 +390,9 @@ runExtraction(ExtractJob const &job,
   QStringList normalizedSources;
   normalizedSources.reserve(job.sourceFiles.size());
   for (auto const &src : job.sourceFiles)
-    normalizedSources << QFileInfo{src}.absoluteFilePath();
+    normalizedSources << Merge::resolvePathPreservingLeaf(src);
 
-  auto const normalizedDestination = destInfo.absoluteFilePath();
+  auto const &normalizedDestination = resolvedDest.path;
 
   auto bridgeWithMkvmerge = [&](QStringList const &bridgeFlags,
                                 QString const &scratchMkv,

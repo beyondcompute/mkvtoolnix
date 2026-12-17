@@ -33,9 +33,68 @@ struct PromotedOutput {
   bool installed{};
 };
 
+bool
+isPathSeparator(QChar ch) {
+#if defined(SYS_WINDOWS)
+  return (ch == QLatin1Char{'/'}) || (ch == QLatin1Char{'\\'});
+#else
+  return ch == QLatin1Char{'/'};
+#endif
+}
+
+QString
+joinParentAndLeaf(QString const &parent,
+                  QString const &leaf) {
+  if (leaf.isEmpty())
+    return parent;
+  if (parent.isEmpty())
+    return leaf;
+  if (isPathSeparator(parent.back()))
+    return parent + leaf;
+  return parent + QLatin1Char{'/'} + leaf;
+}
+
+bool
+isRootPath(QString const &path) {
+  if (path == Q("/"))
+    return true;
+#if defined(SYS_WINDOWS)
+  if (path == Q("\\"))
+    return true;
+  if ((path.size() == 3) && path[0].isLetter() && (path[1] == QLatin1Char{':'}) && isPathSeparator(path[2]))
+    return true;
+#endif
+  return false;
+}
+
+QString
+trimTrailingSeparatorsPreservingRoot(QString path) {
+  while ((path.size() > 1) && !isRootPath(path) && isPathSeparator(path.back()))
+    path.chop(1);
+  return path;
+}
+
+qsizetype
+lastSeparatorIndex(QString const &path) {
+#if defined(SYS_WINDOWS)
+  return std::max(path.lastIndexOf(QLatin1Char{'/'}), path.lastIndexOf(QLatin1Char{'\\'}));
+#else
+  return path.lastIndexOf(QLatin1Char{'/'});
+#endif
+}
+
+QString
+boostPathToQString(boost::filesystem::path const &path) {
+#if defined(SYS_WINDOWS)
+  return QDir::fromNativeSeparators(QString::fromStdWString(path.wstring()));
+#else
+  return Q(path.string());
+#endif
+}
+
 QString
 approvalPath(QString const &path) {
-  auto absolute = QDir::cleanPath(QFileInfo{path}.absoluteFilePath());
+  auto absolute = resolvePathPreservingLeaf(path);
 #if defined(SYS_WINDOWS)
   return absolute.toCaseFolded();
 #elif defined(SYS_APPLE)
@@ -138,8 +197,8 @@ splitOutputFileNameRegex(QString const &fileName) {
 }
 
 QString
-normalizedDirectoryPath(QFileInfo const &info) {
-  auto clean = QDir::cleanPath(info.absolutePath());
+normalizedDirectoryPath(QString const &dirPath) {
+  auto clean = QDir::cleanPath(dirPath);
 #if defined(SYS_APPLE)
   return clean.normalized(QString::NormalizationForm_D).toLower();
 #elif defined(SYS_WINDOWS)
@@ -214,6 +273,97 @@ collectOptionInputs(QStringList const &options,
 
 }
 
+ResolvedPath
+resolvePathParts(QString const &rawPath,
+                 QString const &baseDir) {
+  if (rawPath.isEmpty())
+    return {{}, {}, {}, false};
+
+  auto combined = rawPath;
+  if (QFileInfo{combined}.isRelative()) {
+    auto base = baseDir.isEmpty() ? QDir::currentPath() : baseDir;
+    combined  = joinParentAndLeaf(trimTrailingSeparatorsPreservingRoot(base), combined);
+  }
+
+  auto const hadTrailingSep = (combined.size() > 1)
+                           && !isRootPath(combined)
+                           && isPathSeparator(combined.back());
+  auto const trimmed = trimTrailingSeparatorsPreservingRoot(combined);
+
+  QString parentPart;
+  QString fileName;
+  auto const sep = lastSeparatorIndex(trimmed);
+  if (hadTrailingSep || (sep < 0)) {
+    parentPart = trimmed;
+  } else {
+    auto const candidateLeaf = trimmed.mid(sep + 1);
+    if (!candidateLeaf.isEmpty() && (candidateLeaf != Q(".")) && (candidateLeaf != Q(".."))) {
+      fileName   = candidateLeaf;
+      auto const keepSep = (sep == 0)
+#if defined(SYS_WINDOWS)
+                        || ((sep == 2) && trimmed[0].isLetter() && (trimmed[1] == QLatin1Char{':'}))
+#endif
+                        ;
+      parentPart = keepSep ? trimmed.left(sep + 1) : trimTrailingSeparatorsPreservingRoot(trimmed.left(sep));
+    } else {
+      parentPart = trimmed;
+    }
+  }
+
+#if defined(SYS_WINDOWS)
+  auto const segments = parentPart.split(QRegularExpression{Q("[/\\\\]")}, Qt::SkipEmptyParts);
+#else
+  auto const segments = parentPart.split(QLatin1Char{'/'}, Qt::SkipEmptyParts);
+#endif
+  auto const hasParentTraversal = std::any_of(segments.cbegin(), segments.cend(),
+                                              [](auto const &seg) { return seg == Q(".."); });
+
+  if (!hasParentTraversal) {
+    auto const cleanParent = QDir::fromNativeSeparators(QDir::cleanPath(parentPart));
+    return {joinParentAndLeaf(cleanParent, fileName), cleanParent, fileName, true};
+  }
+
+  QStringList tail;
+  auto cur = parentPart;
+  while (!cur.isEmpty()) {
+    boost::system::error_code ec;
+    auto canon = boost::filesystem::canonical(mtx::fs::to_path(cur), ec);
+    if (!ec) {
+      auto resolvedParent = boostPathToQString(canon);
+      for (auto it = tail.crbegin(); it != tail.crend(); ++it)
+        resolvedParent = joinParentAndLeaf(resolvedParent, *it);
+      return {joinParentAndLeaf(resolvedParent, fileName), resolvedParent, fileName, true};
+    }
+
+    if (isRootPath(cur))
+      break;
+
+    auto const curSep = lastSeparatorIndex(cur);
+    if (curSep < 0)
+      break;
+
+    auto const seg = cur.mid(curSep + 1);
+    // Never pop `..` when canonicalize failed: doing so would lexically cross a broken symlink.
+    if (seg.isEmpty() || (seg == Q("..")))
+      break;
+
+    if (seg != Q("."))
+      tail << seg;
+
+    auto const keepSep = (curSep == 0)
+                      || ((curSep == 2) && cur[0].isLetter() && (cur[1] == QLatin1Char{':'}));
+    cur = keepSep ? cur.left(curSep + 1) : trimTrailingSeparatorsPreservingRoot(cur.left(curSep));
+  }
+
+  return {combined, parentPart, fileName, false};
+}
+
+QString
+resolvePathPreservingLeaf(QString const &rawPath,
+                          QString const &baseDir) {
+  return resolvePathParts(rawPath, baseDir).path;
+}
+
 bool
 isSourcePath(QString const &destination,
              QStringList const &sources) {
@@ -252,11 +402,10 @@ collectInputPaths(MuxConfig const &config,
     }
   }
   inputs.removeAll(QString{});
-  if (!workingDirectory.isEmpty()) {
-    QDir baseDir{workingDirectory};
-    for (auto &entry : inputs)
-      if (QFileInfo{entry}.isRelative())
-        entry = QDir::toNativeSeparators(QDir::cleanPath(baseDir.absoluteFilePath(entry)));
+  for (auto &entry : inputs) {
+    auto const hasParentTraversal = entry.contains(Q(".."));
+    if ((!workingDirectory.isEmpty() && QFileInfo{entry}.isRelative()) || hasParentTraversal)
+      entry = QDir::toNativeSeparators(resolvePathPreservingLeaf(entry, workingDirectory));
   }
   inputs.removeDuplicates();
   return inputs;
@@ -423,20 +572,20 @@ QString
 MuxOutput::prepare(MuxConfig const &config,
                    QStringList &options,
                    QString const &workingDirectory) {
-  QFileInfo wanted{config.m_destination};
-  m_parent = wanted.absoluteDir();
+  auto const resolved = resolvePathParts(config.m_destination, workingDirectory);
+  m_parent = QDir{resolved.parentPath};
 
+  QFileInfo wanted{resolved.path};
   if (config.m_destination.isEmpty()
-      || wanted.fileName().isEmpty()
-      || (wanted.fileName() == Q("."))
-      || (wanted.fileName() == Q(".."))
+      || !resolved.parentResolved
+      || resolved.fileName.isEmpty()
       || wanted.isDir()
       || !m_parent.exists())
     return QY("The destination must name a file in an existing directory: %1").arg(config.m_destination);
 
   m_inputs = collectInputPaths(config, options, true, workingDirectory);
 
-  if (isSourcePath(wanted.absoluteFilePath(), m_inputs))
+  if (isSourcePath(resolved.path, m_inputs))
     return QY("The destination would overwrite a source file: %1").arg(config.m_destination);
 
   auto at = options.indexOf(Q("--output"));
@@ -468,7 +617,7 @@ MuxOutput::prepare(MuxConfig const &config,
   if (!m_stage->isValid())
     return QY("The multiplexing working directory could not be created: %1").arg(m_stage->errorString());
 
-  options[at + 1] = m_stage->filePath(wanted.fileName());
+  options[at + 1] = m_stage->filePath(resolved.fileName);
   return {};
 }
 
@@ -478,16 +627,17 @@ splitOutputMatches(QString const &splitDestination,
   if (splitDestination.isEmpty() || candidatePath.isEmpty())
     return false;
 
-  QFileInfo splitInfo{QDir::toNativeSeparators(splitDestination)};
-  QFileInfo candidateInfo{QDir::toNativeSeparators(candidatePath)};
-  if (normalizedDirectoryPath(splitInfo) != normalizedDirectoryPath(candidateInfo))
+  auto const splitResolved     = resolvePathParts(QDir::fromNativeSeparators(splitDestination));
+  auto const candidateResolved = resolvePathParts(QDir::fromNativeSeparators(candidatePath));
+  if (!splitResolved.parentResolved || !candidateResolved.parentResolved
+      || (normalizedDirectoryPath(splitResolved.parentPath) != normalizedDirectoryPath(candidateResolved.parentPath)))
     return false;
 
-  auto candidateName = candidateInfo.fileName();
+  auto candidateName = candidateResolved.fileName;
 #if defined(SYS_APPLE)
   candidateName = candidateName.normalized(QString::NormalizationForm_D);
 #endif
-  return splitOutputFileNameRegex(splitInfo.fileName()).match(candidateName).hasMatch();
+  return splitOutputFileNameRegex(splitResolved.fileName).match(candidateName).hasMatch();
 }
 
 QStringList
@@ -521,20 +671,23 @@ existingMuxOutputs(MuxConfig const &config) {
   if (config.m_destination.isEmpty())
     return {};
 
-  auto nativeDestination = QDir::toNativeSeparators(config.m_destination);
-  QFileInfo destinationInfo{nativeDestination};
+  auto const resolved = resolvePathParts(QDir::fromNativeSeparators(config.m_destination));
+  if (!resolved.parentResolved || resolved.fileName.isEmpty())
+    return {};
+
+  QFileInfo destinationInfo{resolved.path};
 
   QStringList paths;
   if (destinationInfo.exists() || destinationInfo.isSymLink())
-    paths << destinationInfo.absoluteFilePath();
+    paths << resolved.path;
 
   if (!config.isSplittingEnabled())
     return paths;
 
   // When splitting, mkvmerge writes <base>-001.<suffix> rather than <base>.<suffix>,
   // so the files at risk are not the configured destination.
-  auto re  = splitOutputFileNameRegex(destinationInfo.fileName());
-  auto dir = destinationInfo.dir();
+  auto re  = splitOutputFileNameRegex(resolved.fileName);
+  QDir dir{resolved.parentPath};
 
   for (auto const &existing : dir.entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase)) {
 #if defined(SYS_APPLE)
@@ -543,7 +696,7 @@ existingMuxOutputs(MuxConfig const &config) {
     auto const &candidate = existing;
 #endif
     if (re.match(candidate).hasMatch())
-      paths << dir.absoluteFilePath(existing);
+      paths << dir.filePath(existing);
   }
 
   paths.removeDuplicates();
