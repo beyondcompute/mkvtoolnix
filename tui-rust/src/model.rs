@@ -60,6 +60,8 @@ pub struct Global {
     pub webm: bool,
     #[serde(rename = "effectiveWebm", default)]
     pub effective_webm: bool,
+    #[serde(rename = "webmChapterWarning", default)]
+    pub webm_chapter_warning: Option<String>,
     #[serde(default)]
     pub splitting: bool,
     #[serde(rename = "discardsFootage", default)]

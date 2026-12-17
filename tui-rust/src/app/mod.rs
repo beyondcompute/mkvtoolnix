@@ -396,6 +396,7 @@ impl App {
             messages: Vec::new(),
             log: Log::default(),
             facts: Facts::of(&state),
+            notice: state.global.webm_chapter_warning.clone().map(Notice::Info),
             state,
             focus,
             column: Side::Left,
@@ -412,7 +413,6 @@ impl App {
             editable: Vec::new(),
             seen_measuring: std::collections::HashMap::new(),
             measures: true,
-            notice: None,
             quit_armed: false,
             pointer_dragging: false,
             running: true,
@@ -1436,6 +1436,20 @@ impl App {
             .files
             .get(self.files.cursor())
             .map(|file| file.id.clone());
+
+        // Surface a newly lossy destination or replacement once. A background
+        // refresh must neither repeat the notice nor erase unrelated messages.
+        let previous = &self.state.global.webm_chapter_warning;
+        let next = &state.global.webm_chapter_warning;
+        if previous != next || self.state.global.chapters != state.global.chapters {
+            if let Some(warning) = next {
+                self.set_notice(warning.clone());
+            } else if let (Some(warning), Some(Notice::Info(text))) = (previous, &self.notice)
+                && text.contains(warning)
+            {
+                self.clear_message();
+            }
+        }
 
         self.state = state;
         self.facts = Facts::of(&self.state);

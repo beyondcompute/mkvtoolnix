@@ -4,7 +4,7 @@
 #include <QFileInfo>
 
 #include "common/chapters/chapters.h"
-#include "common/ebml.h"
+#include "common/list_utils.h"
 #include "common/qt.h"
 #include "common/xml/ebml_chapters_converter.h"
 #include "common/xml/xml.h"
@@ -32,54 +32,60 @@ xmlDiagnostic(QString const &path,
                               .arg(QString::fromUtf8(ex.result().description())));
 }
 
+// Match remove_elements_unsupported_by_webm, but inspect the authored XML.
+// EBML conversion synthesizes EditionUID and language tags even for a simple
+// chapter. Fields can be written as either elements or XML attributes.
 bool
-chaptersLoseAttributesInWebm(libebml::EbmlMaster const &master) {
-  for (auto idx = 0u, count = static_cast<unsigned>(master.ListSize()); idx < count; ++idx) {
-    auto const *elt = master[idx];
-    if (!elt)
+lostInWebm(std::string_view name,
+           auto const &value) {
+  if (name == "ChapterFlagEnabled")
+    return value.as_uint() != 1;
+  if (mtx::included_in(name, "EditionFlagDefault", "EditionFlagHidden", "EditionFlagOrdered", "ChapterFlagHidden"))
+    return value.as_uint() != 0;
+
+  return !mtx::included_in(name, "EditionEntry", "ChapterAtom", "ChapterUID", "ChapterStringUID", "ChapterTimeStart",
+                           "ChapterTimeEnd", "ChapterDisplay", "ChapterString", "ChapterLanguage", "ChapterCountry", "EBMLVoid");
+}
+
+char const *
+firstLostField(pugi::xml_node const &node) {
+  for (auto attr : node.attributes())
+    if (lostInWebm(attr.name(), attr))
+      return attr.name();
+
+  for (auto child : node.children()) {
+    if (child.type() != pugi::node_element)
       continue;
-
-    auto const id = get_ebml_id(*elt).GetValue();
-
-    if ((id == EBML_ID(libmatroska::KaxChapters).GetValue())
-        || (id == EBML_ID(libmatroska::KaxEditionEntry).GetValue())
-        || (id == EBML_ID(libmatroska::KaxChapterAtom).GetValue())
-        || (id == EBML_ID(libmatroska::KaxChapterDisplay).GetValue())) {
-      if (auto const *sub = dynamic_cast<libebml::EbmlMaster const *>(elt))
-        if (chaptersLoseAttributesInWebm(*sub))
-          return true;
-      continue;
-    }
-
-    if ((id == EBML_ID(libmatroska::KaxChapterUID).GetValue())
-        || (id == EBML_ID(libmatroska::KaxChapterStringUID).GetValue())
-        || (id == EBML_ID(libmatroska::KaxChapterTimeStart).GetValue())
-        || (id == EBML_ID(libmatroska::KaxChapterTimeEnd).GetValue())
-        || (id == EBML_ID(libmatroska::KaxChapterString).GetValue())
-        || (id == EBML_ID(libmatroska::KaxChapterLanguage).GetValue())
-        || (id == EBML_ID(libmatroska::KaxChapterCountry).GetValue()))
-      continue;
-
-    if (id == EBML_ID(libmatroska::KaxChapterFlagEnabled).GetValue()) {
-      auto const *flag = dynamic_cast<libebml::EbmlUInteger const *>(elt);
-      if (!flag || (flag->GetValue() != 1))
-        return true;
-      continue;
-    }
-
-    if ((id == EBML_ID(libmatroska::KaxEditionFlagDefault).GetValue())
-        || (id == EBML_ID(libmatroska::KaxEditionFlagHidden).GetValue())
-        || (id == EBML_ID(libmatroska::KaxChapterFlagHidden).GetValue())) {
-      auto const *flag = dynamic_cast<libebml::EbmlUInteger const *>(elt);
-      if (!flag || (flag->GetValue() != 0))
-        return true;
-      continue;
-    }
-
-    return true;
+    if (lostInWebm(child.name(), child.text()))
+      return child.name();
+    if (auto field = firstLostField(child))
+      return field;
   }
 
-  return false;
+  return nullptr;
+}
+
+QString
+webmChapterWarning(pugi::xml_node const &root) {
+  if (auto field = firstLostField(root))
+    return Q("WebM drops chapter attributes including %1").arg(QString::fromUtf8(field));
+
+  return {};
+}
+
+ChaptersValidation
+validateChaptersXml(QString const &path,
+                    pugi::xml_node const &root) {
+  if (!mtx::xml::ebml_chapters_converter_c::probe_file(to_utf8(path)))
+    return {false, 0, {}, fileDiagnostic(path, Q("Missing <?xml ...?> declaration"))};
+
+  // The generic parser wraps conversion errors in a sentence starting with the path.
+  auto parsed = mtx::xml::ebml_chapters_converter_c::parse_file(to_utf8(path), true);
+  auto count = parsed ? mtx::chapters::count_atoms(*parsed) : 0;
+  if (count <= 0)
+    return {false, 0, {}, fileDiagnostic(path, Q("No chapters found"))};
+
+  return {true, count, webmChapterWarning(root), {}};
 }
 
 } // namespace
@@ -89,45 +95,54 @@ hasXmlExtension(QString const &path) {
   return QFileInfo{path}.suffix().compare(Q("xml"), Qt::CaseInsensitive) == 0;
 }
 
+// Queued and command-line muxes also need the warning. Only read the XML
+// here, keeping the converter's UID allocation off the mux worker.
+QString
+webmChapterWarning(QString const &path) {
+  if (!hasXmlExtension(path))
+    return {};
+
+  try {
+    auto doc = mtx::xml::load_file(to_utf8(path));
+    return webmChapterWarning(doc->child("Chapters"));
+  } catch (std::exception const &) {
+    // mkvmerge reports unreadable or malformed inputs.
+    return {};
+  }
+}
+
 ChaptersValidation
 validateChaptersFile(QString const &path) {
   QFileInfo info{path};
   if (path.trimmed().isEmpty() || !info.exists() || !info.isFile())
-    return {false, 0, false, fileDiagnostic(path, Q("Chapter file missing"))};
+    return {false, 0, {}, fileDiagnostic(path, Q("Chapter file missing"))};
 
   QFile readable{path};
   if (!readable.open(QIODevice::ReadOnly))
-    return {false, 0, false, fileDiagnostic(path, Q("Cannot read chapter file"))};
+    return {false, 0, {}, fileDiagnostic(path, Q("Cannot read chapter file"))};
   readable.close();
 
   try {
-    mtx::chapters::kax_cptr parsed;
     if (hasXmlExtension(path)) {
       auto doc = mtx::xml::load_file(to_utf8(path));
-      auto root = doc->document_element().name();
-      if (std::string_view{root} != "Chapters")
-        return {false, 0, false, fileDiagnostic(path, Q("Expected <Chapters> XML root element"))};
+      auto root = doc->document_element();
+      if (std::string_view{root.name()} != "Chapters")
+        return {false, 0, {}, fileDiagnostic(path, Q("Expected <Chapters> XML root element"))};
 
-      if (!mtx::xml::ebml_chapters_converter_c::probe_file(to_utf8(path)))
-        return {false, 0, false,
-                fileDiagnostic(path, Q("Missing <?xml ...?> declaration"))};
+      return validateChaptersXml(path, root);
+    }
 
-      // Use the XML converter directly once the format is known. The generic
-      // parser wraps conversion errors in a sentence starting with the path.
-      parsed = mtx::xml::ebml_chapters_converter_c::parse_file(to_utf8(path), true);
-    } else
-      parsed = mtx::chapters::parse(to_utf8(path), 0, -1, 0, {}, "", true);
-
+    auto parsed = mtx::chapters::parse(to_utf8(path), 0, -1, 0, {}, "", true);
     auto count = parsed ? mtx::chapters::count_atoms(*parsed) : 0;
     if (count <= 0)
-      return {false, 0, false, fileDiagnostic(path, Q("No chapters found"))};
+      return {false, 0, {}, fileDiagnostic(path, Q("No chapters found"))};
 
-    return {true, count, chaptersLoseAttributesInWebm(*parsed), {}};
+    return {true, count, {}, {}};
 
   } catch (mtx::xml::xml_parser_x &ex) {
-    return {false, 0, false, xmlDiagnostic(path, ex)};
+    return {false, 0, {}, xmlDiagnostic(path, ex)};
   } catch (std::exception const &ex) {
-    return {false, 0, false, fileDiagnostic(path, QString::fromUtf8(ex.what()))};
+    return {false, 0, {}, fileDiagnostic(path, QString::fromUtf8(ex.what()))};
   }
 }
 
@@ -150,26 +165,26 @@ classifyOpenXml(QString const &path) {
       return {};
 
     if (root == Q("Chapters")) {
-      auto checked = validateChaptersFile(path);
+      auto checked = validateChaptersXml(path, doc->document_element());
       if (!checked.ok)
-        return {XmlRole::Invalid, checked.error, 0, false};
-      return {XmlRole::Chapters, {}, checked.atomCount, checked.webmLosesAttributes};
+        return {XmlRole::Invalid, checked.error};
+      return {XmlRole::Chapters, {}};
     }
 
     if (root == Q("Tags"))
       return {XmlRole::Unsupported,
-              fileDiagnostic(path, Q("Open does not support Matroska tags XML")), 0, false};
+              fileDiagnostic(path, Q("Open does not support Matroska tags XML"))};
 
     if (root == Q("Info"))
       return {XmlRole::Unsupported,
-              fileDiagnostic(path, Q("Open does not support Matroska segment-info XML")), 0, false};
+              fileDiagnostic(path, Q("Open does not support Matroska segment-info XML"))};
 
     return {};
 
   } catch (mtx::xml::xml_parser_x &ex) {
-    return {XmlRole::Invalid, xmlDiagnostic(path, ex), 0, false};
+    return {XmlRole::Invalid, xmlDiagnostic(path, ex)};
   } catch (std::exception const &ex) {
-    return {XmlRole::Invalid, fileDiagnostic(path, QString::fromUtf8(ex.what())), 0, false};
+    return {XmlRole::Invalid, fileDiagnostic(path, QString::fromUtf8(ex.what()))};
   }
 }
 

@@ -7185,7 +7185,7 @@ scenario "external chapter XML resolves embedded conflicts, verifies muxed count
          "undo after closing last file must restore file and standalone chapters: #{restored_last.inspect}")
 end
 
-scenario "standalone chapter edits persist across save and queued CWD, unreadable files refuse mux, and WebM warns" do |c, tmp_dir|
+scenario "standalone chapter edits persist across save and queued CWD, and unreadable files refuse mux" do |c, tmp_dir|
   ex1 = File.join(ROOT_DIR, "examples", "example-chapters-1.xml")
   ex2 = File.join(ROOT_DIR, "examples", "example-chapters-2.xml")
   wav = write_wav(File.join(tmp_dir, "clip.wav"), 48_000)
@@ -7260,28 +7260,74 @@ scenario "standalone chapter edits persist across save and queued CWD, unreadabl
   err_run = c.call("merge.run")["error"]
   expect(err_run && err_run["code"] == -32002 && err_run["message"].include?("vanishing.xml"),
          "expected merge.run preflight refusal for missing external chapters: #{err_run.inspect}")
+end
 
-  # 5. WebM mode warns when chapter attributes will be dropped (and verifies actual WebM mux if ffmpeg exists).
+scenario "WebM chapter warnings follow the effective destination and authored XML fields" do |c, tmp_dir|
+  wav = write_wav(File.join(tmp_dir, "clip.wav"), 48_000)
+  plain = File.join(tmp_dir, "plain.xml")
+  File.write(plain, <<~XML)
+    <?xml version="1.0"?>
+    <Chapters><EditionEntry EditionFlagOrdered="0">
+      <ChapterAtom ChapterTimeStart="00:00:00.000" ChapterFlagEnabled="1">
+        <ChapterDisplay><ChapterString>Intro</ChapterString><ChapterLanguage>eng</ChapterLanguage></ChapterDisplay>
+      </ChapterAtom>
+    </EditionEntry></Chapters>
+  XML
+  hidden = File.join(tmp_dir, "hidden.xml")
+  File.write(hidden, File.read(plain).sub('ChapterFlagEnabled="1"', 'ChapterFlagHidden="1"'))
+  warning = ->(state) { state.dig("global", "webmChapterWarning") }
+
   c.result("merge.new", "paths" => [ wav ])
   c.result("merge.set", "key" => "webm", "value" => true)
-  webm_added = c.result("merge.addFiles", "paths" => [ ex1 ])
-  expect(webm_added["notices"] && webm_added["notices"].any? { |n| n.include?("WebM") && n.include?("attributes") },
-         "expected WebM chapter attribute-loss warning: #{webm_added.inspect}")
+  simple = c.result("merge.addFiles", "paths" => [ plain ])
+  expect(!warning.call(simple) && !simple["notices"].join.include?("WebM"), "warned for synthesized UID or language")
+  added = c.result("merge.addFiles", "paths" => [ hidden ])
+  message = warning.call(added)
+  expect(message.to_s.include?("ChapterFlagHidden") && added["notices"].first == message, "missing WebM import warning")
 
-  if system("which ffmpeg > /dev/null 2>&1")
-    opus_webm = File.join(tmp_dir, "opus.webm")
-    if system("ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "0.5", "-c:a", "libopus", opus_webm, out: File::NULL, err: File::NULL)
-      c.result("merge.new", "paths" => [ opus_webm, ex1 ])
-      webm_out = File.join(tmp_dir, "out_chapters.webm")
-      c.result("merge.set", "key" => "destination", "value" => webm_out)
-      c.result("merge.run")
-      webm_outcome = c.wait_for_notification("merge.finished")["params"]
-      expect(webm_outcome["status"] == "ok", "WebM mux with chapters failed: #{webm_outcome.inspect}")
-      webm_ch, st_w = Open3.capture2(MKVEXTRACT, webm_out, "chapters")
-      expect(st_w.success?, "mkvextract from WebM failed")
-      expect(REXML::Document.new(webm_ch).elements.to_a("//ChapterAtom").size == 5, "expected 5 atoms in WebM output")
-    end
-  end
+  initial = c.result("merge.new", "paths" => [ wav, hidden ])
+  expect(!warning.call(initial), "warned for Matroska output")
+  changed = c.result("merge.set", "key" => "destination", "value" => File.join(tmp_dir, "out.webm"))
+  expect(warning.call(changed["state"]) == message, "missing warning after destination change")
+  expect(!warning.call(c.result("merge.undo")), "undo kept a stale WebM warning")
+  expect(warning.call(c.result("merge.redo")) == message, "redo lost the WebM warning")
+  saved = File.join(tmp_dir, "webm.mtxcfg")
+  c.result("merge.save", "path" => saved)
+  expect(warning.call(c.result("merge.open", "path" => saved)) == message, "reopen lost the WebM warning")
+  replaced = c.result("merge.replaceMetadata", "track" => "chapters", "path" => plain)
+  expect(!warning.call(replaced), "replacing chapters kept a stale warning")
+end
+
+scenario "WebM mux reports dropped chapter fields and preserves chapter titles" do |c, tmp_dir|
+  opus = File.join(tmp_dir, "opus.webm")
+  ok = system("ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "0.5",
+              "-c:a", "libopus", opus, out: File::NULL, err: File::NULL)
+  raise SkipScenario, "ffmpeg with libopus is unavailable" unless ok
+
+  xml = File.join(ROOT_DIR, "examples", "example-chapters-1.xml")
+  output = File.join(tmp_dir, "out.webm")
+  c.result("merge.new", "paths" => [ opus, xml ])
+  changed = c.result("merge.set", "key" => "destination", "value" => output)
+  warning = changed.dig("state", "global", "webmChapterWarning")
+  c.result("merge.run")
+  outcome = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome["status"] == "warnings" && outcome["warnings"] == 1 && outcome["exitCode"] == 0,
+         "expected a core warning on a successful WebM mux: #{outcome.inspect}")
+  line = c.wait_for_notification("merge.line") { |p| p["kind"] == "warning" }
+  expect(line.dig("params", "text") == warning, "mux warning differs from the pre-mux warning")
+  chapters, status = Open3.capture2(MKVEXTRACT, output, "chapters")
+  expect(status.success?, "mkvextract from WebM failed")
+  doc = REXML::Document.new(chapters)
+  expect(doc.elements.to_a("//ChapterAtom").size == 5 && doc.elements["//ChapterString"].text == "Intro",
+         "WebM lost chapter atoms or titles")
+  expect(!doc.elements["//EditionDisplay"] && !doc.elements["//ChapterSkipType"], "unexpected WebM chapter attributes")
+
+  plain = File.join(tmp_dir, "plain.xml")
+  File.write(plain, '<?xml version="1.0"?><Chapters><EditionEntry><ChapterAtom ChapterTimeStart="00:00:00.000"/></EditionEntry></Chapters>')
+  c.result("merge.addFiles", "paths" => [ plain ])
+  c.result("merge.run", "overwrite" => true)
+  clean = c.wait_for_notification("merge.finished")["params"]
+  expect(clean["status"] == "ok" && clean["warnings"] == 0, "plain XML triggered a mux warning: #{clean.inspect}")
 end
 
 scenario "merge.extract extracts embedded attachments, raw binaries, chapters XML (including MP4 bridge), and text subtitles while guarding invalid targets" do |c, tmp_dir|

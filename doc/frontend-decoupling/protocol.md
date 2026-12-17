@@ -238,13 +238,22 @@ upfront: `USFSubtitles` remains an ordinary subtitle source, one Matroska
 sets `global.chapters`, `<Tags>` or segment `<Info>` XMLs are refused with `-32602`,
 and two or more chapter XMLs, invalid chapters, chapters-only on an empty
 project, or a competing `--chapters` token in `additional-options` abort
-atomically without changing state or Undo history. Importing chapters
-auto-deselects selected embedded chapters in the same undo step, adding media
-onto active standalone chapters keeps newly added embedded chapters selected
-with a notice, reopening the exact same active chapters file alone returns state
-with a notice and no Undo entry, and WebM mode warns when chapter attributes such
-as hidden flags or skip types are dropped on mux. `select: false` uses the
+atomically without changing state or Undo history. `select: false` uses the
 plain media identification path.
+
+Importing chapters deselects selected embedded chapters. `merge.addFiles`
+groups both changes into one Undo step. `merge.new` establishes the initial
+state with no Undo history. Adding media to active standalone chapters keeps
+the new embedded chapters selected and returns a notice. Reopening the exact
+same active chapters file alone returns a notice without adding an Undo entry.
+
+When [effective WebM mode](#properties) would drop an authored field in a
+standalone chapter XML, `state.global.webmChapterWarning` names the first such
+field. The string is absent otherwise. The core checks the original XML because
+conversion generates edition IDs and language tags even for simple chapters.
+Import also includes the warning in `notices`. The core checks again at mux
+time, including queued jobs. A successful mux with this warning reports
+`status: "warnings"` even when mkvmerge exits with code 0.
 
 `merge.viewAttachment` writes a read-only preview into `into`, choosing a safe
 filename and deriving type/extension from the file bytes rather than untrusted

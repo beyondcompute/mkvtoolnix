@@ -1286,3 +1286,49 @@ fn extracts_embedded_attachment_raw_bytes_and_extracts_and_imports_chapters_agai
         assert!(app.state.tracks.iter().any(|t| t.is_chapters() && t.copy));
     });
 }
+
+#[test]
+fn webm_chapter_warning_follows_destination_and_reappears_on_reopen() {
+    with_core!(client, scratch, {
+        let wav = scratch.join("movie.wav");
+        common::write_wav(&wav, 4_800);
+        let xml = scratch.join("hidden.xml");
+        std::fs::write(
+            &xml,
+            r#"<?xml version="1.0"?><Chapters><EditionEntry><ChapterAtom>
+                <ChapterTimeStart>00:00:00.000</ChapterTimeStart><ChapterFlagHidden>1</ChapterFlagHidden>
+            </ChapterAtom></EditionEntry></Chapters>"#,
+        )
+        .unwrap();
+        let state = client.call("merge.new", json!({"paths": [wav, xml]})).unwrap();
+        let mut app = App::new(serde_json::from_value(state).unwrap());
+        assert!(app.message().is_none());
+
+        let set = Request::SetGlobal {
+            key: "destination".into(),
+            value: scratch.join("out.webm").to_str().unwrap().into(),
+        };
+        mkvtui::session::apply(&mut client, &mut None, &mut app, set, &mut None);
+        let warning = app.message().unwrap().to_owned();
+        assert!(warning.contains("WebM") && warning.contains("ChapterFlagHidden"));
+        app.clear_message();
+        app.adopt(serde_json::from_value(client.call("merge.state", json!({})).unwrap()).unwrap());
+        assert!(app.message().is_none(), "refresh repeated a dismissed warning");
+        mkvtui::session::apply(&mut client, &mut None, &mut app, Request::Undo, &mut None);
+        assert!(app.state.global.webm_chapter_warning.is_none());
+        mkvtui::session::apply(&mut client, &mut None, &mut app, Request::Redo, &mut None);
+        assert_eq!(app.message(), Some(warning.as_str()));
+
+        let path = scratch.join("saved.mtxcfg");
+        client.call("merge.save", json!({"path": path})).unwrap();
+        let reopened = client.call("merge.open", json!({"path": path})).unwrap();
+        let fresh = App::new(serde_json::from_value(reopened).unwrap());
+        let mut preview = mkvtui::preview::Preview::from_app(fresh);
+        let screen = preview.render(100, 24).lines().join("\n");
+        assert!(screen.contains(&warning), "{screen}");
+        preview.app_mut().act(Action::MoveCursor(Direction::Down));
+        assert!(preview.app().message().is_none());
+        let properties = preview.render(100, 24).lines().join("\n");
+        assert!(properties.contains("Warning") && properties.contains("ChapterFlagHidden"), "{properties}");
+    });
+}

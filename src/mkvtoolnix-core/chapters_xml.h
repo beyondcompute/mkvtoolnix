@@ -16,19 +16,18 @@ enum class XmlRole {
 struct XmlClassification {
   XmlRole role{XmlRole::Media};
   QString error;
-  int atomCount{};
-  bool webmLosesAttributes{};
 };
 
 struct ChaptersValidation {
   bool ok{};
   int atomCount{};
-  bool webmLosesAttributes{};
+  QString webmWarning;
   QString error;
 };
 
 bool hasXmlExtension(QString const &path);
 ChaptersValidation validateChaptersFile(QString const &path);
+QString webmChapterWarning(QString const &path);
 XmlClassification classifyOpenXml(QString const &path);
 
 } // namespace mtx::gui::Core

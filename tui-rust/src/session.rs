@@ -771,7 +771,7 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
                     } else {
                         format!("extracted · {}", added.notices.join(" · "))
                     };
-                    if clean {
+                    if clean && application.state.global.webm_chapter_warning.is_none() {
                         application.set_ok(text);
                     } else {
                         application.set_notice(text);

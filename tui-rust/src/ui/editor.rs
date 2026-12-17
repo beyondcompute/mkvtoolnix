@@ -373,6 +373,15 @@ pub fn lines_for(
                 }
             }
 
+            if track.is_external_chapters()
+                && let Some(warning) = &state.global.webm_chapter_warning
+            {
+                section(&mut lines, &mut headings, "Warning");
+                for chunk in wrap(warning, body.width as usize) {
+                    lines.push(Line::from(Span::styled(chunk, theme.normal())));
+                }
+            }
+
             if track.is_chapters()
                 && let Some(reason) = track.metadata_unread()
             {

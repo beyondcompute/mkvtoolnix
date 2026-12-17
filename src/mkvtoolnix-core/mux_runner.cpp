@@ -13,6 +13,7 @@
 
 #include "common/qt.h"
 #include "mkvtoolnix-core/chapters_xml.h"
+#include "mkvtoolnix-core/destination.h"
 #include "mkvtoolnix-core/file_extent.h"
 #include "mkvtoolnix-core/mux_runner.h"
 #include "mkvtoolnix-core/tab_policy.h"
@@ -207,6 +208,12 @@ runMux(Merge::MuxConfig const &config,
     return outcome;
   }
 
+  if (!config.m_chapters.isEmpty() && effectiveWebmMode(config)) {
+    auto path = QDir{workingDirectory}.absoluteFilePath(config.m_chapters);
+    if (auto warning = webmChapterWarning(path); !warning.isEmpty())
+      report(warning, true);
+  }
+
   // MuxJob::start() passes the options through a temporary JSON file rather
   // than argv, which is what keeps very long command lines working.
   std::unique_ptr<QTemporaryFile> optionsFile;
@@ -341,7 +348,7 @@ runMux(Merge::MuxConfig const &config,
                  : 0 == outcome.exitCode                        ? MuxOutcome::Status::DoneOk
                  : 1 == outcome.exitCode                        ? MuxOutcome::Status::DoneWarnings
                  :                                                MuxOutcome::Status::Failed;
-  if ((MuxOutcome::Status::DoneOk == outcome.status) && !inputs.isEmpty())
+  if ((MuxOutcome::Status::DoneOk == outcome.status) && outcome.warnings)
     outcome.status = MuxOutcome::Status::DoneWarnings;
 
   if ((MuxOutcome::Status::Failed == outcome.status) && (0 == outcome.errors)) {

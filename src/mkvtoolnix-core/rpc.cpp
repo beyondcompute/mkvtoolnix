@@ -293,7 +293,6 @@ hasCompetingChaptersOption(Merge::MuxConfig const &config) {
 struct PreparedOpenInputs {
   QStringList mediaPaths;
   QString chapterPath;
-  bool webmLosesChapterAttributes{};
 };
 
 std::optional<PreparedOpenInputs>
@@ -312,7 +311,6 @@ classifyOpenInputs(QStringList const &paths,
       }
       if (classified.role == XmlRole::Chapters) {
         chapterPaths << path;
-        prepared.webmLosesChapterAttributes = classified.webmLosesAttributes;
         continue;
       }
     }
@@ -633,7 +631,8 @@ describeFile(Session const &session,
 // mkvmerge and the only one a front-end has any use for.
 QJsonObject
 stateObject(Session const &session,
-            bool refreshExtents = false) {
+            bool refreshExtents = false,
+            QJsonArray notices = {}) {
   auto const &config = *session.config;
   QJsonObject root, global;
 
@@ -649,18 +648,18 @@ stateObject(Session const &session,
   for (auto const &property : globalProperties())
     global[property.key] = globalValue(config, property);
 
-  // The two that are not settings. Whether the destination is already there is a
+  // Derived state. Whether the destination is already there is a
   // filesystem fact, reported like the source files' sizes are so a front-end can
   // ask before it overwrites; whether splitting is on is derived from which of
   // the split settings hold values.
   auto existingDestination = findExistingDestination(config);
+  auto const webm = effectiveWebmMode(config);
   global[Q("destinationExists")] = existingDestination.has_value();
   if (existingDestination)
     global[Q("existingDestination")] = *existingDestination;
   global[Q("splitting")]         = config.isSplittingEnabled();
   global[Q("discardsFootage")]   = discardsFootage(config);
-  global[Q("effectiveWebm")]     = effectiveWebmMode(config);
-  root[Q("global")]              = global;
+  global[Q("effectiveWebm")]     = webm;
 
   QJsonArray files;
   for (auto const &file : config.m_files) {
@@ -690,13 +689,21 @@ stateObject(Session const &session,
     chap[Q("name")]       = QFileInfo{config.m_chapters}.fileName();
     chap[Q("properties")] = QJsonObject{};
 
-    if (auto checked = validateChaptersFile(config.m_chapters); checked.ok)
+    if (auto checked = validateChaptersFile(config.m_chapters); checked.ok) {
       chap[Q("entries")] = static_cast<qint64>(checked.atomCount);
-    else
+      if (webm && !checked.webmWarning.isEmpty()) {
+        global[Q("webmChapterWarning")] = checked.webmWarning;
+        if (!notices.isEmpty())
+          notices.prepend(checked.webmWarning);
+      }
+    } else
       chap[Q("metadataUnread")] = checked.error;
 
     tracks << chap;
   }
+  root[Q("global")] = global;
+  if (!notices.isEmpty())
+    root[Q("notices")] = notices;
 
   // The files carried inside the source files -- fonts for a subtitle track, cover
   // art -- which are not in `m_tracks` and so were in no list a front-end could
@@ -841,7 +848,6 @@ void
 applyImportedChapters(Merge::MuxConfig &config,
                       QString const &chapterPath,
                       ChapterImport mode,
-                      bool webmLosesAttributes,
                       QJsonArray &notices) {
   auto hadPrevious = !config.m_chapters.trimmed().isEmpty();
   auto prevName    = QFileInfo{config.m_chapters}.fileName();
@@ -882,9 +888,6 @@ applyImportedChapters(Merge::MuxConfig &config,
                                              : Q(" (Space to include both)");
   }
   notices << notice;
-
-  if (effectiveWebmMode(config) && webmLosesAttributes)
-    notices << Q("WebM drops unsupported chapter attributes (such as hidden flags or skip types) on mux");
 }
 
 void
@@ -1323,14 +1326,10 @@ Server::dispatch(Rpc::Request const &request) {
 
     QJsonArray notices;
     if (!prepared->chapterPath.isEmpty())
-      applyImportedChapters(*m_session.config, prepared->chapterPath, ChapterImport::Initial,
-                            prepared->webmLosesChapterAttributes, notices);
+      applyImportedChapters(*m_session.config, prepared->chapterPath, ChapterImport::Initial, notices);
 
     m_session.refreshIds();
-    auto state = stateObject(m_session, true);
-    if (!notices.isEmpty())
-      state[Q("notices")] = notices;
-    return DispatchResult::ok(state);
+    return DispatchResult::ok(stateObject(m_session, true, notices));
   }
 
   if (auto const *command = std::get_if<Rpc::Open>(&request)) {
@@ -1698,8 +1697,7 @@ Server::dispatch(Rpc::Request const &request) {
 
     QJsonArray notices;
     if (!prepared->chapterPath.isEmpty())
-      applyImportedChapters(*m_session.config, prepared->chapterPath, ChapterImport::Undoable,
-                            prepared->webmLosesChapterAttributes, notices);
+      applyImportedChapters(*m_session.config, prepared->chapterPath, ChapterImport::Undoable, notices);
     else
       noteAddedEmbeddedChapters(*m_session.config, *identified, notices);
 
@@ -1710,10 +1708,7 @@ Server::dispatch(Rpc::Request const &request) {
                :                                                                                      Q("opening a file");
     m_session.recordUndo(label, before, *m_session.config);
     m_session.refreshIds();
-    auto state = stateObject(m_session, true);
-    if (!notices.isEmpty())
-      state[Q("notices")] = notices;
-    return DispatchResult::ok(state);
+    return DispatchResult::ok(stateObject(m_session, true, notices));
   }
 
   if (auto const *command = std::get_if<Rpc::InstallEncodedTrack>(&request)) {

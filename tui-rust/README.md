@@ -108,8 +108,10 @@ download finishes.
 With `~`, every selected stream and attachment is counted and output on disk is
 only slightly larger (~0.24% container overhead; chapters and tags unmeasured);
 `total` replaces the label when splitting is enabled. Renaming the destination
-to `.webm` enables WebM compliance mode in `mkvmerge` — see the
-[destination extension rules](../doc/frontend-decoupling/protocol.md#properties).
+to `.webm` enables [WebM compliance mode](../doc/frontend-decoupling/protocol.md#properties).
+If WebM would drop fields from your chapter XML, the banner names one of them.
+Select the `§+` row to see the warning again. Choose Matroska output to keep
+those fields.
 
 ## Themes and CLI options
 
