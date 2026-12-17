@@ -812,7 +812,9 @@ impl App {
             Action::Open => Some(Transition::BeginOpening(Opens::Beside)),
             Action::OpenAttachments => (self.facts.open() && self.supports_cover_art && !self.state.global.is_webm_output())
                 .then_some(Transition::BeginOpening(Opens::Attachments)),
-            Action::Save => self.facts.open().then_some(Transition::BeginSaving),
+            Action::Save => (self.facts.open()
+                && !matches!(self.activity(), Activity::Muxing | Activity::Extracting))
+            .then_some(Transition::BeginSaving),
             Action::Append => self
                 .file_under_cursor()
                 .map(|file| Transition::BeginOpening(Opens::After(file.id.clone()))),

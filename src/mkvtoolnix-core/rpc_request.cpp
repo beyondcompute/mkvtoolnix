@@ -266,14 +266,10 @@ decodeRequest(QString const &method,
   return {};
 }
 
-bool
-changesConfiguration(Request const &request) {
+BusyPolicy
+busyPolicy(Request const &request) {
   return std::visit([](auto const &command) {
-    using Command = std::decay_t<decltype(command)>;
-    if constexpr (requires { Command::changesConfiguration; })
-      return Command::changesConfiguration;
-    else
-      return false;
+    return std::decay_t<decltype(command)>::busyPolicy;
   }, request);
 }
 

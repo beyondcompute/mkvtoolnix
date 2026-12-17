@@ -1271,12 +1271,18 @@ Server::dispatch(Rpc::Request const &request) {
   // The worker below owns an immutable snapshot, but allowing the visible
   // configuration to change while that snapshot is being muxed is still a
   // trap: the destination and track choices on screen would no longer describe
-  // the file being written. Queries, saving, progress and abort remain usable.
-  if ((m_session.muxing() || m_session.extracting()) && Rpc::changesConfiguration(request))
+  // the file being written. Queries, verification, progress and abort remain
+  // usable; mutations and merge.save are refused so on-disk projects never
+  // drift from an active mux or extraction.
+  if ((m_session.muxing() || m_session.extracting()) && (Rpc::busyPolicy(request) == Rpc::BusyPolicy::RefuseWhileBusy)) {
+    auto const isSave = std::holds_alternative<Rpc::Save>(request);
     return DispatchResult::error(RpcError::InvalidParams,
                                  m_session.extracting()
-                                   ? Q("the configuration cannot be changed while a subtitle extraction is running")
-                                   : Q("the configuration cannot be changed while a mux is running"));
+                                   ? (isSave ? Q("the configuration cannot be saved while an extraction is running")
+                                             : Q("the configuration cannot be changed while a subtitle extraction is running"))
+                                   : (isSave ? Q("the configuration cannot be saved while a mux is running")
+                                             : Q("the configuration cannot be changed while a mux is running")));
+  }
 
   if (auto const *command = std::get_if<Rpc::Hello>(&request)) {
     if (command->checkMkvmerge) {

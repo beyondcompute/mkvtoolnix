@@ -2590,4 +2590,43 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&at);
     }
+
+    #[test]
+    fn save_action_is_unavailable_while_muxing_or_extracting_and_available_when_idle() {
+        let mut mux_app = App::new(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": "/tmp/a.mkv", "container": "Matroska"}],
+                "tracks": [{"id": "t0", "type": "audio", "file": "f0", "codec": "AAC", "copy": true}],
+                "muxing": true
+            }))
+            .expect("muxing state"),
+        );
+        assert_eq!(mux_app.activity(), crate::app::Activity::Muxing);
+        assert!(!mux_app.is_available(Action::Save));
+        assert_eq!(mux_app.act(Action::Save), None);
+
+        let mut ext_app = App::new(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": "/tmp/a.mkv", "container": "Matroska"}],
+                "tracks": [{"id": "t0", "type": "subtitles", "file": "f0", "codec": "SubRip/SRT", "copy": true}],
+                "extracting": true
+            }))
+            .expect("extracting state"),
+        );
+        assert_eq!(ext_app.activity(), crate::app::Activity::Extracting);
+        assert!(!ext_app.is_available(Action::Save));
+        assert_eq!(ext_app.act(Action::Save), None);
+
+        let mut idle_app = App::new(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": "/tmp/a.mkv", "container": "Matroska"}],
+                "tracks": [{"id": "t0", "type": "audio", "file": "f0", "codec": "AAC", "copy": true}],
+            }))
+            .expect("idle state"),
+        );
+        assert_eq!(idle_app.activity(), crate::app::Activity::Idle);
+        assert!(idle_app.is_available(Action::Save));
+        assert_eq!(idle_app.act(Action::Save), None);
+        assert!(idle_app.saving().is_some());
+    }
 }

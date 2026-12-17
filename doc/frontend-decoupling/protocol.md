@@ -55,7 +55,7 @@ settings.
 |---|---|
 | `merge.new {paths?}` | discards it and starts over, optionally from these files (returns state plus optional `notices` when importing external chapter XML) |
 | `merge.open {path}` | loads a `.mtxcfg` after checking its structure |
-| `merge.save {path, persistMetadata?}` | atomically writes one, or answers an error without replacing the previous file. Refuses paths that point to an open source file |
+| `merge.save {path, persistMetadata?}` | atomically writes one, or answers an error without replacing the previous file. Refuses paths that point to an open source file and is refused while a mux or extraction is running |
 | `merge.state` | the whole state, display-shaped |
 | `merge.buildOptions` | the mkvmerge command line it would run |
 | `merge.validate` | wraps `findErrorInStructure`, never `verifyStructure` |

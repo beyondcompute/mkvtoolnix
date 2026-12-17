@@ -8277,6 +8277,59 @@ scenario "jobs.add resolves symlink parent traversals and spaced paths cleanly a
   expect(e440 > e880 * 10.0, "queued symlink job picked decoy 880 Hz instead of 440 Hz! e440=#{e440} e880=#{e880}")
 end
 
+scenario "merge.save is refused while a mux or extraction is running and succeeds once idle" do |c, tmp_dir|
+  # 1. During active mux.
+  with_fake_mux(tmp_dir, <<~SCRIPT)
+    #exit 0
+    #GUI#progress 0%
+    #sleep 30
+    #GUI#progress 100%
+  SCRIPT
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  c.result("merge.run")
+  c.wait_for_notification("merge.progress") { |p| p["percent"] == 0 }
+
+  during_mux = File.join(tmp_dir, "while_muxing.mtxcfg")
+  mux_save_err = c.call("merge.save", "path" => during_mux)["error"]
+  expect(mux_save_err && mux_save_err["code"] == -32602 && mux_save_err["message"].include?("mux is running"),
+         "expected merge.save refusal while muxing, got #{mux_save_err.inspect}")
+  expect(!File.exist?(during_mux), "merge.save wrote #{during_mux} while muxing")
+
+  c.result("merge.abort")
+  fin_mux = c.wait_for_notification("merge.finished")["params"]
+  expect(fin_mux["status"] == "aborted", "expected mux abort: #{fin_mux.inspect}")
+  c.result("merge.save", "path" => during_mux)
+  expect(File.file?(during_mux), "merge.save did not succeed once mux aborted")
+
+  # 2. During active subtitle extraction (remove fake mkvmerge so real mkvmerge identifies sub.mkv).
+  FileUtils.rm_f(File.join(tmp_dir, "mkvmerge"))
+  srt = File.join(tmp_dir, "sub.srt")
+  File.write(srt, "1\n00:00:00,000 --> 00:00:01,000\nLine\n\n")
+  src_mkv = File.join(tmp_dir, "sub.mkv")
+  expect(system(MKVMERGE, "-q", "-o", src_mkv, srt), "build sub.mkv")
+
+  fake_extract = File.join(tmp_dir, "mkvextract")
+  File.write(fake_extract, "#!/bin/sh\necho '#GUI#progress 0%'\nsleep 30\n")
+  File.chmod(0o755, fake_extract)
+
+  state = c.result("merge.new", "paths" => [ src_mkv ])
+  sub_id = state["tracks"].find { |t| t["type"] == "subtitles" }.fetch("id")
+  c.result("merge.extract", "track" => sub_id, "path" => File.join(tmp_dir, "out.srt"))
+  c.wait_for_notification("merge.extractProgress") { |p| p["percent"] == 0 }
+
+  during_ext = File.join(tmp_dir, "while_extracting.mtxcfg")
+  ext_save_err = c.call("merge.save", "path" => during_ext)["error"]
+  expect(ext_save_err && ext_save_err["code"] == -32602 && ext_save_err["message"].include?("extraction is running"),
+         "expected merge.save refusal while extracting, got #{ext_save_err.inspect}")
+  expect(!File.exist?(during_ext), "merge.save wrote #{during_ext} while extracting")
+
+  c.result("merge.abortExtract")
+  fin_ext = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(fin_ext["status"] == "aborted", "expected extract abort: #{fin_ext.inspect}")
+  c.result("merge.save", "path" => during_ext)
+  expect(File.file?(during_ext), "merge.save did not succeed once extraction aborted")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

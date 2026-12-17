@@ -183,3 +183,4 @@ at the seam:
   all broke on handoffs. Clear active handles and emit terminal notifications
   before releasing locks or marking idle, guard `Drop` against double reset, and
   keep terminal mode push/pop in one shared helper.
+- **Total variant policy over default-false trait checks.** `Rpc::changesConfiguration` previously used `if constexpr (requires { Command::changesConfiguration; }) ... else return false;`, silently allowing `merge.save` (and any newly added request variant) to bypass the busy mux/extraction guard by omission. Replace optional `if constexpr` fallbacks on security/state invariants with a required static member on every variant (`Rpc::BusyPolicy` on every `Rpc::Request` type in [`rpc_request.h`](../../src/mkvtoolnix-core/rpc_request.h)), failing the build whenever a new command leaves its busy behavior undecided.
