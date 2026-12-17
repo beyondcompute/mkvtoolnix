@@ -2210,3 +2210,114 @@ sys.exit(0)"#,
         client.shutdown();
     }
 }
+
+#[test]
+fn toggle_all_tags_works_for_one_and_two_global_tag_files_without_protocol_error() {
+    let Some(mkvmerge) = common::mkvmerge_binary() else {
+        return;
+    };
+    with_core!(client, scratch, {
+        let wav = scratch.join("tone.wav");
+        common::write_wav(&wav, 2_400);
+        let tags_xml = scratch.join("global_tags.xml");
+        std::fs::write(
+            &tags_xml,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <Tags><Tag><Targets/><Simple><Name>TITLE</Name><String>Original</String></Simple></Tag></Tags>\n",
+        )
+        .expect("write global tags");
+
+        let mkv1 = scratch.join("tagged_one.mkv");
+        let mkv2 = scratch.join("tagged_two.mkv");
+        common::run_mkvmerge(
+            &mkvmerge,
+            &mkv1,
+            &[
+                "--disable-track-statistics-tags",
+                "--global-tags",
+                tags_xml.to_str().unwrap(),
+                wav.to_str().unwrap(),
+            ],
+        );
+        std::fs::copy(&mkv1, &mkv2).expect("copy second tagged mkv");
+
+        for paths in [
+            vec![mkv1.to_string_lossy().into_owned()],
+            vec![
+                mkv1.to_string_lossy().into_owned(),
+                mkv2.to_string_lossy().into_owned(),
+            ],
+        ] {
+            let expected_count = paths.len();
+            let reply = client
+                .ask(mkvtui::wire::NewConfig { paths })
+                .expect("merge.new tagged file(s)");
+            let mut app = App::new(reply.state);
+            let mut encoder = None;
+            let mut reordering = None;
+
+            let initial_tags: Vec<&mkvtui::model::Track> = app
+                .state
+                .tracks
+                .iter()
+                .filter(|t| t.is_tags_row())
+                .collect();
+            assert_eq!(initial_tags.len(), expected_count);
+            assert!(initial_tags.iter().all(|t| t.copy));
+
+            let req = app
+                .act(Action::ToggleAllTags)
+                .expect("ToggleAllTags must emit RPC request");
+            mkvtui::session::apply(&mut client, &mut encoder, &mut app, req, &mut reordering);
+
+            assert_eq!(
+                app.notice(),
+                None,
+                "ToggleAllTags for {expected_count} file(s) raised unexpected notice"
+            );
+            assert!(
+                app.state
+                    .tracks
+                    .iter()
+                    .filter(|t| t.is_tags_row())
+                    .all(|t| !t.copy),
+                "all tags rows in App must be unchecked"
+            );
+            assert!(app.state.undo.can, "Undo should be available after ToggleAllTags");
+
+            let live_after: State = serde_json::from_value(
+                client.call("merge.state", json!({})).expect("merge.state"),
+            )
+            .expect("decode live state");
+            assert!(
+                live_after
+                    .tracks
+                    .iter()
+                    .filter(|t| t.is_tags_row())
+                    .all(|t| !t.copy),
+                "all tags rows in live core must be unchecked"
+            );
+
+            mkvtui::session::apply(
+                &mut client,
+                &mut encoder,
+                &mut app,
+                Request::Undo,
+                &mut reordering,
+            );
+            assert_eq!(app.notice(), None);
+            assert!(
+                app.state
+                    .tracks
+                    .iter()
+                    .filter(|t| t.is_tags_row())
+                    .all(|t| t.copy),
+                "Undo must restore all tags ticks"
+            );
+            assert!(
+                !app.state.undo.can,
+                "exactly one Undo step should exhaust the undo stack"
+            );
+        }
+    });
+}

@@ -4060,6 +4060,24 @@ use unicode_segmentation::UnicodeSegmentation;
         };
         assert!(copy, "none kept, so the press restores");
 
+        // A file with one tags row emits single-track SetCopy so the core scalar reply matches.
+        let single_tag: State = serde_json::from_value(serde_json::json!({
+            "files": [{"id": "f0", "fileName": "/tmp/a.mkv"}],
+            "tracks": [
+                {"id": "t0", "type": "audio", "file": "f0", "trackId": 0, "copy": true},
+                {"id": "g0", "type": "global-tags", "file": "f0", "copy": true}
+            ]
+        }))
+        .expect("single tag state");
+        let single_app = App::new(single_tag);
+        assert_eq!(
+            single_app.effect_of(Action::ToggleAllTags),
+            Effect::Ask(Request::SetCopy {
+                track: "g0".to_owned(),
+                copy: false,
+            })
+        );
+
         // A file with no tags has nothing to toggle, and the hint bar dims.
         let bare = app_with(1, &["video"]);
         assert_eq!(bare.effect_of(Action::ToggleAllTags), Effect::Nothing);

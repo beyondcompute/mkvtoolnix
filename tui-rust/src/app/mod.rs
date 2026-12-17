@@ -952,10 +952,17 @@ impl App {
 
                 (!rows.is_empty()).then(|| {
                     let copy = !rows.iter().any(|track| track.copy);
-                    Transition::Ask(Request::SetCopyMany {
-                        tracks: rows.iter().map(|track| track.id.clone()).collect(),
-                        copy,
-                    })
+                    if rows.len() == 1 {
+                        Transition::Ask(Request::SetCopy {
+                            track: rows[0].id.clone(),
+                            copy,
+                        })
+                    } else {
+                        Transition::Ask(Request::SetCopyMany {
+                            tracks: rows.iter().map(|track| track.id.clone()).collect(),
+                            copy,
+                        })
+                    }
                 })
             }
 
