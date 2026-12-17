@@ -272,6 +272,18 @@ impl App {
         }
     }
 
+    pub fn paste_in_prompt(&mut self, text: &str) -> bool {
+        let Mode::Entering(prompt) = &mut self.mode else {
+            return false;
+        };
+        self.notice = None;
+        let clean = super::text::sanitize_pasted_line(text);
+        if !clean.is_empty() {
+            prompt.field.insert_str(&clean);
+        }
+        true
+    }
+
     pub(super) fn begin_prompt(&mut self) {
         let Some(track) = self.current_track() else {
             return;

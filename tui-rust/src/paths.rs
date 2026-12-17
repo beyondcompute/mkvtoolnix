@@ -401,13 +401,42 @@ pub fn configuration_name(path: &str) -> String {
     }
 }
 
+/// Whether `path` has `ext` as its final extension (case-insensitively).
+pub fn has_extension(path: &str, ext: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(ext))
+}
+
 /// Whether `path` has a supported text-subtitle extension (`srt`, `ass`, `ssa`, `vtt`, `usf`).
 pub fn is_subtitle_file(path: &str) -> bool {
-    Path::new(path).extension().is_some_and(|extension| {
-        ["srt", "ass", "ssa", "vtt", "usf"]
-            .iter()
-            .any(|known| extension.eq_ignore_ascii_case(known))
-    })
+    ["srt", "ass", "ssa", "vtt", "usf"]
+        .iter()
+        .any(|known| has_extension(path, known))
+}
+
+/// Human-readable subtitle format name for an extractable extension.
+pub fn subtitle_format_label(ext: &str) -> &str {
+    match ext.to_ascii_lowercase().as_str() {
+        "srt" => "SRT",
+        "ass" => "ASS",
+        "ssa" => "SSA",
+        "vtt" => "WebVTT",
+        "usf" => "USF",
+        _ => ext,
+    }
+}
+
+/// Returns the typed extension (lowercased) when `path` uses a known text-subtitle
+/// extension that does not match `expected_ext` (since extraction does not convert formats).
+pub fn mismatched_subtitle_extension(path: &str, expected_ext: &str) -> Option<String> {
+    if !is_subtitle_file(path) || has_extension(path, expected_ext) {
+        return None;
+    }
+    Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
 }
 
 /// Appends `.{default_ext}` unless `path` already ends with a supported text-subtitle extension.

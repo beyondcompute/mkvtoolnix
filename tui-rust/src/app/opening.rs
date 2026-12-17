@@ -277,6 +277,26 @@ impl Opening {
         self.relist();
     }
 
+    /// Inserts a pasted line into the query, replacing it when pasting an absolute or `~` path.
+    pub(crate) fn paste(&mut self, raw: &str) {
+        let text = super::text::sanitize_pasted_line(raw);
+        if text.is_empty() {
+            return;
+        }
+        let replaces = text == "~"
+            || text
+                .strip_prefix('~')
+                .is_some_and(|rest| rest.starts_with(std::path::is_separator))
+            || std::path::Path::new(&text).is_absolute()
+            || text.starts_with(std::path::is_separator);
+        if replaces {
+            self.query.set(text);
+        } else {
+            self.query.insert_str(&text);
+        }
+        self.relist();
+    }
+
     fn backspace(&mut self) {
         self.query.backspace();
         self.relist();
@@ -680,6 +700,15 @@ impl App {
         self.mode.opening()
     }
 
+    pub fn paste_in_opening(&mut self, text: &str) -> bool {
+        let Mode::Opening(field) = &mut self.mode else {
+            return false;
+        };
+        self.notice = None;
+        field.paste(text);
+        true
+    }
+
     pub fn finish_opening(&mut self) {
         if matches!(self.mode, Mode::Opening(_)) {
             self.remember_opening();
@@ -989,15 +1018,13 @@ mod tests {
     fn pure_saving(matches: Vec<crate::paths::Entry>) -> Saving {
         let mut field = Saving {
             purpose: SavingPurpose::Configuration,
-            directory: "/synthetic/".to_owned(),
-            name: "job.mtxcfg".to_owned(),
-            field: TextField::with_value("job.mtxcfg"),
+            dir_field: TextField::with_value("/synthetic/"),
+            name_field: TextField::with_value_at_stem("job.mtxcfg"),
             matches,
-            truncated: false,
             directory_error: None,
             validation_error: None,
             creating: None,
-            spot: Spot::Field,
+            spot: Spot::Name,
         };
         field.spot = Spot::Button(0);
         field
@@ -1063,27 +1090,31 @@ mod tests {
                     }
                 }
 
-                // Every zone the selection can be in is one the box draws: a row within the listing, or a button within the set beside it.
+                // Every zone the selection can be in is one the box draws: a field, a row within the listing, or a button beside it.
                 prop_assert_eq!(saving.save_at(), saving.matches.len() + 1);
                 match saving.spot {
-                    Spot::Field => {}
+                    Spot::Directory | Spot::Name => {}
                     Spot::Row(row) => prop_assert!(row < saving.list_rows()),
                     Spot::Button(button) => prop_assert!(button < saving.actions()),
                 }
 
                 match saving.target() {
+                    SavingTarget::Directory => prop_assert_eq!(saving.spot, Spot::Directory),
                     SavingTarget::Parent => prop_assert_eq!(saving.spot, Spot::Row(0)),
                     SavingTarget::Save => prop_assert!(
-                        matches!(saving.spot, Spot::Field | Spot::Button(0))
+                        matches!(saving.spot, Spot::Name | Spot::Button(0))
                     ),
-                    SavingTarget::Entry(entry) => {
+                    SavingTarget::DirectoryEntry(entry) => {
                         prop_assert_eq!(saving.spot, Spot::Row(entry + 1));
-                        prop_assert!(saving.matches.get(entry).is_some());
+                        prop_assert!(saving.matches.get(entry).is_some_and(|e| e.directory));
                     }
-                    SavingTarget::NewDirectory
-                    | SavingTarget::CreateDirectory
-                    | SavingTarget::ExtractAndAdd => {
-                        prop_assert!(false, "configuration saving grew a destination action")
+                    SavingTarget::FileEntry(entry) => {
+                        prop_assert_eq!(saving.spot, Spot::Row(entry + 1));
+                        prop_assert!(saving.matches.get(entry).is_some_and(|e| !e.directory));
+                    }
+                    SavingTarget::NewDirectory => prop_assert_eq!(saving.spot, Spot::Button(1)),
+                    SavingTarget::CreateDirectory | SavingTarget::ExtractAndAdd => {
+                        prop_assert!(false, "configuration saving grew an unexpected action")
                     }
                 }
             }
@@ -1151,6 +1182,7 @@ mod tests {
     }
 
     fn clear_save_name(app: &mut App) {
+        app.key_in_saving(KeyCode::End, KeyModifiers::NONE);
         let count = app.saving().expect("saving").name().chars().count();
         for _ in 0..count {
             app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);

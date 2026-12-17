@@ -218,38 +218,42 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         .iter()
         .any(|name| name == "extractSubtitle");
 
-    let (state, opening_directory, startup_notice): (State, Option<String>, Option<String>) =
-        if options.files.is_empty() {
-            let state = client
-                .ask(wire::WholeState {})
-                .map_err(|e| describe(&client, e))?;
-            (state, None, None)
-        } else {
-            let mut paths = Vec::with_capacity(options.files.len());
-            for p in &options.files {
-                let Some(utf8) = p.to_str() else {
-                    return Err(format!("non-UTF-8 path is not supported: {}", p.display()));
-                };
-                paths.push(mkvtui::paths::absolutize(utf8));
-            }
+    let (state, opening_directory, project_path, startup_notice): (
+        State,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = if options.files.is_empty() {
+        let state = client
+            .ask(wire::WholeState {})
+            .map_err(|e| describe(&client, e))?;
+        (state, None, None, None)
+    } else {
+        let mut paths = Vec::with_capacity(options.files.len());
+        for p in &options.files {
+            let Some(utf8) = p.to_str() else {
+                return Err(format!("non-UTF-8 path is not supported: {}", p.display()));
+            };
+            paths.push(mkvtui::paths::absolutize(utf8));
+        }
 
-            // Use `merge.open` for a single `.mtxcfg` argument (matching the interactive Open dialog);
-            // otherwise `merge.new` establishes initial media files without entering the undo stack.
-            let opening_directory = initial_opening_directory(&paths);
-            if paths.len() == 1 && mkvtui::paths::is_configuration(&paths[0]) {
-                let path = paths.into_iter().next().expect("checked len == 1");
-                let state = client
-                    .ask(wire::OpenConfig { path })
-                    .map_err(|e| describe(&client, e))?;
-                (state, opening_directory, None)
-            } else {
-                let added = client
-                    .ask(wire::NewConfig { paths })
-                    .map_err(|e| describe(&client, e))?;
-                let notice = (!added.notices.is_empty()).then(|| added.notices.join(" · "));
-                (added.state, opening_directory, notice)
-            }
-        };
+        // Use `merge.open` for a single `.mtxcfg` argument (matching the interactive Open dialog);
+        // otherwise `merge.new` establishes initial media files without entering the undo stack.
+        let opening_directory = initial_opening_directory(&paths);
+        if paths.len() == 1 && mkvtui::paths::is_configuration(&paths[0]) {
+            let path = paths.into_iter().next().expect("checked len == 1");
+            let state = client
+                .ask(wire::OpenConfig { path: path.clone() })
+                .map_err(|e| describe(&client, e))?;
+            (state, opening_directory, Some(path), None)
+        } else {
+            let added = client
+                .ask(wire::NewConfig { paths })
+                .map_err(|e| describe(&client, e))?;
+            let notice = (!added.notices.is_empty()).then(|| added.notices.join(" · "));
+            (added.state, opening_directory, None, notice)
+        }
+    };
 
     let diagnostic_layout = Layout::default();
     let track = options.cursor.min(state.tracks.len().saturating_sub(1));
@@ -291,6 +295,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         encoders,
         state,
         opening_directory,
+        project_path,
         startup_notice,
         mode,
         !options.no_measure,

@@ -17,17 +17,21 @@ fn the_reached_answer_is_the_highlighted_one() {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     let root = tempfile::tempdir().expect("a temporary parent");
-    std::fs::write(root.path().join("done.mkv"), "x").expect("an existing output");
-    let mut state = sample_state();
-    state.global.destination = root.path().join("out.mkv").to_string_lossy().into_owned();
+    std::fs::write(root.path().join("done.mtxcfg"), "{}").expect("an existing configuration");
+    let state = sample_state();
 
-    let mut app = mkvtui::app::App::new(state.clone());
+    let mut app = mkvtui::app::App::starting_from(
+        state.clone(),
+        Some(format!("{}/", root.path().display())),
+    );
     app.set_viewport(20, 20, 20, 20);
-    app.act(mkvtui::app::Action::EditDestination);
-    for _ in 0.."out.mkv".chars().count() {
+    app.act(mkvtui::app::Action::Save);
+    app.key_in_saving(KeyCode::End, KeyModifiers::NONE);
+    let len = app.saving().expect("saving").name().chars().count();
+    for _ in 0..len {
         app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
     }
-    for character in "done.mkv".chars() {
+    for character in "done.mtxcfg".chars() {
         app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
     }
     app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
@@ -2222,8 +2226,9 @@ fn saving_buttons_stay_in_place_as_directory_errors_appear_and_clear() {
             let field = preview.app().saving().expect("a save box");
             if action == Action::Save {
                 assert!(text.iter().any(|line| line.contains("../")), "missing parent dir");
-                let footer = find_row(&text, "enter choose");
-                assert!(text[footer].contains("arrows, tab move"), "{}", text[footer]);
+                let footer = find_row(&text, "enter save");
+                assert!(text[footer].contains("tab move"), "{}", text[footer]);
+                assert!(text[footer].contains("ctrl+n new dir"), "{}", text[footer]);
             }
             let button_y = find_row(&text, button);
             let button_x = column_of(&text[button_y], button).expect("the button column");
@@ -3418,9 +3423,8 @@ fn a_caret_wears_the_colours_of_the_text_it_sits_in() {
     app.set_viewport(20, 20, 20, 20);
     app.act(mkvtui::app::Action::EditDestination);
 
-    // Into the middle, so the caret is on a character rather than the blank
-    // past the end -- which is the case that cannot show the bug.
-    for _ in 0..4 {
+    // Into the middle of the stem, so the caret is on a character with field text on both sides.
+    for _ in 0..2 {
         app.key_in_saving(
             crossterm::event::KeyCode::Left,
             crossterm::event::KeyModifiers::NONE,
@@ -3757,11 +3761,17 @@ fn rendered_drawn_hit_targets_match_visible_buffer_across_sizes() {
             assert_eq!(confirm.hit(rect.x + rect.width - 1, rect.y), Some(Some(answer)));
         }
 
-        // Save modal: every emitted row & button rect must sit inside inner bounds; buttons draw `[`..`]`.
+        // Save modal: every emitted field, row & button rect must sit inside inner bounds; buttons draw `[`..`]`.
         let rendered = save_preview.render(width, height);
         let (buf, drawn) = (&rendered.buffer, &rendered.drawn);
         let path_box = drawn.path_box.as_ref().expect("save rendered geometry");
         assert!(drawn.hints.is_empty() && drawn.bars.is_empty() && drawn.panes.tracks.is_none());
+        for &(rect, field_idx) in &path_box.fields {
+            assert!(rect.width > 0 && rect.height == 1);
+            assert!(rect.x > path_box.area.x && rect.x + rect.width < path_box.area.x + path_box.area.width);
+            assert!(rect.y > path_box.area.y && rect.y < path_box.area.y + path_box.area.height - 1);
+            assert_eq!(path_box.hit_field(rect.x, rect.y), Some(field_idx));
+        }
         for &(rect, row_idx) in &path_box.rows {
             assert!(rect.width > 0 && rect.height == 1);
             assert!(rect.x > path_box.area.x && rect.x + rect.width < path_box.area.x + path_box.area.width);
@@ -4079,4 +4089,51 @@ fn standalone_and_unreadable_chapters_and_open_inline_errors_render_cleanly() {
         open_text.contains("Only one external chapter file is allowed"),
         "expected inline open error in modal:\n{open_text}"
     );
+}
+
+#[test]
+fn dialog_warning_uses_notice_with_triangle_and_error_uses_alert_with_cross() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    use mkvtui::app::{Action, App};
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let existing = root.path().join("Film.mkv");
+    std::fs::write(&existing, "existing").expect("existing destination");
+
+    let mut state = sample_state();
+    state.global.destination = existing.to_string_lossy().into_owned();
+
+    let base = ratatui::buffer::Cell::EMPTY.style();
+    for theme in [Theme::dark(), Theme::light(), Theme::plain()] {
+        let mut app = App::new(state.clone());
+        app.act(Action::EditDestination);
+
+        let rendered = Preview::from_app(app).theme(theme).render(100, 24);
+        let lines = rendered.lines();
+        let warn_y = find_row(&lines, "▲ Film.mkv exists");
+        let warn_x = column_of(&lines[warn_y], "▲").expect("triangle column") as u16;
+        assert_eq!(
+            rendered.buffer[(warn_x, warn_y as u16)].style(),
+            base.patch(theme.notice()),
+            "warning row should use theme.notice() in {:?}",
+            theme.mode()
+        );
+
+        let mut err_app = App::new(state.clone());
+        err_app.act(Action::EditDestination);
+        err_app.key_in_saving(KeyCode::Up, KeyModifiers::NONE);
+        for ch in "missing".chars() {
+            err_app.key_in_saving(KeyCode::Char(ch), KeyModifiers::NONE);
+        }
+        let err_rendered = Preview::from_app(err_app).theme(theme).render(100, 24);
+        let err_lines = err_rendered.lines();
+        let err_y = find_row(&err_lines, "× directory does not exist");
+        let err_x = column_of(&err_lines[err_y], "×").expect("cross column") as u16;
+        assert_eq!(
+            err_rendered.buffer[(err_x, err_y as u16)].style(),
+            base.patch(theme.alert_notice()),
+            "blocking error row should use theme.alert_notice() in {:?}",
+            theme.mode()
+        );
+    }
 }

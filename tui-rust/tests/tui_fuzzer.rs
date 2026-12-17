@@ -806,6 +806,21 @@ fn assert_tui_invariants(
     // 6. PathBox dialog (Opening/Saving/CoverArt image picker): positive & border negative checks.
     if let Some(pb) = &drawn.path_box {
         let a = pb.area;
+        for &(rect, field_idx) in &pb.fields {
+            prop_assert!(
+                rect.width > 0
+                    && rect.height == 1
+                    && rect.x > a.x
+                    && rect.x + rect.width < a.x + a.width
+                    && rect.y > a.y
+                    && rect.y < a.y + a.height.saturating_sub(1),
+                "{}: path_box field {:?} escaped inner box {:?}",
+                ctx,
+                rect,
+                a
+            );
+            prop_assert_eq!(pb.hit_field(rect.x, rect.y), Some(field_idx));
+        }
         for &(rect, row_idx) in &pb.rows {
             prop_assert!(
                 rect.width > 0

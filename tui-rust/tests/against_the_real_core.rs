@@ -1494,3 +1494,132 @@ fn extract_and_add_orig_on_overridden_chapters_parks_edit_and_undo_restores_it()
         assert!(!opts_after_undo.iter().any(|o| o.ends_with("Story.chapters.xml")), "{opts_after_undo:?}");
     });
 }
+
+#[test]
+fn save_and_extract_remember_accepted_paths_against_core() {
+    let Some(mkvmerge) = common::mkvmerge_binary() else {
+        return;
+    };
+    with_core!(client, scratch, {
+        let exports = scratch.join("exports");
+        let subs_out = scratch.join("subs_out");
+        std::fs::create_dir(&exports).expect("exports");
+        std::fs::create_dir(&subs_out).expect("subs_out");
+
+        let sub_in = scratch.join("en.srt");
+        std::fs::write(&sub_in, "1\n00:00:01,000 --> 00:00:02,000\nHi\n\n").expect("srt");
+        let audio = generate_inputs(scratch, &["Film.eng.wav"]);
+        let with_sub = scratch.join("Film.mkv");
+        let status = std::process::Command::new(&mkvmerge)
+            .args([
+                "-q",
+                "-o",
+                with_sub.to_str().unwrap(),
+                audio[0].as_str(),
+                "--language",
+                "0:en",
+                sub_in.to_str().unwrap(),
+            ])
+            .status()
+            .expect("mkvmerge");
+        assert!(status.success());
+
+        let mut app = App::new(State::default());
+        app.learn_extract(true);
+        app.set_viewport(8, 8, 8, 8);
+        let mut encoder = None;
+        let mut reordering = None;
+
+        mkvtui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::StartFrom {
+                paths: vec![with_sub.to_string_lossy().into_owned()],
+            },
+            &mut reordering,
+        );
+
+        // Save project into `exports/custom.mtxcfg`.
+        let saved_cfg = exports.join("custom.mtxcfg");
+        mkvtui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::SaveConfig {
+                path: saved_cfg.to_string_lossy().into_owned(),
+            },
+            &mut reordering,
+        );
+        assert!(saved_cfg.is_file());
+
+        // Reopening Save suggests `exports/` + `custom.mtxcfg`.
+        app.act(Action::Save);
+        assert_eq!(
+            app.saving().unwrap().directory(),
+            mkvtui::paths::with_separator(&exports)
+        );
+        assert_eq!(app.saving().unwrap().name(), "custom.mtxcfg");
+        app.key_in_saving(crossterm::event::KeyCode::Esc, crossterm::event::KeyModifiers::NONE);
+
+        // Extract subtitle into `subs_out/custom.srt`.
+        let sub_row = app
+            .rows()
+            .iter()
+            .position(|row| {
+                row.track()
+                    .and_then(|idx| app.state.track(idx))
+                    .is_some_and(|t| t.kind == "subtitles")
+            })
+            .expect("subtitle row");
+        app.tracks.move_to(sub_row, app.rows().len(), 8);
+        app.act(Action::Extract);
+        assert!(app.paste_in_saving(&format!("{}/custom.srt\n", subs_out.display())));
+        let req = app
+            .key_in_saving(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::NONE)
+            .expect("extract request");
+        mkvtui::session::apply(&mut client, &mut encoder, &mut app, req, &mut reordering);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while app.activity() == mkvtui::app::Activity::Extracting {
+            assert!(std::time::Instant::now() < deadline, "extract timed out");
+            let _ = mkvtui::session::drain_notifications(&mut client, &mut app);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(subs_out.join("custom.srt").is_file());
+
+        // Reopening Extract on the same source remembers `subs_out/`, while Save still suggests `exports/custom.mtxcfg`.
+        app.act(Action::Extract);
+        assert_eq!(
+            app.saving().unwrap().directory(),
+            mkvtui::paths::with_separator(&subs_out)
+        );
+        app.key_in_saving(crossterm::event::KeyCode::Esc, crossterm::event::KeyModifiers::NONE);
+
+        app.act(Action::Save);
+        assert_eq!(
+            app.saving().unwrap().directory(),
+            mkvtui::paths::with_separator(&exports)
+        );
+        assert_eq!(app.saving().unwrap().name(), "custom.mtxcfg");
+        app.key_in_saving(crossterm::event::KeyCode::Esc, crossterm::event::KeyModifiers::NONE);
+
+        // Opening the saved `.mtxcfg` in a fresh App remembers its path for Save too.
+        let mut reopened = App::new(State::default());
+        mkvtui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut reopened,
+            Request::OpenConfig {
+                path: saved_cfg.to_string_lossy().into_owned(),
+            },
+            &mut reordering,
+        );
+        reopened.act(Action::Save);
+        assert_eq!(
+            reopened.saving().unwrap().directory(),
+            mkvtui::paths::with_separator(&exports)
+        );
+        assert_eq!(reopened.saving().unwrap().name(), "custom.mtxcfg");
+    });
+}

@@ -121,6 +121,7 @@ fn listing(field: &Opening, title: String, error: Option<&str>) -> path_box::Sur
             .collect(),
         at: field.at(),
         error: error.map(str::to_owned),
+        warning: None,
         actions: Vec::new(),
         title,
         empty: " nothing here by that name".to_owned(),

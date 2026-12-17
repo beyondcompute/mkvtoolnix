@@ -207,6 +207,7 @@ pub fn interactive(
     encoders: app::Encoders,
     state: State,
     opening_directory: Option<String>,
+    project_path: Option<String>,
     startup_notice: Option<String>,
     mode: theme::Mode,
     measure: bool,
@@ -217,7 +218,9 @@ pub fn interactive(
     supports_extract_subtitle: bool,
 ) -> Result<(), String> {
     use crossterm::event;
-    use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
+    use crossterm::event::{
+        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    };
     use crossterm::terminal::{
         disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
     };
@@ -228,7 +231,12 @@ pub fn interactive(
     std::panic::set_hook(Box::new(move |info| {
         release_unambiguous_keys();
         let _ = disable_raw_mode();
-        let _ = crossterm::execute!(std::io::stdout(), DisableMouseCapture, LeaveAlternateScreen);
+        let _ = crossterm::execute!(
+            std::io::stdout(),
+            DisableBracketedPaste,
+            DisableMouseCapture,
+            LeaveAlternateScreen
+        );
         previous_hook(info);
     }));
 
@@ -244,7 +252,7 @@ pub fn interactive(
         let _ = disable_raw_mode();
         return Err(error.to_string());
     }
-    let _ = crossterm::execute!(out, EnableMouseCapture);
+    let _ = crossterm::execute!(out, EnableMouseCapture, EnableBracketedPaste);
 
     let mut terminal = match Terminal::new(CrosstermBackend::new(out)) {
         Ok(terminal) => terminal,
@@ -252,11 +260,19 @@ pub fn interactive(
             release_unambiguous_keys();
             let _ = disable_raw_mode();
             let mut out = std::io::stdout();
-            let _ = crossterm::execute!(out, DisableMouseCapture, LeaveAlternateScreen);
+            let _ = crossterm::execute!(
+                out,
+                DisableBracketedPaste,
+                DisableMouseCapture,
+                LeaveAlternateScreen
+            );
             return Err(error.to_string());
         }
     };
     let mut application = app::App::starting_from(state, opening_directory);
+    if let Some(project_path) = project_path {
+        application.remember_project_path(project_path);
+    }
 
     application.learn_cover_art(supports_cover_art);
     application.learn_add_files_attachments(supports_add_files_attachments);
@@ -382,6 +398,7 @@ pub fn interactive(
     let raw_err = disable_raw_mode().err().map(|e| e.to_string());
     let screen_err = crossterm::execute!(
         terminal.backend_mut(),
+        DisableBracketedPaste,
         DisableMouseCapture,
         LeaveAlternateScreen
     )

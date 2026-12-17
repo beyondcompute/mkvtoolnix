@@ -18,12 +18,22 @@ impl TextField {
         Self { value, caret }
     }
 
+    pub fn with_value_at_stem(value: impl Into<String>) -> Self {
+        let value = value.into();
+        let caret = stem_caret(&value);
+        Self { value, caret }
+    }
+
     pub fn as_str(&self) -> &str {
         &self.value
     }
 
     pub fn caret(&self) -> usize {
         self.caret
+    }
+
+    pub fn set_caret(&mut self, caret: usize) {
+        self.caret = caret.min(self.len());
     }
 
     pub fn len(&self) -> usize {
@@ -44,10 +54,25 @@ impl TextField {
         self.end();
     }
 
+    pub fn set_at_stem(&mut self, value: impl Into<String>) {
+        self.value = value.into();
+        self.caret = stem_caret(&self.value);
+    }
+
     pub fn insert(&mut self, character: char) {
         let at = self.byte_at(self.caret);
         self.value.insert(at, character);
         let after = at + character.len_utf8();
+        self.caret = graphemes_before(&self.value, after);
+    }
+
+    pub fn insert_str(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let at = self.byte_at(self.caret);
+        self.value.insert_str(at, text);
+        let after = at + text.len();
         self.caret = graphemes_before(&self.value, after);
     }
 
@@ -205,4 +230,23 @@ pub(super) fn graphemes_before(value: &str, byte: usize) -> usize {
 
 fn is_word_grapheme(grapheme: &str) -> bool {
     grapheme.chars().any(char::is_alphanumeric)
+}
+
+/// Grapheme position just before the final `.ext` when both a non-empty stem
+/// and extension exist; otherwise the end of `name`.
+pub fn stem_caret(name: &str) -> usize {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 && dot + 1 < name.len() => graphemes_before(name, dot),
+        _ => name.graphemes(true).count(),
+    }
+}
+
+/// Extracts the first non-empty line from pasted text and strips control characters.
+pub fn sanitize_pasted_line(text: &str) -> String {
+    text.split(['\r', '\n'])
+        .find(|line| !line.is_empty())
+        .unwrap_or("")
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .collect()
 }

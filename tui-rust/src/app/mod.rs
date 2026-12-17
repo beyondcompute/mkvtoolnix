@@ -30,7 +30,7 @@ pub use opening::{EntryRole, ImagePickerOutcome, Opening, Opens, opening_keys_ro
 pub use saving::{DirectoryName, Saving, saving_keys_row};
 pub use surface::SurfaceBinding;
 pub(crate) use surface::{find_surface_action, surface_keys_row, surface_plain};
-pub use text::TextField;
+pub use text::{TextField, sanitize_pasted_line, stem_caret};
 pub use viewport::{Cell, Extent, Facts, Row, Viewport, rows_of, tags_captions_stuck};
 
 use navigation::Movement;
@@ -321,6 +321,8 @@ pub struct App {
     supports_extract: bool,
     supports_extract_subtitle: bool,
     opened_in: Option<String>,
+    project_path: Option<String>,
+    extracted_in: std::collections::HashMap<String, String>,
     encoders: Encoders,
     encoded_from: std::collections::HashMap<String, String>,
 }
@@ -427,6 +429,8 @@ impl App {
             supports_extract: false,
             supports_extract_subtitle: false,
             opened_in: None,
+            project_path: None,
+            extracted_in: std::collections::HashMap::new(),
             showing: (0, 0),
             files_visible: true,
             properties_visible: true,
@@ -437,6 +441,36 @@ impl App {
         let mut app = Self::new(state);
         app.opened_in = directory;
         app
+    }
+
+    pub fn remember_project_path(&mut self, path: String) {
+        let abs = crate::paths::absolutize(&path);
+        if let Some(parent) = std::path::Path::new(&abs).parent()
+            && !parent.as_os_str().is_empty()
+            && parent.is_dir()
+        {
+            self.opened_in = Some(crate::paths::with_separator(parent));
+        }
+        self.project_path = Some(abs);
+    }
+
+    pub fn clear_project_path(&mut self) {
+        self.project_path = None;
+    }
+
+    pub fn project_path(&self) -> Option<&str> {
+        self.project_path.as_deref()
+    }
+
+    pub fn remember_extracted_in(&mut self, source_file: String, output_path: &str) {
+        let abs = crate::paths::absolutize(output_path);
+        if let Some(parent) = std::path::Path::new(&abs).parent()
+            && !parent.as_os_str().is_empty()
+            && parent.is_dir()
+        {
+            self.extracted_in
+                .insert(source_file, crate::paths::with_separator(parent));
+        }
     }
 
     pub fn learn_add_files_attachments(&mut self, supported: bool) {

@@ -16,13 +16,16 @@ The bottom bar always shows the keys active for the current focus.
    **`Enter`** edits a cell or `Properties` option (Name prompt, inline Language
    search, flags, compression); **`<` `>`** reorders files or tracks.
 4. **`d`** (then **`Enter`**) — edit destination (its extension updates automatically to `.mkv`,
-   `.mka`, `.mks`, `.mk3d` or `.webm`).
+   `.mka`, `.mks`, `.mk3d` or `.webm`; warns inline when an output already exists and asks to overwrite once on **`m`**).
 5. **`m`** — start or stop muxing; **`q`** — quit.
 
 Press **`?`** anywhere for the full keyboard reference (generated from the keymap),
-**`s`** to save a `.mtxcfg` project (appends `.mtxcfg` when omitted, confirms
-overwrite and writes atomically) and **`l`** to toggle the session message log (`PageUp`, `PageDown` or wheel scroll history; `End` jumps
-to live output). If Open rejects a selection, adjust the marks and retry or
+**`s`** to save a `.mtxcfg` project (suggests the last opened or saved project path,
+appends `.mtxcfg` when omitted, confirms overwrite and writes atomically) and **`l`** to toggle the session message log (`PageUp`, `PageDown` or wheel scroll history; `End` jumps
+to live output). Destination (`d`), Save (`s`) and Extract (`e`) all share editable
+`directory` and `file name` fields (with `Ctrl+N` to create a folder and bracketed
+paste for paths); clicking or pressing `Enter` on a file row fills its name without
+committing immediately. If Open rejects a selection, adjust the marks and retry or
 close the dialog and press **`l`** for the full paths. The log also shows
 where to recover a rejected chapter edit before quitting.
 Mouse clicks, row drags and scrollbars work throughout.
@@ -44,9 +47,12 @@ Mouse clicks, row drags and scrollbars work throughout.
   (`@`) or original embedded chapters (`§`, Matroska XML — full hierarchy and
   metadata from Matroska sources; converted via `mkvmerge` from other
   containers like MP4, keeping titles and start times without explicit end
-  times). Subtitles and chapters offer **Extract** or **Extract & add**
+  times). Subtitles show their format (`SRT`, `ASS`, `SSA`, `WebVTT`, `USF`),
+  list only matching files, and warn if a typed extension does not match.
+  Subtitles and chapters offer **Extract** or **Extract & add**
   (imports extracted chapters as the active `§+` set); embedded attachments
-  offer **Extract** with raw bytes preserved. Press `e` while running to stop.
+  offer **Extract** with raw bytes preserved. Extract remembers its folder per
+  source file. Press `e` while running to stop.
 - **External editor & clearing (`x`, `Ctrl+X`, `Ctrl+U`):** `x` edits the
   selected track, chapters row (preserving XML for standalone chapter files, or
   a flat chapter list noting nested/hidden status for embedded chapters) or tags

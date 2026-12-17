@@ -57,7 +57,7 @@ struct Placement {
 
 impl Placement {
     fn of(area: Rect, question: &str) -> Self {
-        let width = path_box::box_width(area);
+        let width = area.width.saturating_sub(8).clamp(20, 72).min(area.width);
         let lines = super::editor::wrap(question, width.saturating_sub(4) as usize);
 
         let height = (lines.len() as u16 + 5).min(area.height);

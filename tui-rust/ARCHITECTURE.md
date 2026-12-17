@@ -157,9 +157,21 @@ remap colors.
   whether by keyboard or by clicking elsewhere — commits the selection, while
   unrelated global keys (such as `U` for redo) do not implicitly commit it. Key
   handling over the cell uses an exhaustive match without a catch-all.
-- **Modals own input.** Dialogs capture keyboard and mouse events; clicking
-  outside a dialog does nothing, and a single click in Open selects an item
-  rather than immediately replacing the session.
+- **Modals own input.** Dialogs capture keyboard, bracketed paste, and mouse
+  events; clicking outside a dialog does nothing, and a single click in Open
+  selects an item rather than immediately replacing the session.
+- **Output dialogs (`d` / `s` / `e`).** Destination, Save, and Extract share
+  editable `directory` and `file name` fields (starting on `file name` at the
+  end of the stem, accepting typed/pasted paths with `/`, and offering `Ctrl+N`
+  new directory). Clicking or pressing `Enter` on a directory row enters it;
+  clicking or pressing `Enter` on a file row fills `file name` and focuses it
+  without committing, so every button targets the visible name. `Enter` in
+  `directory` normalizes the folder and focuses `file name` rather than
+  committing. `Esc` keeps browsing local; Save remembers the last opened or
+  saved `.mtxcfg`, and Extract remembers its folder per source file without
+  moving Open or Save. Existing destinations warn inline (`▲`, `theme.notice`)
+  and ask for overwrite consent once at mux time; blocking errors use `×`
+  (`theme.alert_notice`).
 - **Clickable hints.** Status-bar hints report their rendered `Rect` bounds so
   hit-testing never duplicates wrapping logic; dimmed or paired hints (`arrows`)
   are not click targets.

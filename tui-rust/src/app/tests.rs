@@ -575,19 +575,25 @@ use unicode_segmentation::UnicodeSegmentation;
                 "BackTab with {modifiers:?} must choose left button (No)"
             );
 
-            // Save dialog: BackTab cycles backwards from Field to last button.
+            // Save dialog: BackTab cycles backwards from Name to Directory, then Button(0).
             let directory = tempfile::tempdir().expect("a temporary parent");
             let mut app = App::starting_from(
                 crate::preview::sample_state(),
                 Some(format!("{}/", directory.path().display())),
             );
             assert_eq!(app.act(Action::Save), None);
-            assert_eq!(app.saving().expect("a save dialog").spot, Spot::Field);
+            assert_eq!(app.saving().expect("a save dialog").spot, Spot::Name);
+            assert_eq!(app.key_in_modal(KeyCode::BackTab, modifiers), None);
+            assert_eq!(
+                app.saving().expect("a save dialog").spot,
+                Spot::Directory,
+                "BackTab with {modifiers:?} must cycle backwards from Name to Directory"
+            );
             assert_eq!(app.key_in_modal(KeyCode::BackTab, modifiers), None);
             assert_eq!(
                 app.saving().expect("a save dialog").spot,
                 Spot::Button(0),
-                "BackTab with {modifiers:?} must cycle backwards from Field to last button"
+                "BackTab with {modifiers:?} must cycle backwards from Directory to Button(0)"
             );
 
             // Open dialog: BackTab leaves dialog open cleanly.
@@ -709,11 +715,12 @@ use unicode_segmentation::UnicodeSegmentation;
         app.set_viewport(10, 10, 10, 10);
         app.act(Action::EditDestination);
 
-        // The filename starts ready for typing while the directory remains a navigable list.
-        for _ in 0.."/tmp/out.mkv".chars().count() {
+        // The filename opens with caret at the end of the stem (`out|.mkv`), so backspacing the stem
+        // and typing `new` produces `new.mkv` without touching `.mkv`.
+        for _ in 0.."out".chars().count() {
             app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
         }
-        type_saving(&mut app, "/tmp/new.mkv");
+        type_saving(&mut app, "new");
 
         assert_eq!(
             app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE),
@@ -804,7 +811,8 @@ use unicode_segmentation::UnicodeSegmentation;
         assert!(field.is_destination());
         assert_eq!(field.directory(), "/tmp/");
         assert_eq!(field.name(), "out.mkv");
-        assert_eq!(field.caret(), "/tmp/out.mkv".graphemes(true).count());
+        assert!(field.on_name());
+        assert_eq!(field.caret(), "out".graphemes(true).count());
     }
 
     /// The sub-box owns the surface while it is open.
@@ -896,11 +904,16 @@ use unicode_segmentation::UnicodeSegmentation;
 
         app.act(Action::EditDestination);
         let row = agrees(app.saving().expect("a destination box"));
+        assert!(row.contains("enter use"), "{row}");
         assert!(row.contains("ctrl+u up"), "{row}");
         assert!(row.contains("ctrl+n new dir"), "{row}");
-        assert!(row.contains("arrows, tab move"), "{row}");
+        assert!(row.contains("tab move"), "{row}");
         assert!(!row.contains("clear"), "{row}");
         assert!(row.ends_with("esc cancel"), "{row}");
+
+        app.key_in_saving(KeyCode::Up, KeyModifiers::NONE);
+        let row = agrees(app.saving().expect("directory field focused"));
+        assert!(row.contains("enter open dir"), "{row}");
 
         app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
         let row = agrees(app.saving().expect("the sub-box"));
@@ -913,16 +926,14 @@ use unicode_segmentation::UnicodeSegmentation;
             "the sub-box offers a key it has taken over:\n{row}"
         );
 
-        // And the configuration box, which has no second button to reach.
+        // Save configuration shares the same controls, including New directory (`ctrl+n`).
         app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
         app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
         app.act(Action::Save);
         let row = agrees(app.saving().expect("a save box"));
+        assert!(row.contains("enter save"), "{row}");
+        assert!(row.contains("ctrl+n new dir"), "{row}");
         assert!(row.ends_with("esc cancel"), "{row}");
-        assert!(
-            !row.contains("ctrl+n"),
-            "saving a configuration offered ctrl+n:\n{row}"
-        );
     }
 
     #[test]
@@ -935,15 +946,13 @@ use unicode_segmentation::UnicodeSegmentation;
 
         let mut field = Saving {
             purpose: SavingPurpose::Destination,
-            directory: crate::paths::with_separator(&dir),
-            name: String::new(),
-            field: TextField::with_value(""),
+            dir_field: TextField::with_value(crate::paths::with_separator(&dir)),
+            name_field: TextField::with_value(""),
             matches: Vec::new(),
-            truncated: false,
             directory_error: None,
             validation_error: None,
             creating: None,
-            spot: Spot::Field,
+            spot: Spot::Name,
         };
         field.relist();
 
@@ -970,7 +979,7 @@ use unicode_segmentation::UnicodeSegmentation;
     fn the_footer_fits_the_box_it_is_drawn_in() {
         use crossterm::event::{KeyCode, KeyModifiers};
 
-        // The widest the box ever is: `box_width` clamps to 72 and the block takes a column of border on each side.
+        // On an 80-column terminal the path box is 72 wide, leaving 70 inner cells.
         const ROOM: usize = 70;
 
         let root = tempfile::tempdir().expect("a temporary parent");
@@ -1017,13 +1026,23 @@ use unicode_segmentation::UnicodeSegmentation;
         std::fs::write(&existing, "{}").expect("a configuration to replace");
 
         let opened = || {
-            let mut app = app_with_destination("/tmp/out.mkv");
+            let mut app = App::starting_from(
+                serde_json::from_value(serde_json::json!({
+                    "files": [{"id": "f0", "fileName": "/x/a.mkv"}],
+                    "tracks": [{"id": "t0", "type": "audio", "file": "f0"}],
+                    "global": {"destination": "/tmp/out.mkv"},
+                }))
+                .expect("a state"),
+                Some(format!("{}/", scratch.path().display())),
+            );
             app.set_viewport(20, 20, 20, 20);
-            app.act(Action::EditDestination);
-            for _ in 0.."/tmp/out.mkv".chars().count() {
+            app.act(Action::Save);
+            app.key_in_saving(KeyCode::End, KeyModifiers::NONE);
+            let len = app.saving().expect("saving").name().chars().count();
+            for _ in 0..len {
                 app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
             }
-            type_saving(&mut app, &existing.to_string_lossy());
+            type_saving(&mut app, "taken.mtxcfg");
             app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
             app
         };
@@ -1110,7 +1129,8 @@ use unicode_segmentation::UnicodeSegmentation;
             .expect("a state")
         };
 
-        // The destination box: Alt+Backspace shaves one word from the name without jumping up first.
+        // The destination box starts at end of stem (`out|.mkv`): Alt+Backspace shaves `out`
+        // without crossing into the separate directory field.
         let mut app = App::new(state());
         app.act(Action::EditDestination);
         app.key_in_saving(KeyCode::Backspace, KeyModifiers::ALT);
@@ -1118,22 +1138,19 @@ use unicode_segmentation::UnicodeSegmentation;
         let inner_dir = format!("{}/", inner.display());
         let field = app.saving().expect("still open");
         assert_eq!(field.directory(), inner_dir, "first alt+backspace left inner/");
-        assert_eq!(field.name(), "out.");
+        assert_eq!(field.name(), ".mkv");
 
-        app.key_in_saving(KeyCode::Backspace, KeyModifiers::ALT);
-        let field = app.saving().expect("still open");
-        assert_eq!(field.directory(), inner_dir, "second alt+backspace left inner/");
-        assert_eq!(field.name(), "");
-
-        // Once the name is empty, Alt+Backspace crosses the trailing separator to drop `inner/`.
+        // In the separate directory field, Alt+Backspace drops the last directory component.
+        app.key_in_saving(KeyCode::Up, KeyModifiers::NONE);
+        assert!(app.saving().expect("still open").on_directory());
         app.key_in_saving(KeyCode::Backspace, KeyModifiers::ALT);
         let field = app.saving().expect("still open");
         assert_eq!(
             field.directory(),
             format!("{}/", root.path().display()),
-            "third alt+backspace did not drop parent directory name"
+            "alt+backspace in directory field did not drop last component"
         );
-        assert_eq!(field.name(), "");
+        assert_eq!(field.name(), ".mkv");
 
         // And the open box still drops the last path component.
         let mut app = App::new(state());
@@ -1209,18 +1226,20 @@ use unicode_segmentation::UnicodeSegmentation;
         let dest = dir.join("Tears of Steel (1).mkv").to_string_lossy().into_owned();
         let mut app = app_with_destination(&dest);
         app.act(Action::EditDestination);
-        // Move focus into the directory list (`../`), then Alt+Left returns to Spot::Field.
+        // Move focus into the directory list (`../`), then Alt+Left returns to Spot::Name.
+        // Caret starts at end of stem (`Tears of Steel (1)|.mkv`).
         app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
         assert!(!app.saving().unwrap().on_field());
         app.key_in_saving(KeyCode::Left, KeyModifiers::ALT);
-        assert!(app.saving().unwrap().on_field());
+        assert!(app.saving().unwrap().on_name());
         assert_eq!(app.saving().unwrap().name(), "Tears of Steel (1).mkv");
+        // After stepping left over `1`, Alt+b steps over `Steel`, Alt+Backspace deletes `of `.
         app.key_in_saving(KeyCode::Char('b'), KeyModifiers::ALT);
         app.key_in_saving(KeyCode::Backspace, KeyModifiers::ALT);
-        assert_eq!(app.saving().unwrap().name(), "Tears of 1).mkv");
+        assert_eq!(app.saving().unwrap().name(), "Tears Steel (1).mkv");
         app.key_in_saving(KeyCode::Char('f'), KeyModifiers::ALT);
         app.key_in_saving(KeyCode::Char('w'), KeyModifiers::CONTROL);
-        assert_eq!(app.saving().unwrap().name(), "Tears of ).mkv");
+        assert_eq!(app.saving().unwrap().name(), "Tears  (1).mkv");
         // Ctrl+U still goes up a directory in Saving.
         app.key_in_saving(KeyCode::Char('u'), KeyModifiers::CONTROL);
         assert_eq!(app.saving().unwrap().directory(), format!("{}/", root.path().display()));
@@ -1242,7 +1261,7 @@ use unicode_segmentation::UnicodeSegmentation;
         type_saving(&mut save_app, " my_project");
         save_app.key_in_saving(KeyCode::Char('w'), KeyModifiers::CONTROL);
         assert_eq!(save_app.saving().unwrap().directory(), save_dir);
-        assert!(save_app.saving().unwrap().name().ends_with("my_"));
+        assert!(save_app.saving().unwrap().name().ends_with("my_.mtxcfg"));
 
         // 3. Inline Prompt (`Name` and `Properties` value prompt).
         let mut prompt_app = app_with(1, &["video"]);
@@ -1282,9 +1301,9 @@ use unicode_segmentation::UnicodeSegmentation;
         );
         assert_eq!(field.name(), "out.mkv", "going up erased the file name");
         assert_eq!(
-            field.caret(),
-            field.value().graphemes(true).count(),
-            "the caret was left in the middle of the new path"
+            field.name_caret(),
+            "out".graphemes(true).count(),
+            "going up shifted the filename caret"
         );
 
         // And the directory just left is the highlighted row, so the way back is one Enter.
@@ -1591,8 +1610,9 @@ use unicode_segmentation::UnicodeSegmentation;
 
         let mut app = app_with_destination("/tmp/out.mkv");
 
-        // Cut the path back to a bare name, which leaves no directory half.
+        // Clear the directory field completely and cancel with Esc.
         app.act(Action::EditDestination);
+        app.key_in_saving(KeyCode::Up, KeyModifiers::NONE);
         for _ in 0.."/tmp/".chars().count() {
             app.key_in_saving(KeyCode::Home, KeyModifiers::NONE);
             app.key_in_saving(KeyCode::Delete, KeyModifiers::NONE);
@@ -1680,8 +1700,8 @@ use unicode_segmentation::UnicodeSegmentation;
         let down = |app: &mut App| app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
         let up = |app: &mut App| app.key_in_saving(KeyCode::Up, KeyModifiers::NONE);
 
-        // Field, then every listing row, then the buttons -- and there it stops.
-        assert_eq!(spot(&app), Spot::Field);
+        // Name field, then every listing row, then the buttons -- and there it stops.
+        assert_eq!(spot(&app), Spot::Name);
         let rows = app.saving().expect("still open").list_rows();
         for row in 0..rows {
             down(&mut app);
@@ -1721,13 +1741,15 @@ use unicode_segmentation::UnicodeSegmentation;
             "up from a button did not return to the listing"
         );
 
-        // And back out of the listing to the field, which is above it.
+        // And back out of the listing to Name, then Directory, and there it stops.
         for _ in 0..rows {
             up(&mut app);
         }
-        assert_eq!(spot(&app), Spot::Field);
+        assert_eq!(spot(&app), Spot::Name);
         up(&mut app);
-        assert_eq!(spot(&app), Spot::Field, "up ran off the top");
+        assert_eq!(spot(&app), Spot::Directory);
+        up(&mut app);
+        assert_eq!(spot(&app), Spot::Directory, "up ran off the top");
     }
 
     /// Every refusal in this box says why. They were silent: an empty name, an
@@ -1741,6 +1763,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
         // An emptied name: still no request, but now with a reason.
         app.act(Action::EditDestination);
+        app.key_in_saving(KeyCode::End, KeyModifiers::NONE);
         for _ in 0.."out.mkv".chars().count() {
             app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
         }
@@ -1757,6 +1780,10 @@ use unicode_segmentation::UnicodeSegmentation;
 
         // A directory that does not exist: the box says so and offers no sub-box to create a directory inside a directory that is not there.
         app.act(Action::EditDestination);
+        app.key_in_saving(KeyCode::End, KeyModifiers::NONE);
+        for _ in 0.."out.mkv".chars().count() {
+            app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
+        }
         type_saving(&mut app, "/nowhere-at-all-38f1/out.mkv");
         let field = app.saving().expect("still open");
         assert!(field.directory_error().is_some());
@@ -1773,11 +1800,10 @@ use unicode_segmentation::UnicodeSegmentation;
         );
     }
 
-    /// Choosing an existing output asks first. It did not: the destination
-    /// committed straight past the confirmation the configuration path has
-    /// always used, so pointing the mux at a finished file said nothing at all.
+    /// Choosing an existing output warns inline instead of asking twice (once here and again at mux time).
+    /// Picking an existing file row fills `file name` and returns focus to the field so the target is visible before committing.
     #[test]
-    fn an_existing_destination_is_confirmed_before_it_is_taken() {
+    fn an_existing_destination_warns_inline_and_commits_without_double_confirm() {
         use crossterm::event::{KeyCode, KeyModifiers};
 
         let root = tempfile::tempdir().expect("a temporary parent");
@@ -1800,8 +1826,9 @@ use unicode_segmentation::UnicodeSegmentation;
             field.matches().iter().any(|entry| entry.name == "done.mkv"),
             "the destination list dropped an existing output"
         );
+        assert!(field.warning().is_none(), "non-existing out.mkv should not warn");
 
-        // Enter on it asks rather than sets.
+        // Enter on `done.mkv` fills `file name` and focuses Name without committing yet.
         app.key_in_saving(KeyCode::Tab, KeyModifiers::NONE);
         let at = app
             .saving()
@@ -1814,19 +1841,27 @@ use unicode_segmentation::UnicodeSegmentation;
             app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
         }
         assert_eq!(app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE), None);
+        let field = app.saving().expect("still open after picking file name");
+        assert!(field.on_name());
+        assert_eq!(field.name(), "done.mkv");
         assert!(
-            app.mode().confirming().is_some(),
-            "an existing output was taken without asking"
+            field
+                .warning()
+                .is_some_and(|w| w.contains("done.mkv") && w.contains("mux will ask")),
+            "expected inline warning for existing destination, got {:?}",
+            field.warning()
         );
 
-        // And yes still sets it, so the question costs one key and not the act.
+        // Committing sets the destination directly without an intermediate confirm modal
+        // (muxing still asks once when actual outputs are known).
         assert_eq!(
-            app.key_in_confirm(KeyCode::Char('y'), KeyModifiers::NONE),
+            app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE),
             Some(Request::SetGlobal {
                 key: "destination".to_owned(),
                 value: existing,
             })
         );
+        assert!(app.mode().confirming().is_none());
     }
 
     /// The listing keeps showing all directories and matching outputs in the

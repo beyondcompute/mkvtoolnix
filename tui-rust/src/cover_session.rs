@@ -111,6 +111,14 @@ impl Editing {
         true
     }
 
+    pub fn paste_in_picker(&mut self, text: &str) -> bool {
+        let Some(picker) = &mut self.picker else {
+            return false;
+        };
+        picker.paste(text);
+        true
+    }
+
     fn remember_dir(&mut self, path: &Path) {
         if let Some(parent) = path.parent()
             && parent.is_dir()

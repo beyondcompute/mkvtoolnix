@@ -505,9 +505,9 @@ fn caret_window(text: &str, caret: usize, width: usize) -> (String, String, Stri
         under
     };
     let remaining = width.saturating_sub(display_width(under));
-    let before = suffix_within(before_all, remaining);
-    let remaining = remaining.saturating_sub(display_width(before));
-    let after = prefix_within(after_all, remaining);
+    let lookahead = prefix_within(after_all, remaining.min(8).min(remaining / 3));
+    let before = suffix_within(before_all, remaining.saturating_sub(display_width(lookahead)));
+    let after = prefix_within(after_all, remaining.saturating_sub(display_width(before)));
     let used = display_width(before) + display_width(under) + display_width(after);
 
     (
@@ -1108,6 +1108,20 @@ mod tests {
             prop_assert_eq!(displayed, width);
             prop_assert!(width == 0 || !under.is_empty(), "a non-empty field must show its caret");
         }
+    }
+
+    #[test]
+    fn caret_window_keeps_extension_visible_on_long_filename() {
+        let name = "The.Lord.of.the.Rings.The.Fellowship.of.the.Ring.2001.2160p.REMUX.HEVC.mkv";
+        let caret = crate::app::stem_caret(name);
+        let (before, under, after, padding) = caret_window(name, caret, 40);
+        assert_eq!(under, ".");
+        assert_eq!(after, "mkv");
+        assert!(before.ends_with("REMUX.HEVC"), "got before={before:?}");
+        assert_eq!(
+            display_width(&before) + display_width(&under) + display_width(&after) + display_width(&padding),
+            40
+        );
     }
 
     #[test]

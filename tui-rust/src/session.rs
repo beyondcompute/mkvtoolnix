@@ -142,6 +142,13 @@ pub fn apply(
             overwrite,
             after,
         } => {
+            let source_file = application
+                .state
+                .tracks
+                .iter()
+                .find(|candidate| candidate.id == track)
+                .and_then(|candidate| application.state.source_of(candidate))
+                .map(|file| file.file_name.clone());
             let reply = if application.supports_extract() {
                 client.ask(wire::Extract {
                     track,
@@ -156,6 +163,9 @@ pub fn apply(
                 })
             };
             reply.map(|reply| {
+                if let Some(source_file) = source_file {
+                    application.remember_extracted_in(source_file, &path);
+                }
                 application.start_extract(path, after);
                 Some(reply.state)
             })
@@ -329,6 +339,7 @@ pub fn apply(
             }),
         Request::AddAttachments { paths } => client.ask(wire::AddAttachments { paths }).map(Some),
         Request::StartFrom { paths } => client.ask(wire::NewConfig { paths }).map(|added| {
+            application.clear_project_path();
             if !added.notices.is_empty() {
                 note = Some(app::Notice::Info(added.notices.join(" · ")));
             }
@@ -337,7 +348,13 @@ pub fn apply(
         Request::AppendFiles { paths, target } => {
             client.ask(wire::AppendFiles { paths, target }).map(Some)
         }
-        Request::OpenConfig { path } => client.ask(wire::OpenConfig { path }).map(Some),
+        Request::OpenConfig { path } => {
+            let opened = path.clone();
+            client.ask(wire::OpenConfig { path }).map(|state| {
+                application.remember_project_path(opened);
+                Some(state)
+            })
+        }
 
         Request::SaveConfig { path } => {
             let shown = path.clone();
@@ -347,6 +364,7 @@ pub fn apply(
                     persist_metadata: true,
                 })
                 .map(|_| {
+                    application.remember_project_path(shown.clone());
                     note = Some(app::Notice::Ok(format!("saved {shown}")));
                     None
                 })

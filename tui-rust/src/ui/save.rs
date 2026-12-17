@@ -78,35 +78,42 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<path_box::Re
 
 fn surface(field: &Saving) -> path_box::Surface {
     let (title, empty) = if field.creating_directory().is_some() {
-        (" new directory ", " no files or directories here")
+        (
+            " new directory ".to_owned(),
+            " no files or directories here".to_owned(),
+        )
     } else if field.is_destination() {
-        (" destination ", " no files or directories here")
+        (
+            " destination ".to_owned(),
+            " no files or directories here".to_owned(),
+        )
     } else {
         match field.extract_kind() {
-            Some(ExtractKind::Subtitle { .. }) => (
-                " extract subtitle ",
-                " no directories or subtitle files here",
-            ),
+            Some(ExtractKind::Subtitle { extension }) => {
+                let format = crate::paths::subtitle_format_label(extension);
+                (
+                    format!(" extract subtitle ({format}) "),
+                    format!(" no directories or .{extension} files here"),
+                )
+            }
             Some(ExtractKind::Chapters { overridden: true }) => (
-                " extract original chapters ",
-                " no directories or XML files here",
+                " extract original chapters ".to_owned(),
+                " no directories or XML files here".to_owned(),
             ),
             Some(ExtractKind::Chapters { overridden: false }) => (
-                " extract chapters ",
-                " no directories or XML files here",
+                " extract chapters ".to_owned(),
+                " no directories or XML files here".to_owned(),
             ),
             Some(ExtractKind::Attachment) => (
-                " extract attachment ",
-                " no files or directories here",
+                " extract attachment ".to_owned(),
+                " no files or directories here".to_owned(),
             ),
             None => (
-                " save configuration ",
-                " no directories or configurations here",
+                " save configuration ".to_owned(),
+                " no directories or configurations here".to_owned(),
             ),
         }
     };
-
-    let caret = field.on_field().then(|| field.caret());
 
     let fields_before = if let Some(creating) = field.creating_directory() {
         let dir_shown = if field.directory().is_empty() {
@@ -128,15 +135,8 @@ fn surface(field: &Saving) -> path_box::Surface {
                 dim: false,
             },
         ]
-    } else if field.is_destination() {
-        vec![path_box::Field {
-            label: Some("destination"),
-            value: field.value(),
-            caret,
-            dim: false,
-        }]
     } else {
-        let dir_shown = if field.directory().is_empty() {
+        let dir_shown = if field.directory().is_empty() && !field.on_directory() {
             "./".to_owned()
         } else {
             field.directory().to_owned()
@@ -145,13 +145,13 @@ fn surface(field: &Saving) -> path_box::Surface {
             path_box::Field {
                 label: Some("directory"),
                 value: dir_shown,
-                caret: None,
-                dim: true,
+                caret: field.on_directory().then(|| field.directory_caret()),
+                dim: false,
             },
             path_box::Field {
                 label: Some("file name"),
                 value: field.name().to_owned(),
-                caret,
+                caret: field.on_name().then(|| field.name_caret()),
                 dim: false,
             },
         ]
@@ -161,6 +161,7 @@ fn surface(field: &Saving) -> path_box::Surface {
         .and_then(|creating| creating.error())
         .or_else(|| field.validation_error())
         .or_else(|| field.directory_error());
+    let warning = error.is_none().then(|| field.warning()).flatten();
 
     let parent_offset = usize::from(field.has_parent());
     let rows = field
@@ -201,22 +202,17 @@ fn surface(field: &Saving) -> path_box::Surface {
                 }),
         )
         .collect();
-    let footer = match field.is_truncated() {
-        true => format!(
-            " {} · first 200 (type to filter)",
-            crate::app::saving_keys_row(field)
-        ),
-        false => format!(" {}", crate::app::saving_keys_row(field)),
-    };
+    let footer = format!(" {}", crate::app::saving_keys_row(field));
 
     path_box::Surface {
         fields_before,
         rows,
         at: field.list_at(),
         error: error.map(str::to_owned),
+        warning,
         actions: actions(field),
-        title: title.to_owned(),
-        empty: empty.to_owned(),
+        title,
+        empty,
         footer,
     }
 }

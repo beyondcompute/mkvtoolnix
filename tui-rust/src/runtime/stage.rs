@@ -371,7 +371,18 @@ impl Stage {
                     return;
                 }
 
-                if let Some(field) = self.app.mode().saving() {
+                if self.app.mode().saving().is_some() {
+                    if let MouseEventKind::Down(MouseButton::Left) = mouse.kind
+                        && let Some(field_index) = self
+                            .drawn
+                            .path_box
+                            .as_ref()
+                            .and_then(|box_| box_.hit_field(mouse.column, mouse.row))
+                    {
+                        self.app.focus_saving_field(field_index);
+                        return;
+                    }
+
                     let landed = self
                         .drawn
                         .path_box
@@ -380,13 +391,7 @@ impl Stage {
 
                     match (mouse.kind, landed) {
                         (MouseEventKind::Down(MouseButton::Left), Some(Some(entry))) => {
-                            let action = entry >= field.save_at();
-                            self.app.point_in_saving(entry);
-                            if action
-                                && let Some(request) = self
-                                    .app
-                                    .key_in_saving(KeyCode::Enter, KeyModifiers::NONE)
-                            {
+                            if let Some(request) = self.app.click_in_saving(entry) {
                                 host.apply(&mut self.app, request, &mut self.reordering);
                             }
                         }
@@ -649,6 +654,35 @@ impl Stage {
                 }
             }
 
+            Event::Paste(text) => {
+                if self.pointer.is_dragging() || self.pointer.on_the_bar() {
+                    self.pointer.reset();
+                    self.app.set_pointer_dragging(false);
+                    self.reordering = None;
+                }
+                self.app.disarm_quit();
+
+                if self.app.mode().saving().is_some() {
+                    self.app.paste_in_saving(&text);
+                } else if self.app.mode().opening().is_some() {
+                    self.app.paste_in_opening(&text);
+                } else if self.app.mode().entering().is_some() {
+                    self.app.paste_in_prompt(&text);
+                } else if let Some(editor) = self.app.cover_editor() {
+                    editor.paste_in_picker(&text);
+                } else if !self.app.mode().owns_the_keyboard() && self.app.cell_takes_text() {
+                    for ch in crate::app::sanitize_pasted_line(&text).chars() {
+                        language_key_with(
+                            host,
+                            &mut self.app,
+                            KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+                            &mut self.reordering,
+                        );
+                    }
+                }
+                return;
+            }
+
             Event::Resize(..) => {
                 self.app.scroll_log(app::Direction::Down, 0, usize::MAX);
                 Vec::new()
@@ -824,5 +858,120 @@ mod tests {
             &mut host,
         );
         assert!(stage.app.running && stage.app.quit_armed());
+    }
+
+    #[test]
+    fn saving_mouse_clicks_focus_fields_enter_dirs_fill_files_and_handle_paste() {
+        use crossterm::event::MouseEvent;
+
+        let root = tempfile::tempdir().expect("tempdir");
+        let exports = root.path().join("exports");
+        std::fs::create_dir(&exports).expect("exports");
+        std::fs::write(root.path().join("previous.mtxcfg"), "{}").expect("previous");
+
+        let state: State = serde_json::from_value(serde_json::json!({
+            "files": [{"id": "f0", "fileName": root.path().join("Film.mkv")}],
+            "tracks": [{"id": "t0", "type": "audio", "file": "f0", "codec": "AC-3", "copy": true}],
+            "global": {"destination": root.path().join("Film (1).mkv")}
+        }))
+        .expect("state");
+
+        let mut stage = Stage::new(
+            app::App::starting_from(state, Some(crate::paths::with_separator(root.path()))),
+            theme::Theme::dark(),
+        );
+        let mut host = NoopHost;
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).expect("terminal");
+
+        stage.app.act(app::Action::Save);
+        stage.render(&mut terminal).expect("render");
+
+        let click = |stage: &mut Stage, host: &mut NoopHost, x: u16, y: u16| {
+            stage.step_event(
+                Event::Mouse(MouseEvent {
+                    kind: MouseEventKind::Down(MouseButton::Left),
+                    column: x,
+                    row: y,
+                    modifiers: KeyModifiers::NONE,
+                }),
+                host,
+            );
+        };
+
+        // 1. Clicking the `directory` field focuses it.
+        let dir_rect = stage.drawn.path_box.as_ref().expect("path_box").fields[0].0;
+        click(&mut stage, &mut host, dir_rect.x + 2, dir_rect.y);
+        assert!(stage.app.saving().unwrap().on_directory());
+
+        // 2. Clicking the `file name` field focuses it.
+        let name_rect = stage.drawn.path_box.as_ref().expect("path_box").fields[1].0;
+        click(&mut stage, &mut host, name_rect.x + 2, name_rect.y);
+        assert!(stage.app.saving().unwrap().on_name());
+
+        // 3. Clicking a file row (`previous.mtxcfg`) fills `file name` and focuses Name without committing.
+        let prev_idx = stage
+            .app
+            .saving()
+            .unwrap()
+            .matches()
+            .iter()
+            .position(|e| e.name == "previous.mtxcfg")
+            .expect("previous.mtxcfg")
+            + 1;
+        let prev_rect = stage
+            .drawn
+            .path_box
+            .as_ref()
+            .expect("path_box")
+            .rows
+            .iter()
+            .find(|(_, idx)| *idx == prev_idx)
+            .expect("previous row rect")
+            .0;
+        click(&mut stage, &mut host, prev_rect.x + 2, prev_rect.y);
+        assert!(stage.app.saving().unwrap().on_name());
+        assert_eq!(stage.app.saving().unwrap().name(), "previous.mtxcfg");
+        assert!(stage.app.mode().confirming().is_none());
+
+        // 4. Clicking a directory row (`exports/`) enters it immediately while keeping `previous.mtxcfg`.
+        stage.render(&mut terminal).expect("render");
+        let exp_idx = stage
+            .app
+            .saving()
+            .unwrap()
+            .matches()
+            .iter()
+            .position(|e| e.name == "exports")
+            .expect("exports")
+            + 1;
+        let exp_rect = stage
+            .drawn
+            .path_box
+            .as_ref()
+            .expect("path_box")
+            .rows
+            .iter()
+            .find(|(_, idx)| *idx == exp_idx)
+            .expect("exports row rect")
+            .0;
+        click(&mut stage, &mut host, exp_rect.x + 2, exp_rect.y);
+        assert_eq!(
+            stage.app.saving().unwrap().directory(),
+            crate::paths::with_separator(&exports)
+        );
+        assert_eq!(stage.app.saving().unwrap().name(), "previous.mtxcfg");
+        assert!(stage.app.saving().unwrap().on_name());
+
+        // 5. Bracketed paste splits a full path cleanly through `Stage::step_event`.
+        stage.step_event(
+            Event::Paste(format!("{}/final.mtxcfg\n", root.path().display())),
+            &mut host,
+        );
+        assert_eq!(
+            stage.app.saving().unwrap().directory(),
+            crate::paths::with_separator(root.path())
+        );
+        assert_eq!(stage.app.saving().unwrap().name(), "final.mtxcfg");
     }
 }

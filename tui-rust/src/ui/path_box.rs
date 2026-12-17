@@ -49,6 +49,7 @@ pub struct Surface {
     pub rows: Vec<Row>,
     pub at: usize,
     pub error: Option<String>,
+    pub warning: Option<String>,
     pub actions: Vec<Action>,
     pub title: String,
     pub empty: String,
@@ -63,7 +64,7 @@ pub struct Action {
 }
 
 pub(super) fn box_width(area: Rect) -> u16 {
-    area.width.saturating_sub(8).clamp(20, 72).min(area.width)
+    area.width.saturating_sub(8).clamp(20, 80).min(area.width)
 }
 
 pub(super) fn window(at: usize, total: usize, most: usize) -> usize {
@@ -97,10 +98,11 @@ impl Placement {
         let actions = !surface.actions.is_empty() && remaining > 0;
         remaining -= usize::from(actions);
 
-        // Put errors in the gap above the buttons. On a short terminal keep
+        // Put errors or warnings in the gap above the buttons. On a short terminal keep
         // one list row ahead of this gap and leave the upper gap out as needed.
         let need_list = usize::from(!surface.rows.is_empty());
-        let status = (actions && remaining > 1) || (surface.error.is_some() && remaining > need_list);
+        let has_notice = surface.error.is_some() || surface.warning.is_some();
+        let status = (actions && remaining > 1) || (has_notice && remaining > need_list);
         remaining -= usize::from(status);
         // Extra entries get the space left after the upper gap and one
         // uncovered terminal row above and below the dialog.
@@ -151,11 +153,23 @@ impl Placement {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rendered {
     pub area: Rect,
+    pub fields: Vec<(Rect, usize)>,
     pub rows: Vec<(Rect, usize)>,
     pub buttons: Vec<(Rect, usize)>,
 }
 
 impl Rendered {
+    /// Hit-tests `(x, y)` against rendered header input fields, returning the index into `fields_before`.
+    pub fn hit_field(&self, x: u16, y: u16) -> Option<usize> {
+        let point = (x, y).into();
+        if !self.area.contains(point) {
+            return None;
+        }
+        self.fields
+            .iter()
+            .find_map(|(rect, index)| rect.contains(point).then_some(*index))
+    }
+
     /// Hit-tests `(x, y)`: `None` outside the dialog, `Some(None)` inside off controls,
     /// `Some(Some(index))` on a visible list row or action button.
     pub fn hit(&self, x: u16, y: u16) -> Option<Option<usize>> {
@@ -215,6 +229,7 @@ fn build_body(
 ) -> (Vec<Line<'static>>, Rendered) {
     let mut rendered = Rendered {
         area: placement.area,
+        fields: Vec::new(),
         rows: Vec::new(),
         buttons: Vec::new(),
     };
@@ -225,7 +240,8 @@ fn build_body(
     let path = theme.destination();
 
     // Align all field values to the widest visible label.
-    let fields = &surface.fields_before[surface.fields_before.len() - placement.fields..];
+    let field_offset = surface.fields_before.len() - placement.fields;
+    let fields = &surface.fields_before[field_offset..];
     let labels = fields
         .iter()
         .filter_map(|field| field.label)
@@ -234,7 +250,19 @@ fn build_body(
         .unwrap_or(0);
 
     let mut lines = Vec::with_capacity(placement.inner.height as usize);
-    for field in fields {
+    for (idx, field) in fields.iter().enumerate() {
+        let field_row = lines.len();
+        if width > 0 && field_row < placement.inner.height as usize {
+            rendered.fields.push((
+                Rect::new(
+                    placement.inner.x,
+                    placement.inner.y + field_row as u16,
+                    width,
+                    1,
+                ),
+                field_offset + idx,
+            ));
+        }
         lines.push(field_line(field, theme, width, path, labels));
     }
     if placement.gap {
@@ -244,7 +272,7 @@ fn build_body(
 
     if surface.rows.is_empty() && placement.capacity > 0 {
         lines.push(Line::from(Span::styled(
-            super::fit(&surface.empty, width as usize),
+            padded_fit(&surface.empty, width as usize),
             theme.read_only(),
         )));
     } else {
@@ -309,7 +337,8 @@ fn build_body(
             });
             let badge_cost =
                 badge_text.map_or(0, |badge| badge_gap + super::display_width(badge));
-            let entry_room = (width as usize).saturating_sub(marks_width + badge_cost);
+            let right_pad = usize::from(badge_text.is_none() && (width as usize) > marks_width);
+            let entry_room = (width as usize).saturating_sub(marks_width + badge_cost + right_pad);
             let shown = super::elide_middle(&row.shown, entry_room);
             let used = marks_width + super::display_width(&shown) + badge_cost;
             let pad = " ".repeat((width as usize).saturating_sub(used));
@@ -335,12 +364,19 @@ fn build_body(
     lines.resize_with(list_end, Line::default);
 
     if placement.status {
-        let status = surface.error.as_ref().map_or_else(Line::default, |error| {
+        let status = if let Some(error) = &surface.error {
             Line::from(Span::styled(
-                fit(&format!(" {error}"), width as usize),
+                padded_fit(&format!(" \u{00d7} {error}"), width as usize),
                 theme.alert_notice(),
             ))
-        });
+        } else if let Some(warning) = &surface.warning {
+            Line::from(Span::styled(
+                padded_fit(&format!(" \u{25b2} {warning}"), width as usize),
+                theme.notice(),
+            ))
+        } else {
+            Line::default()
+        };
         lines.push(status);
     }
     if placement.actions {
@@ -357,9 +393,15 @@ fn build_body(
         }
         lines.push(line);
     }
-    let footer = match (&surface.error, placement.status) {
-        (Some(error), false) => fit(&format!(" {error} ·{}", surface.footer), width as usize),
-        _ => fit(&surface.footer, width as usize),
+    let footer = match (&surface.error, &surface.warning, placement.status) {
+        (Some(error), _, false) => {
+            padded_fit(&format!(" \u{00d7} {error} ·{}", surface.footer), width as usize)
+        }
+        (None, Some(warning), false) => padded_fit(
+            &format!(" \u{25b2} {warning} ·{}", surface.footer),
+            width as usize,
+        ),
+        _ => padded_fit(&surface.footer, width as usize),
     };
     lines.push(Line::from(Span::styled(footer, theme.footer())));
     (lines, rendered)
@@ -453,6 +495,14 @@ pub(super) fn button(shown: &str, width: usize) -> String {
     }
 
     format!("[{}]", super::elide_middle(shown, width - 2))
+}
+
+fn padded_fit(text: &str, width: usize) -> String {
+    if width <= 1 {
+        fit(text, width)
+    } else {
+        format!("{} ", fit(text, width - 1))
+    }
 }
 
 fn field_line(
@@ -552,6 +602,7 @@ mod tests {
             rows: Vec::new(),
             at: 0,
             error: None,
+            warning: None,
             actions: Vec::new(),
             footer: "esc cancel".into(),
         };
@@ -585,6 +636,7 @@ mod tests {
             }],
             at: 0,
             error: Some("Permission denied".into()),
+            warning: None,
             actions: Vec::new(),
             footer: "enter open  esc cancel".into(),
         };
@@ -597,9 +649,9 @@ mod tests {
     }
 
     #[test]
-    fn row_shown_elides_without_wasting_two_columns() {
+    fn row_shown_keeps_one_cell_right_margin() {
         let theme = Theme::dark();
-        // A row name that would fit exactly in width - 3 marks width
+        // A 5-char name fits in width 9 with 3-cell marks and a 1-cell right margin.
         let surface = Surface {
             title: "Files".into(),
             fields_before: Vec::new(),
@@ -618,12 +670,13 @@ mod tests {
             }],
             at: 0,
             error: None,
+            warning: None,
             actions: Vec::new(),
             footer: "esc cancel".into(),
         };
         let placement = Placement {
-            area: Rect::new(0, 0, 10, 10),
-            inner: Rect::new(1, 1, 8, 8), // width = 8. marks = 3. room = 5.
+            area: Rect::new(0, 0, 11, 10),
+            inner: Rect::new(1, 1, 9, 8), // width = 9. marks = 3. right_pad = 1. room = 5.
             fields: 0,
             from: 0,
             capacity: 1,
@@ -635,7 +688,9 @@ mod tests {
         let (lines, _) = build_body(&surface, &theme, &placement);
         let file_line = &lines[0];
         let shown_span = &file_line.spans[1];
-        assert_eq!(shown_span.content, "12345", "5-char name should fit in 8-cell width with 3-cell marks");
+        assert_eq!(shown_span.content, "12345", "5-char name should fit with 3-cell marks and 1-cell right margin");
+        let rendered: String = file_line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(rendered, "   12345 ");
     }
 
     #[test]
@@ -678,6 +733,7 @@ mod tests {
                 }],
                 at: 0,
                 error: None,
+                warning: None,
                 actions: Vec::new(),
                 footer: "esc cancel".into(),
             };

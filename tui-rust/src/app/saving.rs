@@ -2,28 +2,27 @@ use crate::command::{AfterExtract, ExtractKind, Request};
 
 use super::dialogs::Confirm;
 use super::surface::{SurfaceBinding, find_surface_action, surface_ctrl, surface_key, surface_keys_row, surface_plain};
-use super::text::TextField;
+use super::text::{TextField, sanitize_pasted_line};
 use super::{App, Mode};
 
-/// State of the Save configuration or output destination dialog.
+/// State of the Save configuration, output destination, or Extract dialog.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Saving {
     pub(super) purpose: SavingPurpose,
-    pub(super) directory: String,
-    pub(super) name: String,
-    pub(super) field: TextField,
+    pub(super) dir_field: TextField,
+    pub(super) name_field: TextField,
     pub(super) matches: Vec<crate::paths::Entry>,
-    pub(super) truncated: bool,
     pub(super) directory_error: Option<String>,
     pub(super) validation_error: Option<String>,
     pub(super) creating: Option<DirectoryName>,
     pub(super) spot: Spot,
 }
 
-/// Focused zone within the Save dialog.
+/// Focused zone within the Save / Destination / Extract dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Spot {
-    Field,
+    Directory,
+    Name,
     /// Listing row (`0` is `../`, `n` is `matches[n - 1]`).
     Row(usize),
     /// Action button below the listing.
@@ -62,8 +61,10 @@ pub(super) enum SavingPurpose {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SavingTarget {
+    Directory,
     Parent,
-    Entry(usize),
+    DirectoryEntry(usize),
+    FileEntry(usize),
     Save,
     ExtractAndAdd,
     NewDirectory,
@@ -101,19 +102,27 @@ impl Saving {
     }
 
     pub fn directory(&self) -> &str {
-        &self.directory
+        self.dir_field.as_str()
+    }
+
+    pub fn directory_caret(&self) -> usize {
+        self.dir_field.caret()
     }
 
     pub fn name(&self) -> &str {
-        &self.name
+        self.name_field.as_str()
+    }
+
+    pub fn name_caret(&self) -> usize {
+        self.name_field.caret()
     }
 
     pub fn value(&self) -> String {
-        self.field.as_str().to_owned()
+        self.active_field().as_str().to_owned()
     }
 
     pub fn caret(&self) -> usize {
-        self.field.caret()
+        self.active_field().caret()
     }
 
     pub fn matches(&self) -> &[crate::paths::Entry] {
@@ -128,16 +137,41 @@ impl Saving {
         self.creating.as_ref()
     }
 
-    pub fn is_truncated(&self) -> bool {
-        self.truncated
-    }
-
     pub fn validation_error(&self) -> Option<&str> {
         self.validation_error.as_deref()
     }
 
+    /// Non-blocking inline warning shown when there is no blocking error.
+    pub fn warning(&self) -> Option<String> {
+        if self.creating.is_some()
+            || self.directory_error.is_some()
+            || self.validation_error.is_some()
+            || !self.can_save()
+        {
+            return None;
+        }
+        let trimmed = self.name().trim();
+        match &self.purpose {
+            SavingPurpose::Destination => {
+                let abs_dir = crate::paths::absolutize(&self.listing_dir());
+                let candidate = std::path::Path::new(&abs_dir).join(trimmed);
+                (!candidate.is_dir() && std::fs::symlink_metadata(&candidate).is_ok()).then(|| {
+                    format!("{trimmed} exists — mux will ask before overwriting")
+                })
+            }
+            SavingPurpose::Extract {
+                kind: ExtractKind::Subtitle { extension },
+                ..
+            } => crate::paths::mismatched_subtitle_extension(trimmed, extension).map(|typed_ext| {
+                let format = crate::paths::subtitle_format_label(extension);
+                format!("writes {format} as-is — .{typed_ext} will not convert it")
+            }),
+            _ => None,
+        }
+    }
+
     pub fn has_parent(&self) -> bool {
-        crate::paths::parent_directory(self.listing()).is_some()
+        crate::paths::parent_directory(&self.listing_dir()).is_some()
     }
 
     pub fn rows(&self) -> usize {
@@ -156,30 +190,37 @@ impl Saving {
         if self.creating.is_some() {
             return None;
         }
-        match &self.purpose {
-            SavingPurpose::Destination => Some(self.save_at() + 1),
-            SavingPurpose::Extract { .. } if self.has_extract_and_add() => Some(self.save_at() + 2),
-            SavingPurpose::Extract { .. } => Some(self.save_at() + 1),
-            SavingPurpose::Configuration => None,
-        }
+        Some(if self.has_extract_and_add() {
+            self.save_at() + 2
+        } else {
+            self.save_at() + 1
+        })
     }
 
     pub fn can_save(&self) -> bool {
-        let trimmed = self.name.trim();
+        let trimmed = self.name().trim();
         self.directory_error.is_none()
             && !trimmed.is_empty()
             && !matches!(trimmed, "." | ".." | "~")
-            && !self.name.contains(std::path::is_separator)
+            && !self.name().contains(std::path::is_separator)
+    }
+
+    pub fn on_directory(&self) -> bool {
+        self.creating.is_none() && self.spot == Spot::Directory
+    }
+
+    pub fn on_name(&self) -> bool {
+        self.creating.is_none() && self.spot == Spot::Name
     }
 
     pub fn on_field(&self) -> bool {
-        self.spot == Spot::Field
+        matches!(self.spot, Spot::Directory | Spot::Name)
     }
 
     pub fn list_at(&self) -> usize {
         match self.spot {
             Spot::Row(row) => row,
-            Spot::Field | Spot::Button(_) => 0,
+            Spot::Directory | Spot::Name | Spot::Button(_) => 0,
         }
     }
 
@@ -200,20 +241,38 @@ impl Saving {
         }
 
         match self.spot {
-            Spot::Field | Spot::Button(0) => SavingTarget::Save,
+            Spot::Directory => SavingTarget::Directory,
+            Spot::Name | Spot::Button(0) => SavingTarget::Save,
             Spot::Row(row) => match row.checked_sub(usize::from(self.has_parent())) {
                 None => SavingTarget::Parent,
-                Some(listed) => SavingTarget::Entry(listed),
+                Some(listed) => match self.matches.get(listed) {
+                    Some(entry) if entry.directory => SavingTarget::DirectoryEntry(listed),
+                    Some(_) => SavingTarget::FileEntry(listed),
+                    None => SavingTarget::Save,
+                },
             },
             Spot::Button(1) if self.has_extract_and_add() => SavingTarget::ExtractAndAdd,
             Spot::Button(_) => SavingTarget::NewDirectory,
         }
     }
 
+    fn active_field(&self) -> &TextField {
+        if let Some(creating) = &self.creating {
+            &creating.field
+        } else if self.spot == Spot::Directory {
+            &self.dir_field
+        } else {
+            &self.name_field
+        }
+    }
+
     fn active_field_mut(&mut self) -> &mut TextField {
-        match &mut self.creating {
-            Some(creating) => &mut creating.field,
-            None => &mut self.field,
+        if let Some(creating) = &mut self.creating {
+            &mut creating.field
+        } else if self.spot == Spot::Directory {
+            &mut self.dir_field
+        } else {
+            &mut self.name_field
         }
     }
 
@@ -224,17 +283,133 @@ impl Saving {
                 creating.field.insert(character);
                 creating.error = None;
             }
-            self.spot = Spot::Field;
+            self.spot = Spot::Name;
             return;
         }
 
-        if !self.is_destination() && std::path::is_separator(character) {
-            self.spot = Spot::Field;
+        if self.spot == Spot::Directory {
+            self.dir_field.insert(character);
+            self.relist();
             return;
         }
 
-        self.field.insert(character);
-        self.sync_from_field();
+        self.spot = Spot::Name;
+        self.name_field.insert(character);
+        if std::path::is_separator(character) {
+            self.absorb_path_from_name();
+        } else {
+            self.relist();
+        }
+    }
+
+    fn paste(&mut self, raw: &str) {
+        self.validation_error = None;
+        let text = sanitize_pasted_line(raw);
+        if text.is_empty() {
+            return;
+        }
+
+        if let Some(creating) = &mut self.creating {
+            creating.field.insert_str(&text);
+            creating.error = None;
+            self.spot = Spot::Name;
+            return;
+        }
+
+        if self.spot == Spot::Directory {
+            if is_absolute_or_tilde(&text) {
+                self.dir_field.set(text);
+            } else {
+                self.dir_field.insert_str(&text);
+            }
+            self.relist();
+            return;
+        }
+
+        self.spot = Spot::Name;
+        if text == "~" {
+            let home = crate::paths::absolutize(&crate::paths::with_separator(
+                std::path::Path::new(&crate::paths::expand("~")),
+            ));
+            self.dir_field.set(home);
+            self.relist();
+            return;
+        }
+
+        if is_absolute_or_tilde(&text) || text.contains(std::path::is_separator) {
+            let resolved_dir = if is_absolute_or_tilde(&text) {
+                let expanded = crate::paths::expand(&text);
+                if text.ends_with(std::path::is_separator)
+                    || std::path::Path::new(&expanded).is_dir()
+                {
+                    Some(crate::paths::absolutize(&crate::paths::with_separator(
+                        std::path::Path::new(&expanded),
+                    )))
+                } else {
+                    None
+                }
+            } else {
+                let base = crate::paths::absolutize(&self.listing_dir());
+                let joined = std::path::Path::new(&base).join(&text);
+                if text.ends_with(std::path::is_separator) || joined.is_dir() {
+                    Some(crate::paths::absolutize(&crate::paths::with_separator(
+                        &joined,
+                    )))
+                } else {
+                    None
+                }
+            };
+
+            if let Some(dir) = resolved_dir {
+                self.dir_field.set(dir);
+                self.relist();
+                return;
+            }
+
+            if let Some(slash) = text.rfind(std::path::is_separator) {
+                let dir_part = &text[..=slash];
+                let name_part = &text[slash + 1..];
+                self.apply_path_to_fields(dir_part, name_part, None);
+                return;
+            }
+        }
+
+        self.name_field.insert_str(&text);
+        self.relist();
+    }
+
+    fn absorb_path_from_name(&mut self) {
+        let value = self.name_field.as_str().to_owned();
+        let old_caret = self.name_field.caret();
+        let Some(slash) = value.rfind(std::path::is_separator) else {
+            self.relist();
+            return;
+        };
+        let dir_part = &value[..=slash];
+        let name_part = &value[slash + 1..];
+        let prefix_graphemes = super::text::graphemes_before(&value, slash + 1);
+        let new_caret = old_caret.saturating_sub(prefix_graphemes);
+        self.apply_path_to_fields(dir_part, name_part, Some(new_caret));
+    }
+
+    fn apply_path_to_fields(&mut self, dir_part: &str, name_part: &str, caret: Option<usize>) {
+        let next_dir = if is_absolute_or_tilde(dir_part) {
+            let expanded = crate::paths::expand(dir_part);
+            crate::paths::absolutize(&crate::paths::with_separator(std::path::Path::new(
+                &expanded,
+            )))
+        } else {
+            let base = crate::paths::absolutize(&self.listing_dir());
+            let joined = std::path::Path::new(&base).join(dir_part);
+            crate::paths::absolutize(&crate::paths::with_separator(&joined))
+        };
+        self.dir_field.set(next_dir);
+        self.name_field.set(name_part);
+        if let Some(caret) = caret {
+            self.name_field.set_caret(caret);
+        }
+        self.spot = Spot::Name;
+        self.relist();
     }
 
     fn backspace(&mut self) {
@@ -242,12 +417,19 @@ impl Saving {
         if let Some(creating) = &mut self.creating {
             creating.field.backspace();
             creating.error = None;
-            self.spot = Spot::Field;
+            self.spot = Spot::Name;
             return;
         }
 
-        self.field.backspace();
-        self.sync_from_field();
+        if self.spot == Spot::Directory {
+            self.dir_field.backspace();
+            self.relist();
+            return;
+        }
+
+        self.spot = Spot::Name;
+        self.name_field.backspace();
+        self.relist();
     }
 
     fn backspace_word(&mut self) {
@@ -255,13 +437,19 @@ impl Saving {
         if let Some(creating) = &mut self.creating {
             creating.field.delete_word_backward();
             creating.error = None;
-            self.spot = Spot::Field;
+            self.spot = Spot::Name;
             return;
         }
 
-        self.spot = Spot::Field;
-        self.field.delete_word_backward();
-        self.sync_from_field();
+        if self.spot == Spot::Directory {
+            self.dir_field.delete_word_backward();
+            self.relist();
+            return;
+        }
+
+        self.spot = Spot::Name;
+        self.name_field.delete_word_backward();
+        self.relist();
     }
 
     fn delete(&mut self) {
@@ -269,12 +457,19 @@ impl Saving {
         if let Some(creating) = &mut self.creating {
             creating.field.delete();
             creating.error = None;
-            self.spot = Spot::Field;
+            self.spot = Spot::Name;
             return;
         }
 
-        self.field.delete();
-        self.sync_from_field();
+        if self.spot == Spot::Directory {
+            self.dir_field.delete();
+            self.relist();
+            return;
+        }
+
+        self.spot = Spot::Name;
+        self.name_field.delete();
+        self.relist();
     }
 
     fn clear(&mut self) {
@@ -282,38 +477,27 @@ impl Saving {
         if let Some(creating) = &mut self.creating {
             creating.field.clear();
             creating.error = None;
-            self.spot = Spot::Field;
+            self.spot = Spot::Name;
         }
     }
 
-    fn sync_from_field(&mut self) {
-        let value = self.field.as_str().to_owned();
-        match &self.purpose {
-            SavingPurpose::Configuration | SavingPurpose::Extract { .. } => self.name = value,
-            SavingPurpose::Destination => {
-                let (directory, name) = value.rfind(std::path::is_separator).map_or_else(
-                    || (String::new(), value.clone()),
-                    |slash| (value[..=slash].to_owned(), value[slash + 1..].to_owned()),
-                );
-                self.directory = directory;
-                self.name = name;
-            }
-        }
+    fn confirm_directory(&mut self) {
+        self.validation_error = None;
         self.relist();
-    }
-
-    fn sync_to_field(&mut self) {
-        let value = match &self.purpose {
-            SavingPurpose::Configuration | SavingPurpose::Extract { .. } => self.name.clone(),
-            SavingPurpose::Destination => format!("{}{}", self.directory, self.name),
-        };
-        self.field.set(value);
+        if self.directory_error.is_some() {
+            self.spot = Spot::Directory;
+            return;
+        }
+        let normalized = crate::paths::absolutize(&self.listing_dir());
+        self.dir_field.set(normalized);
+        self.spot = Spot::Name;
+        self.relist();
     }
 
     fn walk_to(&mut self, directory: String) {
-        self.directory = directory;
+        self.dir_field.set(directory);
+        self.spot = Spot::Name;
         self.relist();
-        self.sync_to_field();
     }
 
     pub(super) fn sideways(&mut self, right: bool) {
@@ -329,14 +513,16 @@ impl Saving {
         }
 
         if matches!(self.spot, Spot::Row(_)) {
-            self.spot = Spot::Field;
+            self.spot = Spot::Name;
         }
         self.active_field_mut().step(right);
     }
 
     fn step_word(&mut self, right: bool) {
         self.validation_error = None;
-        self.spot = Spot::Field;
+        if self.creating.is_some() || !matches!(self.spot, Spot::Directory) {
+            self.spot = Spot::Name;
+        }
         self.active_field_mut().step_word(right);
     }
 
@@ -349,17 +535,19 @@ impl Saving {
         self.active_field_mut().jump(end);
     }
 
-    fn listing(&self) -> &str {
-        match self.directory.is_empty() {
-            true => "./",
-            false => &self.directory,
-        }
+    fn raw_directory(&self) -> &str {
+        let trimmed = self.dir_field.as_str().trim();
+        if trimmed.is_empty() { "." } else { trimmed }
+    }
+
+    fn listing_dir(&self) -> String {
+        let expanded = crate::paths::expand(self.raw_directory());
+        crate::paths::with_separator(std::path::Path::new(&expanded))
     }
 
     pub(super) fn relist(&mut self) {
         self.validation_error = None;
-        let directory = self.listing().to_owned();
-        let expanded = crate::paths::expand(&directory);
+        let expanded = crate::paths::expand(self.raw_directory());
         self.directory_error = std::fs::read_dir(&expanded).err().map(|error| {
             use std::io::ErrorKind;
             match error.kind() {
@@ -371,38 +559,38 @@ impl Saving {
         });
         if self.directory_error.is_some() {
             self.matches.clear();
-            self.truncated = false;
-            self.spot = Spot::Field;
+            if matches!(self.spot, Spot::Row(_)) {
+                self.spot = Spot::Directory;
+            }
             return;
         }
 
+        let directory = crate::paths::with_separator(std::path::Path::new(&expanded));
         let purpose = self.purpose.clone();
-        let query = if self.name.starts_with('.') {
+        let query = if self.name().starts_with('.') {
             format!("{directory}.")
         } else {
             directory
         };
         self.matches = crate::paths::matching_where(
             &query,
-            201,
+            usize::MAX,
             &std::collections::HashSet::new(),
             |entry| {
                 if entry.directory {
                     return true;
                 }
-                match purpose {
+                match &purpose {
                     SavingPurpose::Configuration => crate::paths::is_configuration(&entry.name),
                     SavingPurpose::Destination => crate::paths::is_output_container(&entry.name),
                     SavingPurpose::Extract {
-                        kind: ExtractKind::Subtitle { .. },
+                        kind: ExtractKind::Subtitle { extension },
                         ..
-                    } => crate::paths::is_subtitle_file(&entry.name),
+                    } => crate::paths::has_extension(&entry.name, extension),
                     SavingPurpose::Extract {
                         kind: ExtractKind::Chapters { .. },
                         ..
-                    } => std::path::Path::new(&entry.name)
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("xml")),
+                    } => crate::paths::has_extension(&entry.name, "xml"),
                     SavingPurpose::Extract {
                         kind: ExtractKind::Attachment,
                         ..
@@ -410,21 +598,29 @@ impl Saving {
                 }
             },
         );
-        self.truncated = self.matches.len() > 200;
-        self.matches.truncate(200);
-        self.spot = Spot::Field;
+        if let Spot::Row(row) = self.spot {
+            if self.list_rows() == 0 {
+                self.spot = Spot::Name;
+            } else if row >= self.list_rows() {
+                self.spot = Spot::Row(self.list_rows() - 1);
+            }
+        }
     }
 
     pub(super) fn step(&mut self, down: bool) {
         self.validation_error = None;
         let last_row = self.list_rows().saturating_sub(1);
         self.spot = match (self.spot, down) {
-            (Spot::Field, true) => self.below_the_field(),
-            (Spot::Field, false) => Spot::Field,
+            (Spot::Directory, true) => Spot::Name,
+            (Spot::Directory, false) => Spot::Directory,
+
+            (Spot::Name, true) => self.below_the_field(),
+            (Spot::Name, false) if self.creating.is_none() => Spot::Directory,
+            (Spot::Name, false) => Spot::Name,
 
             (Spot::Row(row), true) if row < last_row => Spot::Row(row + 1),
             (Spot::Row(_), true) => Spot::Button(0),
-            (Spot::Row(0), false) => Spot::Field,
+            (Spot::Row(0), false) => Spot::Name,
             (Spot::Row(row), false) => Spot::Row(row - 1),
 
             (Spot::Button(button), true) => Spot::Button(button),
@@ -458,7 +654,7 @@ impl Saving {
 
     fn above_the_buttons(&self) -> Spot {
         match self.creating.is_some() || self.list_rows() == 0 {
-            true => Spot::Field,
+            true => Spot::Name,
             false => Spot::Row(self.list_rows().saturating_sub(1)),
         }
     }
@@ -467,66 +663,86 @@ impl Saving {
         self.validation_error = None;
         if self.creating.is_some() {
             self.spot = match self.spot {
-                Spot::Button(_) => Spot::Field,
-                Spot::Field | Spot::Row(_) => Spot::Button(0),
+                Spot::Button(_) => Spot::Name,
+                Spot::Directory | Spot::Name | Spot::Row(_) => Spot::Button(0),
             };
             return;
         }
 
         let has_rows = self.list_rows() > 0;
         self.spot = match (self.spot, forwards) {
-            (Spot::Field, true) if has_rows => Spot::Row(0),
-            (Spot::Field, true) => Spot::Button(0),
+            (Spot::Directory, true) => Spot::Name,
+            (Spot::Name, true) if has_rows => Spot::Row(0),
+            (Spot::Name, true) => Spot::Button(0),
             (Spot::Row(_), true) => Spot::Button(0),
-            (Spot::Button(_), true) => Spot::Field,
-            (Spot::Field, false) => Spot::Button(0),
-            (Spot::Row(_), false) => Spot::Field,
+            (Spot::Button(_), true) => Spot::Directory,
+
+            (Spot::Directory, false) => Spot::Button(0),
+            (Spot::Name, false) => Spot::Directory,
+            (Spot::Row(_), false) => Spot::Name,
             (Spot::Button(_), false) if has_rows => Spot::Row(0),
-            (Spot::Button(_), false) => Spot::Field,
+            (Spot::Button(_), false) => Spot::Name,
         };
     }
 
-    pub(super) fn point(&mut self, row: usize) {
+    pub(super) fn focus_field(&mut self, field_index: usize) -> bool {
+        self.validation_error = None;
+        if self.creating.is_some() {
+            if field_index == 1 {
+                self.spot = Spot::Name;
+                return true;
+            }
+            return false;
+        }
+        match field_index {
+            0 => {
+                self.spot = Spot::Directory;
+                true
+            }
+            1 => {
+                self.spot = Spot::Name;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn point(&mut self, row: usize) -> bool {
         self.validation_error = None;
         let spot = self.spot_of(row.min(self.rows().saturating_sub(1)));
         if self.creating.is_some() && !matches!(spot, Spot::Button(_)) {
-            return;
+            return false;
         }
         self.spot = spot;
+        true
     }
 
     fn begin_creating_directory(&mut self) -> bool {
         self.validation_error = None;
-        if self.creating.is_some()
-            || !(self.is_destination() || self.is_extract())
-            || self.directory_error.is_some()
-        {
+        if self.creating.is_some() || self.directory_error.is_some() {
             return false;
         }
         self.creating = Some(DirectoryName {
             field: TextField::new(),
             error: None,
         });
-        self.spot = Spot::Field;
+        self.spot = Spot::Name;
         true
     }
 
     fn confine(&mut self) {
-        if self.creating.is_some() && matches!(self.spot, Spot::Row(_)) {
-            self.spot = Spot::Field;
+        if self.creating.is_some() && matches!(self.spot, Spot::Directory | Spot::Row(_)) {
+            self.spot = Spot::Name;
         }
     }
 
     pub(super) fn actions(&self) -> usize {
         if self.creating.is_some() {
             1
+        } else if self.has_extract_and_add() {
+            3
         } else {
-            match &self.purpose {
-                SavingPurpose::Configuration => 1,
-                SavingPurpose::Destination => 2,
-                SavingPurpose::Extract { .. } if self.has_extract_and_add() => 3,
-                SavingPurpose::Extract { .. } => 2,
-            }
+            2
         }
     }
 
@@ -547,7 +763,16 @@ impl Saving {
     }
 }
 
-/// Actions inside the Save configuration or output destination dialog.
+fn is_absolute_or_tilde(path: &str) -> bool {
+    path == "~"
+        || path
+            .strip_prefix('~')
+            .is_some_and(|rest| rest.starts_with(std::path::is_separator))
+        || std::path::Path::new(path).is_absolute()
+        || path.starts_with(std::path::is_separator)
+}
+
+/// Actions inside the Save / Destination / Extract dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SavingAction {
     Leave,
@@ -570,7 +795,7 @@ impl SavingAction {
     pub(super) fn available(self, field: &Saving) -> bool {
         let creating = field.creating.is_some();
         match self {
-            Self::NewDirectory => (field.is_destination() || field.is_extract()) && !creating,
+            Self::NewDirectory => !creating,
             Self::Page(_) | Self::Upwards => !creating,
             Self::Clear => creating,
             _ => true,
@@ -584,11 +809,7 @@ pub(super) const SAVING_KEYS: &[SurfaceBinding<SavingAction>] = &[
         SavingAction::Activate,
         Some("enter"),
     ),
-    surface_plain(
-        crossterm::event::KeyCode::Up,
-        SavingAction::Step(false),
-        Some("arrows, tab"),
-    ),
+    surface_plain(crossterm::event::KeyCode::Up, SavingAction::Step(false), None),
     surface_plain(crossterm::event::KeyCode::Down, SavingAction::Step(true), None),
     surface_plain(
         crossterm::event::KeyCode::PageUp,
@@ -610,7 +831,11 @@ pub(super) const SAVING_KEYS: &[SurfaceBinding<SavingAction>] = &[
         SavingAction::Sideways(true),
         None,
     ),
-    surface_plain(crossterm::event::KeyCode::Tab, SavingAction::Cycle(true), None),
+    surface_plain(
+        crossterm::event::KeyCode::Tab,
+        SavingAction::Cycle(true),
+        Some("tab"),
+    ),
     surface_plain(
         crossterm::event::KeyCode::BackTab,
         SavingAction::Cycle(false),
@@ -665,9 +890,24 @@ pub(super) fn saving_label(action: SavingAction, field: &Saving) -> Option<&'sta
     Some(match action {
         SavingAction::Leave if creating => "back",
         SavingAction::Leave => "cancel",
-        SavingAction::Activate if creating => "create",
-        SavingAction::Activate => "choose",
-        SavingAction::Step(_) => "move",
+        SavingAction::Activate => match field.target() {
+            SavingTarget::CreateDirectory => "create",
+            SavingTarget::Directory | SavingTarget::DirectoryEntry(_) => "open dir",
+            SavingTarget::Parent => "go up",
+            SavingTarget::FileEntry(_) => "use name",
+            SavingTarget::Save => match &field.purpose {
+                SavingPurpose::Destination => "use",
+                SavingPurpose::Configuration => "save",
+                SavingPurpose::Extract {
+                    kind: ExtractKind::Chapters { overridden: true },
+                    ..
+                } => "extract orig",
+                SavingPurpose::Extract { .. } => "extract",
+            },
+            SavingTarget::ExtractAndAdd => "extract & add",
+            SavingTarget::NewDirectory => "new dir",
+        },
+        SavingAction::Cycle(_) => "move",
         SavingAction::NewDirectory => "new dir",
         SavingAction::Clear => "clear",
         SavingAction::Upwards => "up",
@@ -700,50 +940,62 @@ impl App {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "output.mkv".to_owned());
-        let field_value = format!("{directory}{name}");
         let mut field = Saving {
             purpose: SavingPurpose::Destination,
-            directory,
-            name,
-            field: TextField::with_value(field_value),
+            dir_field: TextField::with_value(directory),
+            name_field: TextField::with_value_at_stem(name),
             matches: Vec::new(),
-            truncated: false,
             directory_error: None,
             validation_error: None,
             creating: None,
-            spot: Spot::Field,
+            spot: Spot::Name,
         };
         field.relist();
         self.mode = Mode::Saving(field);
     }
 
     pub(super) fn begin_saving(&mut self) {
-        let directory = self
-            .opened_in
-            .clone()
-            .unwrap_or_else(crate::paths::current_directory);
-        let name = std::path::Path::new(&self.state.global.destination)
-            .file_stem()
-            .or_else(|| {
-                self.state
-                    .files
-                    .last()
-                    .and_then(|file| std::path::Path::new(&file.file_name).file_stem())
-            })
-            .map(|stem| format!("{}.mtxcfg", stem.to_string_lossy()))
-            .unwrap_or_else(|| "configuration.mtxcfg".to_owned());
+        let (directory, name) = if let Some(project) = self.project_path.as_deref() {
+            let path = std::path::Path::new(project);
+            let directory = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty() && parent.is_dir())
+                .map(|parent| crate::paths::absolutize(&crate::paths::with_separator(parent)))
+                .or_else(|| self.opened_in.clone())
+                .unwrap_or_else(crate::paths::current_directory);
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| "configuration.mtxcfg".to_owned());
+            (directory, name)
+        } else {
+            let directory = self
+                .opened_in
+                .clone()
+                .unwrap_or_else(crate::paths::current_directory);
+            let name = std::path::Path::new(&self.state.global.destination)
+                .file_stem()
+                .or_else(|| {
+                    self.state
+                        .files
+                        .last()
+                        .and_then(|file| std::path::Path::new(&file.file_name).file_stem())
+                })
+                .map(|stem| format!("{}.mtxcfg", stem.to_string_lossy()))
+                .unwrap_or_else(|| "configuration.mtxcfg".to_owned());
+            (directory, name)
+        };
 
         let mut field = Saving {
             purpose: SavingPurpose::Configuration,
-            directory,
-            field: TextField::with_value(name.clone()),
-            name,
+            dir_field: TextField::with_value(directory),
+            name_field: TextField::with_value_at_stem(name),
             matches: Vec::new(),
-            truncated: false,
             directory_error: None,
             validation_error: None,
             creating: None,
-            spot: Spot::Field,
+            spot: Spot::Name,
         };
         field.relist();
         self.mode = Mode::Saving(field);
@@ -753,13 +1005,24 @@ impl App {
         let Some(track) = self.state.tracks.iter().find(|track| track.id == track_id) else {
             return;
         };
-        let directory = self
+        let source_file = self
             .state
             .source_of(track)
-            .and_then(|file| std::path::Path::new(&file.file_name).parent())
-            .and_then(|parent| {
-                (!parent.as_os_str().is_empty())
-                    .then(|| crate::paths::absolutize(&crate::paths::with_separator(parent)))
+            .map(|file| file.file_name.clone());
+        let directory = source_file
+            .as_deref()
+            .and_then(|src| self.extracted_in.get(src))
+            .filter(|dir| std::path::Path::new(dir).is_dir())
+            .cloned()
+            .or_else(|| {
+                source_file
+                    .as_deref()
+                    .and_then(|src| std::path::Path::new(src).parent())
+                    .and_then(|parent| {
+                        (!parent.as_os_str().is_empty()).then(|| {
+                            crate::paths::absolutize(&crate::paths::with_separator(parent))
+                        })
+                    })
             })
             .or_else(|| self.opened_in.clone())
             .unwrap_or_else(crate::paths::current_directory);
@@ -789,15 +1052,13 @@ impl App {
                 track: track_id,
                 kind,
             },
-            directory,
-            field: TextField::with_value(name.clone()),
-            name,
+            dir_field: TextField::with_value(directory),
+            name_field: TextField::with_value_at_stem(name),
             matches: Vec::new(),
-            truncated: false,
             directory_error: None,
             validation_error: None,
             creating: None,
-            spot: Spot::Field,
+            spot: Spot::Name,
         };
         field.relist();
         self.mode = Mode::Saving(field);
@@ -805,6 +1066,16 @@ impl App {
 
     pub fn saving(&self) -> Option<&Saving> {
         self.mode.saving()
+    }
+
+    pub fn paste_in_saving(&mut self, text: &str) -> bool {
+        let Mode::Saving(field) = &mut self.mode else {
+            return false;
+        };
+        self.notice = None;
+        field.paste(text);
+        field.confine();
+        true
     }
 
     pub fn key_in_saving(
@@ -842,10 +1113,9 @@ impl App {
                 if let Mode::Saving(field) = &mut self.mode
                     && field.creating.take().is_some()
                 {
-                    field.spot = Spot::Field;
+                    field.spot = Spot::Name;
                     return None;
                 }
-                self.remember_saving();
                 self.mode = Mode::Browsing;
             }
             other => {
@@ -892,10 +1162,11 @@ impl App {
             return false;
         };
         field.validation_error = None;
-        let Some((above, left)) = crate::paths::parent_directory(field.listing()) else {
+        let current = field.listing_dir();
+        let Some((above, left)) = crate::paths::parent_directory(&current) else {
             return false;
         };
-        if above == field.directory {
+        if above == current {
             return false;
         }
         field.walk_to(above);
@@ -903,21 +1174,26 @@ impl App {
         true
     }
 
-    fn remember_saving(&mut self) {
-        let Some(field) = self.mode.saving() else {
-            return;
+    pub fn focus_saving_field(&mut self, field_index: usize) -> bool {
+        let Mode::Saving(field) = &mut self.mode else {
+            return false;
         };
-        if field.directory_error().is_none() && !field.directory().is_empty() {
-            self.opened_in = Some(crate::paths::absolutize(field.directory()));
-        }
+        field.focus_field(field_index)
     }
 
     pub fn point_in_saving(&mut self, entry: usize) -> bool {
         let Mode::Saving(field) = &mut self.mode else {
             return false;
         };
-        field.point(entry);
-        true
+        field.point(entry)
+    }
+
+    pub fn click_in_saving(&mut self, entry: usize) -> Option<Request> {
+        if !self.point_in_saving(entry) {
+            return None;
+        }
+        self.clear_message();
+        self.activate_saving()
     }
 
     pub fn step_saving(&mut self, down: bool) -> bool {
@@ -930,6 +1206,12 @@ impl App {
 
     fn activate_saving(&mut self) -> Option<Request> {
         match self.mode.saving()?.target() {
+            SavingTarget::Directory => {
+                if let Mode::Saving(field) = &mut self.mode {
+                    field.confirm_directory();
+                }
+                None
+            }
             SavingTarget::Save => self.commit_saving(false),
             SavingTarget::ExtractAndAdd => self.commit_saving(true),
             SavingTarget::NewDirectory => {
@@ -944,21 +1226,24 @@ impl App {
                 self.upwards_in_saving();
                 None
             }
-            SavingTarget::Entry(listed) => {
+            SavingTarget::DirectoryEntry(listed) => {
                 let Mode::Saving(field) = &mut self.mode else {
                     return None;
                 };
                 let entry = field.matches.get(listed)?.clone();
-                if entry.directory {
-                    let into = crate::paths::taken(field.listing(), &entry);
-                    field.walk_to(into);
+                let into = crate::paths::taken(&field.listing_dir(), &entry);
+                field.walk_to(into);
+                None
+            }
+            SavingTarget::FileEntry(listed) => {
+                let Mode::Saving(field) = &mut self.mode else {
                     return None;
-                }
-
-                field.name = entry.name;
-                field.sync_to_field();
-                field.spot = Spot::Field;
-                self.commit_saving(false)
+                };
+                let entry = field.matches.get(listed)?.clone();
+                field.validation_error = None;
+                field.name_field.set_at_stem(entry.name);
+                field.spot = Spot::Name;
+                None
             }
         }
     }
@@ -1019,7 +1304,7 @@ impl App {
                 return None;
             }
 
-            let directory = crate::paths::absolutize(field.listing());
+            let directory = crate::paths::absolutize(&field.listing_dir());
             let raw_path = std::path::Path::new(&directory)
                 .join(field.name().trim())
                 .to_string_lossy()
@@ -1047,10 +1332,7 @@ impl App {
                             crate::paths::subtitle_name(&raw_path, extension)
                         }
                         ExtractKind::Chapters { .. } => {
-                            if std::path::Path::new(&raw_path)
-                                .extension()
-                                .is_some_and(|ext| ext.eq_ignore_ascii_case("xml"))
-                            {
+                            if crate::paths::has_extension(&raw_path, "xml") {
                                 raw_path
                             } else {
                                 format!("{raw_path}.xml")
@@ -1085,7 +1367,6 @@ impl App {
             }
         };
 
-        self.remember_saving();
         let previous = match std::mem::replace(&mut self.mode, Mode::Browsing) {
             Mode::Saving(saving) => saving,
             _ => unreachable!(),
@@ -1096,17 +1377,10 @@ impl App {
                 if path == self.state.global.destination {
                     return None;
                 }
-                let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
-                let req = Request::SetGlobal {
+                return Some(Request::SetGlobal {
                     key: "destination".to_owned(),
-                    value: path.clone(),
-                };
-                (
-                    path,
-                    format!("{name} already exists — overwrite it when muxing?"),
-                    req.clone(),
-                    req,
-                )
+                    value: path,
+                });
             }
             ResolvedSave::Configuration(path) => {
                 let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
@@ -1175,7 +1449,7 @@ impl App {
             return refuse(field, "enter one directory name");
         }
 
-        let parent = crate::paths::absolutize(field.listing());
+        let parent = crate::paths::absolutize(&field.listing_dir());
         let target = std::path::Path::new(&parent).join(&name);
         match std::fs::create_dir(&target) {
             Ok(()) => {
@@ -1230,6 +1504,7 @@ mod tests {
     }
 
     fn clear_save_name(app: &mut App) {
+        app.key_in_saving(KeyCode::End, KeyModifiers::NONE);
         let count = app.saving().expect("saving").name().chars().count();
         for _ in 0..count {
             app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
@@ -1351,8 +1626,17 @@ mod tests {
             "the parent listing did not keep the directory just left selected"
         );
 
-        // An existing configuration is an action too: activating it names the target and follows the same replacement confirmation as typing it.
+        // Activating an existing configuration fills its name into the field and returns focus to Name,
+        // so a second Enter follows the same replacement confirmation as typing it.
         app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(
+            app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE),
+            None,
+            "selecting an existing configuration from the list must not commit immediately"
+        );
+        let field = app.saving().expect("still saving after picking file row");
+        assert!(field.on_name());
+        assert_eq!(field.name(), "old.mtxcfg");
         assert_eq!(
             app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE),
             None,
@@ -1360,7 +1644,7 @@ mod tests {
         );
         assert!(
             app.mode().confirming().is_some(),
-            "activating an existing configuration did not ask to replace it"
+            "confirming an existing configuration did not ask to replace it"
         );
 
         let _ = std::fs::remove_dir_all(&at);
@@ -1372,10 +1656,15 @@ mod tests {
         let mut app = saving_at(&at, "suggested");
         app.act(Action::EditDestination);
 
-        let len = app.saving().expect("saving").value().chars().count();
-        for _ in 0..len {
+        // Clear the directory field to empty (resolves against cwd) and set a new filename.
+        app.key_in_saving(KeyCode::Up, KeyModifiers::NONE);
+        assert!(app.saving().expect("saving").on_directory());
+        let dir_len = app.saving().expect("saving").directory().chars().count();
+        for _ in 0..dir_len {
             app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
         }
+        app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
+        clear_save_name(&mut app);
         typed_save(&mut app, "definitely-not-existing-output-12345.mkv");
 
         let request = app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
@@ -1722,6 +2011,361 @@ mod tests {
             rendered.contains("[ Extract & add orig ]"),
             "missing Extract & add orig button:\n{rendered}"
         );
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn path_separators_typed_or_pasted_into_file_name_move_the_directory_instead_of_dropping() {
+        let at = scratch("save-slash");
+        let exports = at.join("exports");
+        std::fs::create_dir(&exports).expect("exports dir");
+
+        let mut app = saving_at(&at, "Film");
+        app.act(Action::Save);
+        clear_save_name(&mut app);
+        typed_save(&mut app, "exports/job");
+
+        let field = app.saving().expect("still open");
+        assert_eq!(field.directory(), crate::paths::with_separator(&exports));
+        assert_eq!(field.name(), "job");
+        assert!(field.directory_error().is_none());
+
+        let req = app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(
+            req,
+            Some(Request::SaveConfig {
+                path: exports.join("job.mtxcfg").to_string_lossy().into_owned(),
+            })
+        );
+
+        // Nonexistent relative directory reports an error instead of silently concatenating.
+        app.act(Action::Save);
+        clear_save_name(&mut app);
+        typed_save(&mut app, "missing/job");
+        let field = app.saving().expect("still open");
+        assert!(field.directory().ends_with("missing/"));
+        assert_eq!(field.name(), "job");
+        assert_eq!(field.directory_error(), Some("directory does not exist"));
+        assert_eq!(app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE), None);
+
+        // Pasting an absolute file path splits cleanly across both fields even when name is non-empty.
+        app.act(Action::Save);
+        assert!(app.paste_in_saving(&format!("{}/pasted.mtxcfg\n", exports.display())));
+        let field = app.saving().expect("still open");
+        assert_eq!(field.directory(), crate::paths::with_separator(&exports));
+        assert_eq!(field.name(), "pasted.mtxcfg");
+
+        // Pasting an existing directory path updates `directory` and preserves `file name`.
+        assert!(app.paste_in_saving(&format!("{}\n", at.display())));
+        let field = app.saving().expect("still open");
+        assert_eq!(field.directory(), crate::paths::with_separator(&at));
+        assert_eq!(field.name(), "pasted.mtxcfg");
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn directory_field_enter_normalizes_and_focuses_file_name_without_committing() {
+        let at = scratch("save-dir-enter");
+        let exports = at.join("exports");
+        std::fs::create_dir(&exports).expect("exports dir");
+
+        let mut app = saving_at(&at, "Film");
+        app.act(Action::Save);
+        app.key_in_saving(KeyCode::Up, KeyModifiers::NONE);
+        assert!(app.saving().unwrap().on_directory());
+        assert_eq!(saving_label(SavingAction::Activate, app.saving().unwrap()), Some("open dir"));
+
+        // Edit directory without a trailing slash; Enter normalizes it and moves to `file name` (does not save).
+        typed_save(&mut app, "exports");
+        assert_eq!(app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE), None);
+        let field = app.saving().expect("dialog stayed open");
+        assert!(field.on_name());
+        assert_eq!(field.directory(), crate::paths::with_separator(&exports));
+        assert_eq!(field.name(), "Film.mtxcfg");
+
+        // Invalid directory keeps focus in `directory` with an error.
+        app.key_in_saving(KeyCode::Up, KeyModifiers::NONE);
+        typed_save(&mut app, "nope");
+        assert_eq!(app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE), None);
+        let field = app.saving().expect("dialog stayed open");
+        assert!(field.on_directory());
+        assert_eq!(field.directory_error(), Some("directory does not exist"));
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn esc_keeps_browsing_local_and_save_and_extract_remember_their_own_paths() {
+        let at = scratch("save-local-browse");
+        let exports = at.join("exports");
+        let subs = at.join("subs");
+        let other_dir = at.join("other");
+        std::fs::create_dir(&exports).expect("exports");
+        std::fs::create_dir(&subs).expect("subs");
+        std::fs::create_dir(&other_dir).expect("other");
+        let film_a = at.join("FilmA.mkv");
+        let film_b = other_dir.join("FilmB.mkv");
+        std::fs::write(&film_a, "a").expect("film a");
+        std::fs::write(&film_b, "b").expect("film b");
+
+        let mut app = App::starting_from(
+            serde_json::from_value(serde_json::json!({
+                "files": [
+                    {"id": "f0", "fileName": film_a, "container": "Matroska"},
+                    {"id": "f1", "fileName": film_b, "container": "Matroska"}
+                ],
+                "tracks": [
+                    {"id": "t0", "type": "subtitles", "file": "f0", "trackId": 0, "codec": "SubRip/SRT", "language": "en", "copy": true, "extractableExtension": "srt"},
+                    {"id": "t1", "type": "subtitles", "file": "f1", "trackId": 0, "codec": "SubRip/SRT", "language": "fr", "copy": true, "extractableExtension": "srt"}
+                ],
+                "global": {"destination": at.join("FilmA (1).mkv")}
+            }))
+            .expect("state"),
+            Some(crate::paths::with_separator(&at)),
+        );
+        app.learn_extract(true);
+
+        // Enter `exports/` inside Extract, then cancel with Esc -> Save must still start in `at/`.
+        app.act(Action::Extract);
+        let exports_row = app
+            .saving()
+            .unwrap()
+            .matches()
+            .iter()
+            .position(|e| e.name == "exports")
+            .expect("exports listed")
+            + 1;
+        app.click_in_saving(exports_row);
+        assert_eq!(app.saving().unwrap().directory(), crate::paths::with_separator(&exports));
+        app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
+
+        app.act(Action::Save);
+        assert_eq!(
+            app.saving().unwrap().directory(),
+            crate::paths::with_separator(&at),
+            "Esc in Extract leaked its directory into Save"
+        );
+        app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
+
+        // Remembering a project path makes Save suggest that folder and filename.
+        let project = exports.join("my_job.mtxcfg");
+        app.remember_project_path(project.to_string_lossy().into_owned());
+        app.act(Action::Save);
+        assert_eq!(app.saving().unwrap().directory(), crate::paths::with_separator(&exports));
+        assert_eq!(app.saving().unwrap().name(), "my_job.mtxcfg");
+        app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
+
+        // Remembering an extract folder for FilmA applies to FilmA only, leaving FilmB beside FilmB
+        // and leaving Save at `exports/my_job.mtxcfg`.
+        app.remember_extracted_in(
+            film_a.to_string_lossy().into_owned(),
+            &subs.join("FilmA.en.srt").to_string_lossy(),
+        );
+        app.act(Action::Extract);
+        assert_eq!(app.saving().unwrap().directory(), crate::paths::with_separator(&subs));
+        app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
+
+        app.act(Action::MoveCursor(crate::app::Direction::Down));
+        app.act(Action::Extract);
+        assert_eq!(app.saving().unwrap().directory(), crate::paths::with_separator(&other_dir));
+        app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
+
+        app.act(Action::Save);
+        assert_eq!(app.saving().unwrap().directory(), crate::paths::with_separator(&exports));
+        assert_eq!(app.saving().unwrap().name(), "my_job.mtxcfg");
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn directories_past_200_are_reachable_without_truncation() {
+        let at = scratch("save-over-200");
+        for i in 1..=205 {
+            std::fs::create_dir(at.join(format!("a{i:03}"))).expect("numbered dir");
+        }
+
+        let mut app = saving_at(&at, "Film");
+        app.act(Action::Save);
+        assert_eq!(app.saving().unwrap().matches().len(), 205);
+
+        // Jump into the list and press End -> reaches `a205/`.
+        app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::End, KeyModifiers::NONE);
+        let field = app.saving().unwrap();
+        let last_entry = &field.matches()[field.list_at() - 1];
+        assert_eq!(last_entry.name, "a205");
+
+        // Pressing Enter enters `a205/`.
+        app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(app.saving().unwrap().directory().ends_with("a205/"));
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn subtitle_extract_lists_only_matching_extension_shows_format_and_warns_on_mismatch() {
+        let at = scratch("extract-sub-format");
+        let movie = at.join("Film.mkv");
+        std::fs::write(&movie, "mkv").expect("source");
+        std::fs::write(at.join("Film.de.srt"), "srt").expect("matching srt");
+        std::fs::write(at.join("other.ass"), "ass").expect("mismatched ass");
+        std::fs::create_dir(at.join("subs")).expect("subs dir");
+
+        let mut app = App::starting_from(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": movie, "container": "Matroska"}],
+                "tracks": [{
+                    "id": "t0",
+                    "type": "subtitles",
+                    "file": "f0",
+                    "trackId": 0,
+                    "codec": "SubRip/SRT",
+                    "language": "en",
+                    "copy": true,
+                    "extractableExtension": "srt"
+                }],
+                "global": {"destination": at.join("Film (1).mkv")}
+            }))
+            .expect("state"),
+            None,
+        );
+        app.learn_extract(true);
+        app.act(Action::Extract);
+
+        let field = app.saving().expect("extract dialog");
+        let names: Vec<&str> = field.matches().iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["subs", "Film.de.srt"]);
+        assert!(field.warning().is_none());
+
+        // Render title shows actual subtitle format `(SRT)` and no stale `first 200` hint.
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal = ratatui::Terminal::new(backend).expect("terminal");
+        let layout = crate::layout::Layout::default();
+        let theme = crate::theme::Theme::dark();
+        let view = crate::ui::View::test_default(&app.state, app.facts(), &layout, &theme, app.mode());
+        terminal
+            .draw(|frame| {
+                crate::ui::save::render(frame, frame.area(), &view);
+            })
+            .expect("draw");
+        let rendered: String = (0..24)
+            .map(|y| (0..80).map(|x| terminal.backend().buffer()[(x, y)].symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered.contains(" extract subtitle (SRT) "), "{rendered}");
+
+        // Typing a mismatched subtitle extension warns live without blocking.
+        clear_save_name(&mut app);
+        typed_save(&mut app, "other.ass");
+        let field = app.saving().expect("still open");
+        assert!(field.can_save());
+        assert_eq!(
+            field.warning().as_deref(),
+            Some("writes SRT as-is — .ass will not convert it")
+        );
+
+        // Picking matching file row `Film.de.srt` fills `file name` and leaves both Extract actions usable.
+        let srt_row = field
+            .matches()
+            .iter()
+            .position(|e| e.name == "Film.de.srt")
+            .expect("Film.de.srt")
+            + 1;
+        assert_eq!(app.click_in_saving(srt_row), None);
+        let field = app.saving().expect("still open after picking file");
+        assert!(field.on_name());
+        assert_eq!(field.name(), "Film.de.srt");
+        assert!(field.warning().is_none());
+
+        // Clicking `[ Extract & add ]` acts on `Film.de.srt` (and confirms overwrite since it exists).
+        let add_btn = field.extract_and_add_at().expect("Extract & add button");
+        assert_eq!(app.click_in_saving(add_btn), None);
+        assert!(app.mode().confirming().is_some());
+        assert_eq!(
+            app.key_in_confirm(KeyCode::Char('y'), KeyModifiers::NONE),
+            Some(Request::Extract {
+                track: "t0".to_owned(),
+                path: at.join("Film.de.srt").to_string_lossy().into_owned(),
+                overwrite: true,
+                after: AfterExtract::AddUnselected,
+            })
+        );
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn save_dialog_supports_new_directory_and_all_focus_footers_fit_70_cells() {
+        const ROOM: usize = 70;
+        let at = scratch("save-new-dir-footers");
+        std::fs::create_dir(at.join("sub")).expect("sub");
+        std::fs::write(at.join("prev.mtxcfg"), "{}").expect("prev");
+        std::fs::write(at.join("Film.de.srt"), "srt").expect("srt");
+        let movie = at.join("Film.mkv");
+        std::fs::write(&movie, "mkv").expect("mkv");
+
+        let mut app = App::starting_from(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": movie, "container": "Matroska"}],
+                "tracks": [
+                    {"id": "t0", "type": "subtitles", "file": "f0", "trackId": 0, "codec": "SubRip/SRT", "language": "en", "copy": true, "extractableExtension": "srt"},
+                    {"id": "t1", "type": "chapters", "file": "f0", "entries": 2, "overridden": true, "replacement": "/tmp/edited.txt", "copy": true}
+                ],
+                "global": {"destination": at.join("Film.mkv")}
+            }))
+            .expect("state"),
+            Some(crate::paths::with_separator(&at)),
+        );
+        app.learn_extract(true);
+
+        // Save supports Ctrl+N new directory.
+        app.act(Action::Save);
+        assert!(app.saving().unwrap().new_directory_at().is_some());
+        app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
+        typed_save(&mut app, "configs");
+        app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(at.join("configs").is_dir());
+        assert!(app.saving().unwrap().directory().ends_with("configs/"));
+        app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
+
+        // Sweep every focus spot across Save, Destination, Extract subtitle, and Extract overridden chapters.
+        let check_all_spots = |app: &mut App, label: &str| {
+            let field = app.saving().expect(label);
+            let mut spots = vec![Spot::Directory, Spot::Name];
+            for r in 0..field.list_rows() {
+                spots.push(Spot::Row(r));
+            }
+            for b in 0..field.actions() {
+                spots.push(Spot::Button(b));
+            }
+            for spot in spots {
+                let mut probe = field.clone();
+                probe.spot = spot;
+                let row = format!(" {}", saving_keys_row(&probe));
+                let width = crate::ui::display_width(&row);
+                assert!(
+                    width <= ROOM,
+                    "{label} at {spot:?} exceeded {ROOM} cells ({width}): {row:?}"
+                );
+            }
+        };
+
+        for (action, name) in [
+            (Action::Save, "save"),
+            (Action::EditDestination, "destination"),
+            (Action::Extract, "extract-sub"),
+        ] {
+            app.act(action);
+            check_all_spots(&mut app, name);
+            app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
+        }
+
+        app.act(Action::MoveCursor(crate::app::Direction::Down));
+        app.act(Action::Extract);
+        check_all_spots(&mut app, "extract-overridden-chapters");
+        app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
 
         let _ = std::fs::remove_dir_all(&at);
     }
