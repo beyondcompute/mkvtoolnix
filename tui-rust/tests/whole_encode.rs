@@ -1464,7 +1464,7 @@ fn two_tone_differential_reencode_move_edit_and_reopen() {
         "late-window silence check must reject truncated audio tail"
     );
 
-    let mut reopened_saved: Option<(std::path::PathBuf, f64, f64, String)> = None;
+    let mut reopened_saved: Option<(std::path::PathBuf, f64, f64, String, String)> = None;
     for (idx, wanted_hz, other_hz, label, move_up) in [
         (0usize, 440.0, 880.0, "Edited English 440", false),
         (1usize, 880.0, 440.0, "Edited Japanese 880", true),
@@ -1517,6 +1517,18 @@ fn two_tone_differential_reencode_move_edit_and_reopen() {
                 after_move: None,
             })
             .expect("move target track");
+        let moved_audio_ids: Vec<String> = r3
+            .state
+            .tracks
+            .iter()
+            .filter(|t| t.kind == "audio")
+            .map(|t| t.id.clone())
+            .collect();
+        assert_eq!(
+            moved_audio_ids,
+            vec![audio_ids[1].clone(), audio_ids[0].clone()],
+            "MoveTracks (move_up={move_up}) must exchange the two audio rows"
+        );
         harness.app.adopt(r3.state);
 
         // Move TUI cursor onto `target_id` after the row move, encode it, and check the installed file.
@@ -1549,6 +1561,21 @@ fn two_tone_differential_reencode_move_edit_and_reopen() {
             80_000,
             &format!("installed replacement {wanted_hz} Hz"),
         );
+        let rep_probe = Command::new(&mkvmerge)
+            .args(["-J", rep_file.to_str().unwrap()])
+            .output()
+            .expect("probe replacement audio codec_id");
+        assert!(rep_probe.status.success(), "mkvmerge -J replacement failed");
+        let rep_json: serde_json::Value =
+            serde_json::from_slice(&rep_probe.stdout).expect("parse replacement -J json");
+        let rep_codec_id = rep_json["tracks"][0]["properties"]["codec_id"]
+            .as_str()
+            .expect("replacement codec_id")
+            .to_owned();
+        assert_ne!(
+            rep_codec_id, "A_FLAC",
+            "replacement must be re-encoded rather than original A_FLAC"
+        );
 
         let cfg_path = scratch.path().join(format!("moved_{idx}.mtxcfg"));
         harness
@@ -1559,7 +1586,13 @@ fn two_tone_differential_reencode_move_edit_and_reopen() {
             })
             .expect("save project after move+encode");
         if idx == 0 {
-            reopened_saved = Some((cfg_path, wanted_hz, other_hz, label.to_owned()));
+            reopened_saved = Some((
+                cfg_path,
+                wanted_hz,
+                other_hz,
+                label.to_owned(),
+                rep_codec_id.clone(),
+            ));
         }
 
         let out_path = scratch.path().join(format!("direct_mux_{idx}.mkv"));
@@ -1568,6 +1601,10 @@ fn two_tone_differential_reencode_move_edit_and_reopen() {
         assert_eq!(
             out_json["tracks"][0]["properties"]["track_name"].as_str(),
             Some(label)
+        );
+        assert_eq!(
+            out_json["tracks"][0]["properties"]["codec_id"].as_str(),
+            Some(rep_codec_id.as_str())
         );
         let (mux_ch, mux_pcm) = decode_audio_stream_pcm(&out_path, "0:a:0");
         assert_dominant_tone(
@@ -1582,7 +1619,7 @@ fn two_tone_differential_reencode_move_edit_and_reopen() {
     }
 
     // Reopen saved moved+encoded project in a fresh session and confirm identical mux output & metadata.
-    let (saved_cfg, wanted_hz, other_hz, label) = reopened_saved.expect("saved cfg");
+    let (saved_cfg, wanted_hz, other_hz, label, rep_codec_id) = reopened_saved.expect("saved cfg");
     let mut core2 = common::connect_core(scratch.path()).expect("connect second core");
     let state2 = core2
         .ask(mkvtui::wire::OpenConfig {
@@ -1604,6 +1641,10 @@ fn two_tone_differential_reencode_move_edit_and_reopen() {
     assert_eq!(
         reopen_json["tracks"][0]["properties"]["track_name"].as_str(),
         Some(label.as_str())
+    );
+    assert_eq!(
+        reopen_json["tracks"][0]["properties"]["codec_id"].as_str(),
+        Some(rep_codec_id.as_str())
     );
     let (re_ch, re_pcm) = decode_audio_stream_pcm(&reopen_out, "0:a:0");
     assert_dominant_tone(

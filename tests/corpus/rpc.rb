@@ -1348,6 +1348,10 @@ scenario "cover art commits the reviewed names and thumbnail as one edit" do |c,
   expect(rename["error"] && c.result("merge.coverArt") == previewed, "the generated attachment accepted a direct rename")
   view = c.result("merge.viewAttachment", "track" => generated.fetch("id"), "into" => tmp_dir)
   expect(File.binread(view.fetch("path")).byteslice(16, 8).unpack("NN") == [120, 180], "wrong thumbnail dimensions")
+  gen_extract_out = File.join(tmp_dir, "generated_thumb.png")
+  gen_err = c.call("merge.extract", "track" => generated.fetch("id"), "path" => gen_extract_out)["error"]
+  expect(gen_err && gen_err["code"] == -32602, "expected generated cover extraction refusal, got #{gen_err.inspect}")
+  expect(!File.exist?(gen_extract_out), "generated cover extraction wrote output despite refusal")
 
   config = File.join(tmp_dir, "cover.mtxcfg")
   c.result("merge.save", "path" => config)
@@ -6433,6 +6437,10 @@ scenario "queued jobs run additional-options relative paths and protect sources 
     expect(ok_entry && ok_entry["status"] == "ok", "expected ok job status: #{ok_entry.inspect}")
     expect(prot_entry && prot_entry["status"] == "failed",
            "expected overwrite of A/chapters.txt from additional-options to fail when run from B: #{prot_entry.inspect}")
+    prot_job_path = File.join(state_dir, "jobQueue", "{#{job_prot['uuid']}}.mtxcfg")
+    prot_errors = JSON.parse(File.read(prot_job_path)).fetch("errors")
+    expect(prot_errors.any? { |e| e.include?("overwrite a source file") && e.include?(File.join(dir_a, "chapters.txt")) },
+           "wrong refusal for protected chapters: #{prot_errors.inspect}")
   ensure
     client_b.close
   end
@@ -6459,12 +6467,12 @@ scenario "active .mtxcfg and hard-link aliases are protected from mux and subtit
   c.result("merge.new", "paths" => [ src_mkv ])
   c.result("merge.set", "key" => "destination", "value" => proj)
   c.result("merge.save", "path" => proj, "persistMetadata" => false)
-  original_bytes = File.binread(proj)
 
   # Re-opening sets m_configFileName, and saving over the open project itself remains allowed.
   reopened = c.result("merge.open", "path" => proj)
   c.result("merge.save", "path" => proj, "persistMetadata" => true)
   File.link(proj, alias_proj)
+  original_bytes = File.binread(proj)
 
   # 1. merge.run overwrite: true cannot overwrite active .mtxcfg or its hard-link alias.
   [ proj, alias_proj ].each do |target|
@@ -6477,8 +6485,9 @@ scenario "active .mtxcfg and hard-link aliases are protected from mux and subtit
       fin = c.wait_for_notification("merge.finished")["params"]
       expect(fin["status"] == "failed", "expected mux onto #{target} to fail: #{fin.inspect}")
     end
-    expect(File.binread(proj) == original_bytes || JSON.parse(File.read(proj)).key?("global"),
-           "active project file #{proj} was corrupted by mux!")
+    expect([ proj, alias_proj ].all? { |path| File.binread(path) == original_bytes },
+           "active project file #{proj} or hard link #{alias_proj} changed after mux refusal!")
+    expect(File.identical?(proj, alias_proj), "hard link between #{proj} and #{alias_proj} was broken by mux!")
   end
 
   # 2. merge.extract overwrite: true cannot overwrite active .mtxcfg or its hard-link alias.
@@ -6487,7 +6496,9 @@ scenario "active .mtxcfg and hard-link aliases are protected from mux and subtit
     err = c.call("merge.extract", "track" => sub, "path" => target, "overwrite" => true)["error"]
     expect(err && err["code"] == -32602 && err["message"].include?("source"),
            "expected subtitle extraction to refuse #{target}, got #{err.inspect}")
-    expect(JSON.parse(File.read(proj)).key?("global"), "active project file corrupted after subtitle refusal")
+    expect([ proj, alias_proj ].all? { |path| File.binread(path) == original_bytes },
+           "active project file #{proj} or hard link #{alias_proj} changed after subtitle refusal!")
+    expect(File.identical?(proj, alias_proj), "hard link between #{proj} and #{alias_proj} was broken by extraction!")
   end
 end
 
@@ -7578,8 +7589,6 @@ scenario "merge.extract extracts embedded attachments, raw binaries, chapters XM
   c.result("merge.addAttachments", "paths" => [ ext_att ])
   cur = c.result("merge.state")
   ext_att_id = cur["tracks"].find { |t| t["type"] == "attachment" && t["path"] }["id"]
-  small_cover = "cover_small.png"
-  small_att = cur["tracks"].find { |t| t["id"].start_with?("small-cover-") }
 
   expect(c.call("merge.extract", "track" => cur["tracks"].find { |t| t["type"] == "audio" }["id"], "path" => File.join(tmp_dir, "a.bin"))["error"]["code"] == -32602,
          "expected audio refusal on merge.extract")
@@ -7589,8 +7598,6 @@ scenario "merge.extract extracts embedded attachments, raw binaries, chapters XM
          "expected standalone chapters refusal on merge.extract")
   expect(c.call("merge.extract", "track" => "small-cover-fake", "path" => File.join(tmp_dir, "sc.png"))["error"]["code"] == -32602,
          "expected small-cover-* refusal on merge.extract")
-  expect(small_att.nil? || c.call("merge.extract", "track" => small_att["id"], "path" => File.join(tmp_dir, "sc2.png"))["error"]["code"] == -32602,
-         "expected small-cover-* refusal")
 
   emb_chap = cur["tracks"].find { |t| t["type"] == "chapters" && t["file"] }
   emb_att  = cur["tracks"].find { |t| t["type"] == "attachment" && t["file"] }
