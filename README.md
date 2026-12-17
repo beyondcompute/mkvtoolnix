@@ -10,14 +10,14 @@ from the Qt GUI codebase into a C++ JSON-RPC core (`mkvtoolnix-core`).
 Did not rewrite the core, seeking to maintain the ability to stay up to date with upstream.
 Implemented a TUI (`mkvtui`, Rust) and an `ffmpeg` audio re-encoding sidecar (`mtx-encode`, Rust).
 
-  * For now, a muxing workflow is supported. Also adding/viewing attachments,
+  * For now, a muxing workflow is supported. Also adding, viewing and extracting attachments,
 managing cover art, plus chapter/tag editing in `$EDITOR`.
   * No job queue in the UI (but the core supports it).
   * UI is synchronous to keep it simple.
 
 #### Extra features of the TUI:
   * Re-encoding audio tracks (optional, available when `ffmpeg` is installed).
-  * Extracting text subtitles, attachments and chapters.
+  * Extracting text subtitles.
   * Scanning and displaying file/track sizes (even when there are no tags).
   * Editing a single track’s parameters or a whole column (all *track names*, for example) in `$EDITOR`.
 
@@ -58,8 +58,8 @@ managing cover art, plus chapter/tag editing in `$EDITOR`.
   beside the destination with overwrite protection (shared with GUI job
   handoff), explicit foreground recovery for incomplete inputs, background
   per-track size measurement (skipping unnecessary Adler-32 hashing), cover-art
-  management and asset extraction. Stopping a mux discards staged output
-  (no pause/resume across exit), staging needs space on the destination’s
+  management and subtitle/attachment/chapter extraction. Stopping a mux discards
+  staged output (no pause/resume across exit), staging needs space on the destination’s
   filesystem and completeness checks (`▲`) detect truncated files and sparse
   holes, not downloads preallocated with real zeros.
 - **Upstream tools preserved:** `mkvmerge`, `mkvextract`, `mkvinfo`,
