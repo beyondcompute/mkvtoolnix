@@ -1,22 +1,13 @@
 #include "common/common_pch.h"
 
-#include <QDir>
-
 #include "mkvtoolnix-core/file_adder.h"
 #include "mkvtoolnix-core/file_remover.h"
+#include "mkvtoolnix-core/metadata_files.h"
 #include "mkvtoolnix-gui/merge/track.h"
 
 namespace mtx::gui::Core {
 
 namespace {
-
-bool
-sameMetadataPath(QString const &a,
-                 QString const &b) {
-  return !a.isEmpty()
-      && !b.isEmpty()
-      && (QDir::fromNativeSeparators(QDir::cleanPath(a)) == QDir::fromNativeSeparators(QDir::cleanPath(b)));
-}
 
 bool
 hasSharedMetadataOwner(Merge::MuxConfig const &config,

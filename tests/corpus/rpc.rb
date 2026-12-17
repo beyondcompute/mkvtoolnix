@@ -7861,6 +7861,69 @@ scenario "extract, mux, and chapter import resolve symlinked parents before coll
   expect(missing_err, "expected error importing deleted other/chap.xml instead of falling back to top-level chap.xml")
 end
 
+scenario "persistMetadata save keeps distinct tag files distinct across symlink parent traversal" do |c, tmp_dir|
+  base = File.join(tmp_dir, "base")
+  actual_subdir = File.join(tmp_dir, "actual", "subdir")
+  FileUtils.mkdir_p(base)
+  FileUtils.mkdir_p(actual_subdir)
+  File.symlink(File.join("..", "actual", "subdir"), File.join(base, "link"))
+
+  actual_tags = File.join(tmp_dir, "actual", "tags.xml")
+  base_tags = File.join(base, "tags.xml")
+  File.write(actual_tags, "<Tags><Tag><Simple><Name>COMMENT</Name><String>Track0</String></Simple></Tag></Tags>")
+  File.write(base_tags, "<Tags><Tag><Simple><Name>COMMENT</Name><String>Track1</String></Simple></Tag></Tags>")
+
+  wav_a = write_wav(File.join(tmp_dir, "A.wav"), 4_800, channels: 1)
+  wav_b = write_wav(File.join(tmp_dir, "B.wav"), 4_800, channels: 1)
+
+  st = c.result("merge.new", "paths" => [ wav_a, wav_b ])
+  tracks = st["tracks"].select { |t| t["type"] == "audio" }
+  expect(tracks.size == 2, "expected 2 audio tracks, got #{tracks.inspect}")
+
+  # Preserve literal `link/..` so the saved project must resolve the symlink parent rather than lexically collapsing it.
+  link_tags_arg = File.join(base, "link", "..", "tags.xml")
+  c.result("merge.setTrack", "tracks" => [ tracks[0]["id"] ], "props" => { "tags" => link_tags_arg })
+  c.result("merge.setTrack", "tracks" => [ tracks[1]["id"] ], "props" => { "tags" => base_tags })
+
+  check_comments = lambda do |mka_path, label|
+    probed = JSON.parse(Open3.capture2(MKVMERGE, "-J", mka_path).first)
+    audio = probed["tracks"].select { |t| t["type"] == "audio" }
+    expect(audio.size == 2, "#{label}: expected 2 audio tracks in #{mka_path}")
+    uid0 = audio[0].dig("properties", "uid").to_s
+    uid1 = audio[1].dig("properties", "uid").to_s
+    expect(!uid0.empty? && !uid1.empty? && uid0 != uid1, "#{label}: expected distinct UIDs: #{audio.inspect}")
+
+    xml, st_ext = Open3.capture2(MKVEXTRACT, mka_path, "tags")
+    expect(st_ext.success?, "#{label}: mkvextract tags failed")
+    comments_by_uid = {}
+    xml.scan(/<Tag>.*?<\/Tag>/m) do |block|
+      uid = block[/<TrackUID>(\d+)<\/TrackUID>/, 1]
+      comment = block[/<Name>COMMENT<\/Name>\s*<String>([^<]*)<\/String>/m, 1]
+      comments_by_uid[uid] = comment if uid && comment
+    end
+    expect(comments_by_uid[uid0] == "Track0",
+           "#{label}: expected UID #{uid0} COMMENT=Track0, got #{comments_by_uid.inspect}\n#{xml}")
+    expect(comments_by_uid[uid1] == "Track1",
+           "#{label}: expected UID #{uid1} COMMENT=Track1, got #{comments_by_uid.inspect}\n#{xml}")
+  end
+
+  before_mka = File.join(tmp_dir, "before.mka")
+  c.result("merge.set", "key" => "destination", "value" => before_mka)
+  c.result("merge.run", "overwrite" => true)
+  expect(c.wait_for_notification("merge.finished")["params"]["status"] == "ok", "before mux failed")
+  check_comments.call(before_mka, "before save")
+
+  proj = File.join(tmp_dir, "saved.mtxcfg")
+  c.result("merge.save", "path" => proj, "persistMetadata" => true)
+  c.result("merge.open", "path" => proj)
+
+  after_mka = File.join(tmp_dir, "after.mka")
+  c.result("merge.set", "key" => "destination", "value" => after_mka)
+  c.result("merge.run", "overwrite" => true)
+  expect(c.wait_for_notification("merge.finished")["params"]["status"] == "ok", "after mux failed")
+  check_comments.call(after_mka, "after reopen")
+end
+
 scenario "merge.extract refuses mismatched subtitle tracks after remux while keeping completed downloads working" do |c, tmp_dir|
   wav = write_wav(File.join(tmp_dir, "clip.wav"), 9 * 8_000 * 2, channels: 1, rate: 8_000)
   audio = wav

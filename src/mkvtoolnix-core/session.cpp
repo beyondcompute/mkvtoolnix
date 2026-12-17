@@ -6,6 +6,7 @@
 
 #include "common/qt.h"
 #include "mkvtoolnix-core/file_extent.h"
+#include "mkvtoolnix-core/metadata_files.h"
 #include "mkvtoolnix-core/session.h"
 #include "mkvtoolnix-core/tags.h"
 #include "mkvtoolnix-gui/util/file_identifier.h"
@@ -627,8 +628,9 @@ Session::nextTagExportId() {
 
 void
 Session::markStandaloneChaptersEdit(QString const &path) {
-  if (!path.isEmpty())
-    m_standaloneChaptersEdits.insert(QDir::fromNativeSeparators(QDir::cleanPath(path)));
+  auto key = metadataPathKey(path);
+  if (!key.isEmpty())
+    m_standaloneChaptersEdits.insert(key);
 }
 
 QSet<QString> const &

@@ -80,13 +80,20 @@ metadataReplacementTarget(Merge::MuxConfig const &config,
   return {};
 }
 
+QString
+metadataPathKey(QString const &path) {
+  if (path.isEmpty())
+    return {};
+
+  return QDir::fromNativeSeparators(Merge::resolvePathPreservingLeaf(path));
+}
+
 bool
 sameMetadataPath(QString const &a,
                  QString const &b) {
-  return !a.isEmpty()
-      && !b.isEmpty()
-      && (QDir::fromNativeSeparators(Merge::resolvePathPreservingLeaf(a))
-          == QDir::fromNativeSeparators(Merge::resolvePathPreservingLeaf(b)));
+  auto keyA = metadataPathKey(a);
+  auto keyB = metadataPathKey(b);
+  return !keyA.isEmpty() && !keyB.isEmpty() && (keyA == keyB);
 }
 
 bool
@@ -180,10 +187,6 @@ saveWithMetadata(Merge::MuxConfigPtr const &config,
       walk(walk, *file);
   };
 
-  auto normalizeKey = [](QString const &path) {
-    return QDir::fromNativeSeparators(QDir::cleanPath(path));
-  };
-
   QSet<QString> editedPaths;
   auto collectPath = [&editedPaths, &onlyUnderDir](QString const &path) {
     if (path.isEmpty())
@@ -199,8 +202,8 @@ saveWithMetadata(Merge::MuxConfigPtr const &config,
       collectPath(track.m_tags);
   });
   if (!config->m_chapters.isEmpty()) {
-    auto key = normalizeKey(config->m_chapters);
-    if (extraManagedPaths.contains(key)
+    auto key = metadataPathKey(config->m_chapters);
+    if ((!key.isEmpty() && extraManagedPaths.contains(key))
         || isManagedMetadataPath(config->m_chapters)
         || (!onlyUnderDir.isEmpty() && isPathInsideDir(config->m_chapters, onlyUnderDir)))
       collectPath(config->m_chapters);
@@ -243,8 +246,8 @@ saveWithMetadata(Merge::MuxConfigPtr const &config,
 
   QHash<QString, QString> copies;
   for (auto const &path : pathsToCopy) {
-    auto key = normalizeKey(path);
-    if (copies.contains(key))
+    auto key = metadataPathKey(path);
+    if (key.isEmpty() || copies.contains(key))
       continue;
     auto source = QFile{path};
     auto suffix = QFileInfo{path}.suffix();
@@ -259,9 +262,9 @@ saveWithMetadata(Merge::MuxConfigPtr const &config,
 
   // Rewrite both the row markers and the mux options on the saved snapshot.
   // The live session and its undo history keep their original paths.
-  auto relocate = [&copies, &normalizeKey](QString &path) {
-    auto key = normalizeKey(path);
-    if (copies.contains(key))
+  auto relocate = [&copies](QString &path) {
+    auto key = metadataPathKey(path);
+    if (!key.isEmpty() && copies.contains(key))
       path = copies.value(key);
   };
   auto saved = std::make_shared<Merge::MuxConfig>(*config);
