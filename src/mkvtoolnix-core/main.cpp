@@ -91,7 +91,7 @@ saveProjectSafely(Merge::MuxConfig &config,
                   QString const &path,
                   QStringList const &extraProtected = {}) {
   auto options = config.buildMkvmergeOptions().effectiveOptions(Util::DontEscape);
-  auto inputs  = Merge::collectInputPaths(config, options);
+  auto inputs  = Merge::protectedInputPaths(config, options, Merge::OutputProtectionTarget::ProjectSave);
   inputs << extraProtected;
   if (Merge::isSourcePath(path, inputs)) {
     std::fprintf(stderr, "error: saving %s would overwrite a source file\n", to_utf8(path).c_str());
@@ -323,7 +323,7 @@ main(int argc,
         toRemove << file;
       }
 
-      auto preRemovalInputs = Merge::collectInputPaths(*config, config->buildMkvmergeOptions().effectiveOptions(Util::DontEscape));
+      auto preRemovalInputs = Merge::protectedInputPaths(*config, config->buildMkvmergeOptions().effectiveOptions(Util::DontEscape), Merge::OutputProtectionTarget::ProjectSave);
       Core::removeFiles(*config, toRemove);
       if (!saveProjectSafely(*config, args[3], preRemovalInputs))
         return 1;

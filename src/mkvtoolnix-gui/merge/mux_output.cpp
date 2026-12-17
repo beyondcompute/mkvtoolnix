@@ -247,7 +247,7 @@ collectOptionInputs(QStringList const &options,
     } else if (trackFileOptions.contains(option)) {
       auto colon = value.indexOf(QLatin1Char{':'});
       if (colon >= 0)
-        paths << value.mid(colon + 1).trimmed();
+        paths << value.mid(colon + 1);
     } else if (segmentOptions.contains(option)) {
       auto references = option == Q("--segment-uid") ? value.split(QLatin1Char{','}) : QStringList{value};
       for (auto const &reference : references)
@@ -391,7 +391,9 @@ collectInputPaths(MuxConfig const &config,
     inputs << attachment->m_fileName;
   collectSourcePaths(config.m_files, inputs);
   collectOptionInputs(options, inputs);
-  for (auto const &token : collectAdditionalOptionTokens(config)) {
+  auto const additionalTokens = collectAdditionalOptionTokens(config);
+  collectOptionInputs(additionalTokens, inputs);
+  for (auto const &token : additionalTokens) {
     if (!token.isEmpty() && !token.startsWith(QLatin1Char{'-'}) && token != Q("(") && token != Q(")") && token != Q("+") && token != Q("=")) {
       inputs << token;
       auto stripped = token;
@@ -409,6 +411,14 @@ collectInputPaths(MuxConfig const &config,
   }
   inputs.removeDuplicates();
   return inputs;
+}
+
+QStringList
+protectedInputPaths(MuxConfig const &config,
+                    QStringList const &options,
+                    OutputProtectionTarget target,
+                    QString const &workingDirectory) {
+  return collectInputPaths(config, options, target == OutputProtectionTarget::MediaOrAsset, workingDirectory);
 }
 
 QVariantList
@@ -551,7 +561,7 @@ MuxOutput::checkExistingDestinations(MuxConfig const &config,
     approvals.insert(approval.value(Q("path")).toString(), approval.value(Q("identity")));
   }
 
-  auto inputs = collectInputPaths(config, options, true, workingDirectory);
+  auto inputs = protectedInputPaths(config, options, OutputProtectionTarget::MediaOrAsset, workingDirectory);
   for (auto const &existing : existingMuxOutputs(config)) {
     QFileInfo info{existing};
     auto present = info.exists() || info.isSymLink();
@@ -583,7 +593,7 @@ MuxOutput::prepare(MuxConfig const &config,
       || !m_parent.exists())
     return QY("The destination must name a file in an existing directory: %1").arg(config.m_destination);
 
-  m_inputs = collectInputPaths(config, options, true, workingDirectory);
+  m_inputs = protectedInputPaths(config, options, OutputProtectionTarget::MediaOrAsset, workingDirectory);
 
   if (isSourcePath(resolved.path, m_inputs))
     return QY("The destination would overwrite a source file: %1").arg(config.m_destination);

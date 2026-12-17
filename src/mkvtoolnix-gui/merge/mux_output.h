@@ -38,12 +38,19 @@ struct ResolvedPath {
 ResolvedPath resolvePathParts(QString const &rawPath, QString const &baseDir = {});
 QString resolvePathPreservingLeaf(QString const &rawPath, QString const &baseDir = {});
 
+enum class OutputProtectionTarget {
+  ProjectSave,
+  MediaOrAsset,
+};
+
 QStringList activeAdditionalOptionTokens(MuxConfig const &config);
 bool splitOutputMatches(QString const &splitDestination, QString const &candidatePath);
 QStringList existingMuxOutputs(MuxConfig const &config);
 QVariantList identifyMuxOutputs(QStringList const &paths);
-QStringList collectInputPaths(MuxConfig const &config, QStringList const &options = {},
+QStringList collectInputPaths(MuxConfig const &config, QStringList const &options,
                               bool includeProjectFile = false, QString const &workingDirectory = {});
+QStringList protectedInputPaths(MuxConfig const &config, QStringList const &options,
+                                OutputProtectionTarget target, QString const &workingDirectory = {});
 bool isSourcePath(QString const &destination, QStringList const &sources);
 
 }

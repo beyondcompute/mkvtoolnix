@@ -7889,6 +7889,142 @@ scenario "re-enabling embedded chapters warns when imported XML shares EditionUI
          "expected both chapters with preserved timestamps, got #{atoms_diff.inspect}")
 end
 
+scenario "input protection blocks option aliases, symlinks, hardlinks, and spaced paths across save, mux, and extract" do |c, tmp_dir|
+  wav_in = write_wav(File.join(tmp_dir, "audio.wav"), 4_800)
+  srt_in = File.join(tmp_dir, "line.srt")
+  File.write(srt_in, "1\n00:00:00,000 --> 00:00:01,000\nLine one\n\n")
+  src_mkv = File.join(tmp_dir, "src.mkv")
+  out, st = Open3.capture2e(MKVMERGE, "-o", src_mkv, wav_in, srt_in)
+  expect(st.success?, "mkvmerge srt fixture failed: #{out}")
+
+  state = c.result("merge.addFiles", "paths" => [ src_mkv ])
+  sub = state["tracks"].find { |t| t["type"] == "subtitles" }
+  expect(sub, "expected subtitle track in #{src_mkv}")
+
+  tags_xml = "<Tags><Tag><Targets/><Simple><Name>TITLE</Name><String>Keep</String></Simple></Tag></Tags>\n"
+  spaced_tags = File.join(tmp_dir, " leading.xml")
+  File.write(spaced_tags, tags_xml)
+
+  alias_cases = [
+    [ "tags_long",        "--tags",             ->(p) { "0:#{p}" },              tags_xml ],
+    [ "tags_short",       "-t",                 ->(p) { "0:#{p}" },              tags_xml ],
+    [ "tags_eq",          "--tags=0:",          :equals_colon,                   tags_xml ],
+    [ "timestamps_long",  "--timestamps",       ->(p) { "0:#{p}" },              "# timestamp format v2\n0\n" ],
+    [ "timecodes_alias",  "--timecodes",        ->(p) { "0:#{p}" },              "# timestamp format v2\n0\n" ],
+    [ "global_tags",      "--global-tags",      ->(p) { p },                     tags_xml ],
+    [ "chapters",         "--chapters",         ->(p) { p },                     File.binread(File.join(ROOT_DIR, "examples", "example-chapters-2.xml")) ],
+    [ "attach_file",      "--attach-file",      ->(p) { p },                     "ASSET-BYTES" ],
+    [ "attach_once",      "--attach-file-once", ->(p) { p },                     "ASSET-ONCE" ],
+    [ "segmentinfo",      "--segmentinfo",      ->(p) { p },                     "<Info><Title>S</Title></Info>\n" ],
+  ]
+
+  mux_out = File.join(tmp_dir, "ok_out.mkv")
+  alias_cases.each do |name, flag, fmt, content|
+    real_path = File.join(tmp_dir, "#{name}.dat")
+    File.binwrite(real_path, content)
+    sym_path = File.join(tmp_dir, "#{name}_sym.dat")
+    hard_path = File.join(tmp_dir, "#{name}_hard.dat")
+    File.symlink(real_path, sym_path)
+    File.link(real_path, hard_path)
+
+    opt_str =
+      if fmt == :equals_colon
+        "#{flag}'#{real_path}'"
+      else
+        "#{flag} '#{fmt.call(real_path)}'"
+      end
+    c.result("merge.set", "key" => "additional-options", "value" => opt_str)
+
+    [ real_path, sym_path, hard_path ].each do |target|
+      save_err = c.call("merge.save", "path" => target)["error"]
+      expect(save_err && save_err["code"] == -32602, "merge.save did not protect #{name} via #{target}: #{save_err.inspect}")
+
+      c.result("merge.set", "key" => "destination", "value" => target)
+      c.notifications.clear
+      mux_reply = c.call("merge.run", "overwrite" => true)
+      if (mux_err = mux_reply["error"])
+        expect(mux_err["message"].include?("source") || mux_err["message"].include?("overwrite"),
+               "unexpected merge.run protection error for #{name} via #{target}: #{mux_err.inspect}")
+      else
+        fin = c.wait_for_notification("merge.finished")["params"]
+        expect(fin["status"] == "failed",
+               "merge.run did not fail for #{name} via #{target}: #{fin.inspect}")
+        lines = c.notifications.select { |n| n["method"] == "merge.line" }.map { |n| n.dig("params", "text").to_s }
+        expect(lines.any? { |line| line.include?("overwrite a source file") },
+               "missing overwrite a source file line for #{name} via #{target}: #{lines.inspect}")
+      end
+
+      ext_err = c.call("merge.extract", "track" => sub["id"], "path" => target, "overwrite" => true)["error"]
+      expect(ext_err && ext_err["code"] == -32602, "merge.extract did not protect #{name} via #{target}: #{ext_err.inspect}")
+      expect(File.binread(real_path) == content, "#{name} bytes mutated after refused overwrites")
+    end
+
+    c.result("merge.set", "key" => "destination", "value" => mux_out)
+  end
+
+  # Track-level additionalOptions (checked and unchecked) must also be protected.
+  c.result("merge.set", "key" => "additional-options", "value" => "")
+  [ true, false ].each do |mux_this|
+    track_tags = File.join(tmp_dir, "track_extra_#{mux_this}.xml")
+    File.binwrite(track_tags, tags_xml)
+    cfg_path = File.join(tmp_dir, "track_extra_#{mux_this}.mtxcfg")
+    c.result("merge.save", "path" => cfg_path)
+    cfg_json = JSON.parse(File.read(cfg_path))
+    cfg_json["input"]["files"]["0"]["tracks"]["0"]["additionalOptions"] = "--tags 0:#{track_tags}"
+    cfg_json["input"]["files"]["0"]["tracks"]["0"]["muxThis"] = mux_this
+    cfg_json["input"]["files"]["0"]["tracks"]["1"]["muxThis"] = true
+    File.write(cfg_path, JSON.pretty_generate(cfg_json))
+    opened = c.result("merge.open", "path" => cfg_path)
+    opened_sub = opened["tracks"].find { |t| t["type"] == "subtitles" }
+
+    save_err = c.call("merge.save", "path" => track_tags)["error"]
+    expect(save_err && save_err["code"] == -32602, "merge.save did not protect track additionalOptions (muxThis=#{mux_this})")
+
+    c.result("merge.set", "key" => "destination", "value" => track_tags)
+    c.notifications.clear
+    mux_reply = c.call("merge.run", "overwrite" => true)
+    if (mux_err = mux_reply["error"])
+      expect(mux_err["message"].include?("source") || mux_err["message"].include?("overwrite"),
+             "unexpected merge.run error for track additionalOptions (muxThis=#{mux_this}): #{mux_err.inspect}")
+    else
+      fin = c.wait_for_notification("merge.finished")["params"]
+      expect(fin["status"] == "failed",
+             "merge.run did not fail for track additionalOptions (muxThis=#{mux_this}): #{fin.inspect}")
+      lines = c.notifications.select { |n| n["method"] == "merge.line" }.map { |n| n.dig("params", "text").to_s }
+      expect(lines.any? { |line| line.include?("overwrite a source file") },
+             "missing overwrite a source file line for track additionalOptions (muxThis=#{mux_this}): #{lines.inspect}")
+    end
+
+    ext_err = c.call("merge.extract", "track" => opened_sub["id"], "path" => track_tags, "overwrite" => true)["error"]
+    expect(ext_err && ext_err["code"] == -32602, "merge.extract did not protect track additionalOptions (muxThis=#{mux_this})")
+    expect(File.binread(track_tags) == tags_xml, "track_tags mutated for muxThis=#{mux_this}")
+  end
+  c.result("merge.new", "paths" => [ src_mkv ])
+  sub = c.result("merge.state")["tracks"].find { |t| t["type"] == "subtitles" }
+
+  # Track file option values with leading or trailing spaces after ':' must not be trimmed away.
+  trailing_tags = File.join(tmp_dir, "trailing.xml ")
+  File.write(trailing_tags, tags_xml)
+  c.result("merge.set", "key" => "additional-options", "value" => "--tags '0: leading.xml' --tags '0:trailing.xml '")
+  [ spaced_tags, trailing_tags ].each do |target|
+    save_err = c.call("merge.save", "path" => target)["error"]
+    ext_err  = c.call("merge.extract", "track" => sub["id"], "path" => target, "overwrite" => true)["error"]
+    expect(save_err && save_err["code"] == -32602, "merge.save must protect '#{target}': #{save_err.inspect}")
+    expect(ext_err && ext_err["code"] == -32602, "merge.extract must protect '#{target}': #{ext_err.inspect}")
+    expect(File.read(target) == tags_xml, "#{target} content changed")
+  end
+
+  # ProjectSave allows re-saving onto the active .mtxcfg, while MediaOrAsset (extract) refuses overwriting it.
+  c.result("merge.set", "key" => "additional-options", "value" => "")
+  proj = File.join(tmp_dir, "active_project.mtxcfg")
+  c.result("merge.save", "path" => proj)
+  c.result("merge.save", "path" => proj)
+  proj_bytes = File.binread(proj)
+  ext_proj_err = c.call("merge.extract", "track" => sub["id"], "path" => proj, "overwrite" => true)["error"]
+  expect(ext_proj_err && ext_proj_err["code"] == -32602, "merge.extract must refuse overwriting active project file: #{ext_proj_err.inspect}")
+  expect(File.binread(proj) == proj_bytes, "active project bytes mutated on refused extract")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

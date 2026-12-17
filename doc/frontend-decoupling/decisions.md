@@ -356,3 +356,11 @@ synchronous:
 Adopt Tokio only if an in-process network or multi-client server requires it;
 even then, keep `mkvtui`'s state machine synchronous and avoid
 `crossterm::event::EventStream` across `$EDITOR` handoffs.
+
+## Unified input protection across save, mux, and extract
+
+Every path-writing operation (`merge.save`, `merge.run`, `merge.extract`, and the CLI `save` helper) resolves protected inputs through [`Merge::protectedInputPaths`](../../src/mkvtoolnix-gui/merge/mux_output.h) using the expanded `buildMkvmergeOptions().effectiveOptions(Util::DontEscape)` list:
+
+- **`OutputProtectionTarget::MediaOrAsset`** (mux destinations and extracted tracks/attachments/chapters) protects all media sources, metadata files, option-referenced files, and the active `.mtxcfg` project file (`m_configFileName`).
+- **`OutputProtectionTarget::ProjectSave`** (`merge.save`) protects all media sources, metadata files, and option-referenced files while permitting saving onto `m_configFileName` itself.
+- `collectOptionInputs` preserves whitespace after the first `:` on `TID:path` options (`-t`, `--tags`, `--timestamps`, `--timecodes`) instead of trimming leading/trailing filename spaces, and `isSourcePath` matches symlinks and hardlinks via `boost::filesystem::equivalent`.

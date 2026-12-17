@@ -1383,7 +1383,7 @@ Server::dispatch(Rpc::Request const &request) {
     auto const &path = resolved.path;
 
     auto options = m_session.config->buildMkvmergeOptions().effectiveOptions(Util::DontEscape);
-    auto inputs  = Merge::collectInputPaths(*m_session.config, options);
+    auto inputs  = Merge::protectedInputPaths(*m_session.config, options, Merge::OutputProtectionTarget::ProjectSave);
     if (Merge::isSourcePath(path, inputs))
       return DispatchResult::error(RpcError::InvalidParams, Q("saving %1 would overwrite a source file").arg(path));
 
@@ -2914,7 +2914,8 @@ Server::dispatch(Rpc::Request const &request) {
     if (resolved.fileName.isEmpty() || destInfo.isDir())
       return DispatchResult::error(RpcError::InvalidParams, Q("the destination is a directory: %1").arg(resolved.path));
 
-    auto protectedPaths = Merge::collectInputPaths(*m_session.config, {}, true);
+    auto options        = m_session.config->buildMkvmergeOptions().effectiveOptions(Util::DontEscape);
+    auto protectedPaths = Merge::protectedInputPaths(*m_session.config, options, Merge::OutputProtectionTarget::MediaOrAsset);
     protectedPaths << track->m_file->m_fileName;
     for (auto const &part : track->m_file->m_additionalParts)
       protectedPaths << part->m_fileName;
