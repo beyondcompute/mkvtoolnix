@@ -364,3 +364,7 @@ Every path-writing operation (`merge.save`, `merge.run`, `merge.extract`, and th
 - **`OutputProtectionTarget::MediaOrAsset`** (mux destinations and extracted tracks/attachments/chapters) protects all media sources, metadata files, option-referenced files, and the active `.mtxcfg` project file (`m_configFileName`).
 - **`OutputProtectionTarget::ProjectSave`** (`merge.save`) protects all media sources, metadata files, and option-referenced files while permitting saving onto `m_configFileName` itself.
 - `collectOptionInputs` preserves whitespace after the first `:` on `TID:path` options (`-t`, `--tags`, `--timestamps`, `--timecodes`) instead of trimming leading/trailing filename spaces, and `isSourcePath` matches symlinks and hardlinks via `boost::filesystem::equivalent`.
+
+## Matroska track-binding verification and explicit `TrackSelector`
+
+Every use of a previously identified Matroska track — `merge.verifyTrack`, `merge.run` upfront and pre-publish on in-flight file changes, queued execution in `runMux`, `merge.installEncodedTrack`, and `merge.extract` — verifies that the physical container entry at `track_id` still matches the expected `TrackType`, `CodecID`, and `TrackUID` via [`verifyMatroskaTrackBinding`](../../src/mkvtoolnix-core/track_binding.h). `mkvtui` invokes `merge.verifyTrack` before both `encode.source` and `encode.run` (treating `-32601` gracefully for older cores), while [`TrackSelector`](../../encode-protocol/src/lib.rs) replaces positional parameter precedence with an explicit enum matched exhaustively in `mtx-encode`.

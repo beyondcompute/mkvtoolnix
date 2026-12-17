@@ -17,6 +17,7 @@
 #include "mkvtoolnix-core/file_extent.h"
 #include "mkvtoolnix-core/mux_runner.h"
 #include "mkvtoolnix-core/tab_policy.h"
+#include "mkvtoolnix-core/track_binding.h"
 #include "mkvtoolnix-gui/merge/mux_output.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/util/command_line_options.h"
@@ -200,6 +201,37 @@ runMux(Merge::MuxConfig const &config,
 
   if (auto error = Merge::MuxOutput::checkExistingDestinations(config, options, overwrite, approvedFiles, workingDirectory); !error.isEmpty()) {
     report(error, false);
+    return outcome;
+  }
+
+  struct MatroskaSourceExtent {
+    QString path;
+    FileExtent extent;
+  };
+  QList<MatroskaSourceExtent> matroskaExtents;
+  {
+    QSet<QString> seenPaths;
+    auto collectMatroska = [&](Merge::SourceFile const &file) {
+      if (file.m_type != mtx::file_type_e::matroska)
+        return;
+      auto const hasActiveRegular = std::any_of(file.m_tracks.cbegin(), file.m_tracks.cend(),
+                                                [](auto const &track) { return track->isRegular() && track->m_muxThis; });
+      if (!hasActiveRegular)
+        return;
+      auto const resolved = Merge::resolvePathPreservingLeaf(file.m_fileName, workingDirectory);
+      if (!seenPaths.contains(resolved)) {
+        seenPaths.insert(resolved);
+        matroskaExtents << MatroskaSourceExtent{resolved, measureExtent(resolved)};
+      }
+    };
+    for (auto const &file : config.m_files) {
+      collectMatroska(*file);
+      for (auto const &appended : file->m_appendedFiles)
+        collectMatroska(*appended);
+    }
+  }
+  if (QString bindingError; !verifyMatroskaConfigBindings(config, workingDirectory, bindingError)) {
+    report(bindingError, false);
     return outcome;
   }
 
@@ -400,6 +432,24 @@ runMux(Merge::MuxConfig const &config,
       if ((current.onDisk != original.onDisk) || (current.allocated != original.allocated)
           || (current.modified != original.modified) || (current.declared != original.declared)) {
         report(QY("Input file '%1' changed during recovery. Wait for it to finish or use a stable copy.").arg(input.path), false);
+        return outcome;
+      }
+    }
+
+    auto matroskaChanged = false;
+    for (auto const &snapshot : matroskaExtents) {
+      auto current = measureExtent(snapshot.path);
+      if ((current.onDisk != snapshot.extent.onDisk)
+          || (current.allocated != snapshot.extent.allocated)
+          || (current.modified != snapshot.extent.modified)
+          || (current.declared != snapshot.extent.declared)) {
+        matroskaChanged = true;
+        break;
+      }
+    }
+    if (matroskaChanged) {
+      if (QString bindingError; !verifyMatroskaConfigBindings(config, workingDirectory, bindingError)) {
+        report(bindingError, false);
         return outcome;
       }
     }

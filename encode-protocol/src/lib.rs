@@ -42,6 +42,33 @@ pub mod note {
 // Requests
 // ---------------------------------------------------------------------------
 
+/// Explicit stream-selection target for `encode.source` and `encode.run`.
+///
+/// Precedence mirrors the protocol contract: `streamIdentity` (when present)
+/// resolves by container-native stream/PID without fallback; otherwise
+/// `audioIndex` selects the 0-based audio ordinal in ffmpeg's stream list;
+/// otherwise `track` selects a global ffmpeg stream index for legacy callers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrackSelector<'a> {
+    StreamIdentity(&'a StreamIdentity),
+    AudioIndex(u64),
+    TrackIndex(u64),
+}
+
+impl<'a> TrackSelector<'a> {
+    pub fn from_parts(
+        track: u64,
+        audio_index: Option<u64>,
+        stream_identity: Option<&'a StreamIdentity>,
+    ) -> Self {
+        match (stream_identity, audio_index) {
+            (Some(identity), _) => Self::StreamIdentity(identity),
+            (None, Some(index)) => Self::AudioIndex(index),
+            (None, None) => Self::TrackIndex(track),
+        }
+    }
+}
+
 /// Container-native identity for disambiguating tracks when `mkvmerge` and
 /// `ffmpeg` order or filter streams differently (for example MPEG-PS / VOB or
 /// MPEG-TS transport streams).
@@ -99,6 +126,12 @@ pub struct SourceOf {
     pub stream_identity: Option<StreamIdentity>,
 }
 
+impl SourceOf {
+    pub fn selector(&self) -> TrackSelector<'_> {
+        TrackSelector::from_parts(self.track, self.audio_index, self.stream_identity.as_ref())
+    }
+}
+
 /// `encode.run`: start one.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Run {
@@ -145,6 +178,12 @@ pub struct Run {
         skip_serializing_if = "Option::is_none"
     )]
     pub duration_ms: Option<u64>,
+}
+
+impl Run {
+    pub fn selector(&self) -> TrackSelector<'_> {
+        TrackSelector::from_parts(self.track, self.audio_index, self.stream_identity.as_ref())
+    }
 }
 
 /// The requests that carry nothing: `core.hello`, `core.shutdown`,

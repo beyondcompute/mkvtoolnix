@@ -24,6 +24,7 @@
 #include "common/qt.h"
 #include "mkvtoolnix-core/attachments.h"
 #include "mkvtoolnix-core/subtitle_extractor.h"
+#include "mkvtoolnix-core/track_binding.h"
 #include "mkvtoolnix-gui/merge/mux_output.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/merge/track.h"
@@ -347,74 +348,13 @@ verifyMatroskaSubtitleTrack(QString const &fileName,
                             uint64_t expectedUid,
                             QString const &expectedExtension,
                             QString &error) {
-  if (trackId < 0) {
-    error = Q("Invalid subtitle track ID %1.").arg(trackId);
-    return false;
-  }
-
-  try {
-    auto analyzer = std::make_shared<kax_analyzer_c>(to_utf8(fileName));
-    auto ok = analyzer->set_parse_mode(kax_analyzer_c::parse_mode_fast)
-                .set_open_mode(libebml::MODE_READ)
-                .set_throw_on_error(true)
-                .process();
-    if (!ok) {
-      error = Q("%1 could not be read").arg(fileName);
-      return false;
-    }
-
-    auto element = analyzer->read_all(EBML_INFO(libmatroska::KaxTracks));
-    auto tracks  = dynamic_cast<libmatroska::KaxTracks *>(element.get());
-    if (!tracks) {
-      error = Q("Track ID %1 no longer exists in %2; reopen the file to refresh its tracks.").arg(trackId).arg(fileName);
-      return false;
-    }
-
-    int64_t ordinal = -1;
-    libmatroska::KaxTrackEntry *matched{};
-    for (auto const &child : *tracks) {
-      auto entry = dynamic_cast<libmatroska::KaxTrackEntry *>(child);
-      if (!entry)
-        continue;
-      if (++ordinal == trackId) {
-        matched = entry;
-        break;
-      }
-    }
-
-    if (!matched) {
-      error = Q("Track ID %1 no longer exists in %2; reopen the file to refresh its tracks.").arg(trackId).arg(fileName);
-      return false;
-    }
-
-    auto const trackType = find_child_value<libmatroska::KaxTrackType>(*matched, 0u);
-    if (trackType != track_subtitle) {
-      error = Q("Track ID %1 in %2 is no longer a subtitle track; reopen the file to refresh its tracks.").arg(trackId).arg(fileName);
-      return false;
-    }
-
-    auto const codecId   = Q(find_child_value<libmatroska::KaxCodecID>(*matched));
-    auto const actualExt = subtitleExtensionFor({}, codecId);
-    if (!actualExt || (!expectedExtension.isEmpty() && (actualExt->compare(expectedExtension, Qt::CaseInsensitive) != 0))) {
-      error = Q("Track ID %1 in %2 no longer matches the expected subtitle codec (%3); reopen the file to refresh its tracks.")
-                .arg(trackId).arg(fileName, expectedExtension.isEmpty() ? codecId : expectedExtension);
-      return false;
-    }
-
-    auto const actualUid = find_child_value<libmatroska::KaxTrackUID>(*matched, uint64_t{0});
-    if ((expectedUid != 0) && (actualUid != 0) && (actualUid != expectedUid)) {
-      error = Q("Track ID %1 in %2 changed (track UID mismatch); reopen the file to refresh its tracks.").arg(trackId).arg(fileName);
-      return false;
-    }
-
-    return true;
-  } catch (std::exception const &ex) {
-    error = QString::fromUtf8(ex.what());
-    return false;
-  } catch (...) {
-    error = Q("%1 could not be inspected").arg(fileName);
-    return false;
-  }
+  return verifyMatroskaTrackBinding(fileName,
+                                    trackId,
+                                    Merge::TrackType::Subtitles,
+                                    {},
+                                    expectedUid,
+                                    error,
+                                    expectedExtension);
 }
 
 } // namespace

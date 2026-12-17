@@ -172,6 +172,12 @@ pub struct ExtractSubtitle {
 #[derive(Serialize)]
 pub struct AbortExtract {}
 
+/// Verifies a regular Matroska track still matches its saved container binding (`merge.verifyTrack`).
+#[derive(Serialize)]
+pub struct VerifyTrack<'a> {
+    pub track: &'a str,
+}
+
 #[derive(Serialize)]
 pub struct InstallEncodedTrack<'a> {
     pub track: &'a str,
@@ -714,6 +720,7 @@ methods! {
     AddFiles        => "merge.addFiles",     AddedState, decode_added_state;
     AddAttachments    => "merge.addAttachments",    State, decode_state;
     RemoveAttachments => "merge.removeAttachments", State, decode_state;
+    VerifyTrack<'_> => "merge.verifyTrack", Acknowledged;
     InstallEncodedTrack<'_> => "merge.installEncodedTrack", StateReply<Replacement>;
     NewConfig       => "merge.new",           AddedState, decode_added_state;
     AppendFiles     => "merge.appendFiles",  State, decode_state;

@@ -164,16 +164,11 @@ impl Ffmpeg {
     /// idea how many channels there are cannot offer a default that is not
     /// occasionally terrible.
     ///
-    /// When `stream_identity` is `Some(...)`, resolves by container-native ID
-    /// without fallback; otherwise when `audio_index` is `Some(n)`, resolves the
-    /// `n`-th audio stream in ffmpeg's stream list; when both are `None`, falls
-    /// back to `track` as a global ffmpeg stream index.
+    /// Resolves the target stream for a validated [`encode_protocol::TrackSelector`].
     pub fn resolve_source(
         &self,
         path: &Path,
-        track: u64,
-        audio_index: Option<u64>,
-        stream_identity: Option<&encode_protocol::StreamIdentity>,
+        selector: encode_protocol::TrackSelector<'_>,
     ) -> Result<(Source, u64), String> {
         let output = Command::new(&self.path)
             .args(["-hide_banner", "-i"])
@@ -187,12 +182,7 @@ impl Ffmpeg {
         // in hand -- this used to call `duration_ms`, which ran `-i` again for
         // the same description, on a path the front-end waits on before it can
         // open a box.
-        resolve_source_in(
-            &String::from_utf8_lossy(&output.stderr),
-            track,
-            audio_index,
-            stream_identity,
-        )
+        resolve_source_by(&String::from_utf8_lossy(&output.stderr), selector)
     }
 
     /// Names the audio encoders whose `ffmpeg -encoders` entry cannot declare
@@ -1054,7 +1044,7 @@ fn stream_bps_metadata(text: &str, stream_line: &str) -> Option<u64> {
 /// What `ffmpeg -i` says about one stream of its input, and the input's length.
 #[cfg_attr(not(test), allow(dead_code))]
 fn source_in(text: &str, track: u64) -> Source {
-    resolve_source_in(text, track, None, None)
+    resolve_source_by(text, encode_protocol::TrackSelector::TrackIndex(track))
         .map(|(source, _)| source)
         .unwrap_or_default()
 }
@@ -1081,28 +1071,32 @@ fn mpeg_ps_expected_stream_id(stream_id: u64, sub_stream_id: Option<u64>) -> Res
     }
 }
 
-/// Resolves the target stream from `ffmpeg -i` output.
-///
-/// Precedence:
-/// 1. When `stream_identity` is `Some(...)`, matches the unique audio stream
-///    carrying that container-native ID, refusing missing or ambiguous matches
-///    without falling back to ordinal indexing.
-/// 2. When `stream_identity` is `None` and `audio_index` is `Some(n)`, selects
-///    the `n`-th audio stream in ffmpeg's stream list.
-/// 3. When both are `None`, falls back to `track` as a global ffmpeg stream
-///    index for legacy callers.
+#[cfg(test)]
 pub fn resolve_source_in(
     text: &str,
     track: u64,
     audio_index: Option<u64>,
     stream_identity: Option<&encode_protocol::StreamIdentity>,
 ) -> Result<(Source, u64), String> {
+    resolve_source_by(
+        text,
+        encode_protocol::TrackSelector::from_parts(track, audio_index, stream_identity),
+    )
+}
+
+/// Resolves the target stream from `ffmpeg -i` output using an explicit [`encode_protocol::TrackSelector`].
+pub fn resolve_source_by(
+    text: &str,
+    selector: encode_protocol::TrackSelector<'_>,
+) -> Result<(Source, u64), String> {
+    use encode_protocol::{StreamIdentity, TrackSelector};
+
     let duration_ms = duration_in(text);
     let input_formats = input_format_in(text);
     let input_start_us = input_start_us_in(text);
 
-    let (resolved_track, line) = match stream_identity {
-        Some(encode_protocol::StreamIdentity::MpegPs {
+    let (resolved_track, line) = match selector {
+        TrackSelector::StreamIdentity(StreamIdentity::MpegPs {
             stream_id,
             sub_stream_id,
         }) => {
@@ -1134,7 +1128,7 @@ pub fn resolve_source_in(
                 }
             }
         }
-        Some(encode_protocol::StreamIdentity::MpegTs { stream_id, codec }) => {
+        TrackSelector::StreamIdentity(StreamIdentity::MpegTs { stream_id, codec }) => {
             let streams = streams_in(text);
             if streams.is_empty()
                 && let Some(reason) = stderr_error_reason(text)
@@ -1188,57 +1182,55 @@ pub fn resolve_source_in(
                 }
             }
         }
-        None => match audio_index {
-            Some(target_audio) => {
-                let streams = streams_in(text);
-                let mut audio_count = 0u64;
-                let mut matched = None;
-                for stream in &streams {
-                    if stream.kind.eq_ignore_ascii_case("audio") {
-                        if audio_count == target_audio {
-                            matched = Some(stream);
-                            break;
-                        }
-                        audio_count += 1;
+        TrackSelector::AudioIndex(target_audio) => {
+            let streams = streams_in(text);
+            let mut audio_count = 0u64;
+            let mut matched = None;
+            for stream in &streams {
+                if stream.kind.eq_ignore_ascii_case("audio") {
+                    if audio_count == target_audio {
+                        matched = Some(stream);
+                        break;
                     }
+                    audio_count += 1;
                 }
-                let Some(stream) = matched else {
-                    if streams.is_empty()
-                        && let Some(reason) = stderr_error_reason(text)
-                    {
-                        return Err(reason);
-                    }
-                    return Err(format!(
-                        "audio stream index {target_audio} is out of bounds (file has {audio_count} audio stream(s))"
-                    ));
-                };
-                if !stream.kind.eq_ignore_ascii_case("audio") {
-                    return Err(format!(
-                        "resolved stream {} (audioIndex {target_audio}) is {}, not audio",
-                        stream.global_index, stream.kind
-                    ));
+            }
+            let Some(stream) = matched else {
+                if streams.is_empty()
+                    && let Some(reason) = stderr_error_reason(text)
+                {
+                    return Err(reason);
                 }
-                (stream.global_index, stream.line)
+                return Err(format!(
+                    "audio stream index {target_audio} is out of bounds (file has {audio_count} audio stream(s))"
+                ));
+            };
+            if !stream.kind.eq_ignore_ascii_case("audio") {
+                return Err(format!(
+                    "resolved stream {} (audioIndex {target_audio}) is {}, not audio",
+                    stream.global_index, stream.kind
+                ));
             }
-            None => {
-                let Some(line) = stream_line(text, track) else {
-                    return Ok((
-                        Source {
-                            duration_ms,
-                            output_ts_offset_us: output_ts_offset_us(
-                                input_formats,
-                                input_start_us,
-                                None,
-                                false,
-                            ),
-                            ..Source::default()
-                        },
-                        track,
-                    ));
-                };
-                (track, line)
-            }
-        },
+            (stream.global_index, stream.line)
+        }
+        TrackSelector::TrackIndex(track) => {
+            let Some(line) = stream_line(text, track) else {
+                return Ok((
+                    Source {
+                        duration_ms,
+                        output_ts_offset_us: output_ts_offset_us(
+                            input_formats,
+                            input_start_us,
+                            None,
+                            false,
+                        ),
+                        ..Source::default()
+                    },
+                    track,
+                ));
+            };
+            (track, line)
+        }
     };
 
     let mut found = Source {

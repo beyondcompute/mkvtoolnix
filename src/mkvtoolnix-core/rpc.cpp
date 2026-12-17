@@ -55,6 +55,7 @@
 #include "mkvtoolnix-core/rpc.h"
 #include "mkvtoolnix-core/subtitle_extractor.h"
 #include "mkvtoolnix-core/tab_policy.h"
+#include "mkvtoolnix-core/track_binding.h"
 #include "mkvtoolnix-core/tags.h"
 #include "mkvtoolnix-core/track_mover.h"
 #include "mkvtoolnix-core/track_props.h"
@@ -1758,11 +1759,23 @@ Server::dispatch(Rpc::Request const &request) {
     // Replacing a truncated or sparse file turns an unfinished source into a
     // shorter valid audio file that passes mux-time completeness checks.
     // Wait for the download; missing sources are still handled when reading tags/identifying.
-    if (auto extent = measureExtent(original->m_file->m_fileName); extent.isIncomplete())
+    auto const extent = measureExtent(original->m_file->m_fileName);
+    if (extent.isIncomplete())
       return DispatchResult::error(RpcError::InvalidParams,
                                    describeIncompleteInput(original->m_file->m_fileName, extent)
                                      + Q(" ")
                                      + QY("Wait for the download to finish before re-encoding in place."));
+
+    if (extent.exists && (original->m_file->m_type == mtx::file_type_e::matroska)) {
+      QString bindingError;
+      if (!verifyMatroskaTrackBinding(original->m_file->m_fileName,
+                                      original->m_id,
+                                      original->m_type,
+                                      original->m_properties.value(Q("codec_id")).toString(),
+                                      original->m_properties.value(Q("uid")).toULongLong(),
+                                      bindingError))
+        return DispatchResult::error(RpcError::InvalidParams, bindingError);
+    }
 
     if (containsSource(config.m_files, mtx::fs::to_path(command->path)))
       return DispatchResult::error(RpcError::InvalidParams, Q("the encoded file is already open in the project"));
@@ -2770,6 +2783,10 @@ Server::dispatch(Rpc::Request const &request) {
     if (!allowIncomplete && !inputCheck.incompleteMessage.isEmpty())
       return DispatchResult::error(RpcError::IncompleteInput, inputCheck.incompleteMessage);
 
+    QString bindingError;
+    if (!verifyMatroskaConfigBindings(*m_session.config, {}, bindingError))
+      return DispatchResult::error(RpcError::InvalidParams, bindingError);
+
     // Started rather than performed. A mux is minutes; a reply that took
     // minutes would stall every other request behind it, since the dispatch
     // loop reads one message at a time -- and a front-end that could not ask
@@ -3099,6 +3116,28 @@ Server::dispatch(Rpc::Request const &request) {
       result[Q("error")] = structureError;
     else if (readinessError)
       result[Q("error")] = *readinessError;
+    return DispatchResult::ok(result);
+  }
+
+  if (auto const *command = std::get_if<Rpc::VerifyTrack>(&request)) {
+    auto track = m_session.track(command->track);
+    if (!track)
+      return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(command->track));
+    if (!track->isRegular() || !track->m_file)
+      return DispatchResult::error(RpcError::InvalidParams, Q("track %1 is not a regular container stream").arg(command->track));
+
+    if (track->m_file->m_type == mtx::file_type_e::matroska) {
+      QString bindingError;
+      if (!verifyMatroskaTrackBinding(track->m_file->m_fileName,
+                                      track->m_id,
+                                      track->m_type,
+                                      track->m_properties.value(Q("codec_id")).toString(),
+                                      track->m_properties.value(Q("uid")).toULongLong(),
+                                      bindingError))
+        return DispatchResult::error(RpcError::InvalidParams, bindingError);
+    }
+
+    result[Q("ok")] = true;
     return DispatchResult::ok(result);
   }
 

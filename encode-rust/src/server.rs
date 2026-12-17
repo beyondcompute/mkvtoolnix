@@ -420,9 +420,7 @@ fn dispatch_with_gate(
             let (about, _) = audio_source(
                 &found,
                 std::path::Path::new(&asked.source),
-                asked.track,
-                asked.audio_index,
-                asked.stream_identity.as_ref(),
+                asked.selector(),
             )?;
 
             answered(wire::About {
@@ -476,9 +474,7 @@ fn start(
     let (about, resolved_track) = audio_source(
         &found,
         std::path::Path::new(source),
-        asked.track,
-        asked.audio_index,
-        asked.stream_identity.as_ref(),
+        asked.selector(),
     )?;
 
     let codec = asked.codec.clone();
@@ -773,12 +769,10 @@ fn failed(why: String) -> wire::Finished {
 fn audio_source(
     found: &Ffmpeg,
     path: &std::path::Path,
-    track: u64,
-    audio_index: Option<u64>,
-    stream_identity: Option<&wire::StreamIdentity>,
+    selector: wire::TrackSelector<'_>,
 ) -> Result<(ffmpeg::Source, u64), (i64, String)> {
     let (about, resolved_track) = found
-        .resolve_source(path, track, audio_index, stream_identity)
+        .resolve_source(path, selector)
         .map_err(|message| (-32602, message))?;
     let checked = checked_audio(about, resolved_track)?;
     Ok((checked, resolved_track))

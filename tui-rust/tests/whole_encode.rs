@@ -1264,3 +1264,98 @@ fn mpeg_ts_encodes_requested_track_by_pid_when_mkvmerge_drops_earlier_audio() {
         "MPEG-TS re-encode encoded wrong PID! e880={e880} e440={e440}"
     );
 }
+
+#[test]
+fn matroska_swap_refuses_before_probe_and_before_encode() {
+    let scratch = scratch();
+    let two_tones = scratch.path().join("two_tones.mkv");
+    let swapped = scratch.path().join("swapped.mkv");
+
+    if !run_ffmpeg(
+        &[
+            "-f", "lavfi", "-i", "sine=f=440:r=48000:d=1",
+            "-f", "lavfi", "-i", "sine=f=880:r=48000:d=1",
+            "-map", "0:a:0", "-map", "1:a:0",
+            "-c:a", "flac",
+        ],
+        &two_tones,
+        "ffmpeg could not create two_tones.mkv",
+    ) {
+        return;
+    }
+    if !run_ffmpeg(
+        &[
+            "-f", "lavfi", "-i", "sine=f=880:r=48000:d=1",
+            "-f", "lavfi", "-i", "sine=f=440:r=48000:d=1",
+            "-map", "0:a:0", "-map", "1:a:0",
+            "-c:a", "flac",
+        ],
+        &swapped,
+        "ffmpeg could not create swapped.mkv",
+    ) {
+        return;
+    }
+
+    let orig_bytes = std::fs::read(&two_tones).expect("read original two_tones.mkv");
+    let swapped_bytes = std::fs::read(&swapped).expect("read swapped.mkv");
+
+    let Some(mut harness) = Harness::start_with_source(scratch.path(), &two_tones) else {
+        return;
+    };
+
+    let t0_id = harness.onto_audio(0);
+
+    // 1. Swap file on disk BEFORE Action::Encode (before probing): must refuse before mtx-encode runs.
+    std::fs::write(&two_tones, &swapped_bytes).expect("swap two_tones.mkv before probe");
+    harness.act(Action::Encode);
+    assert!(
+        harness.app.encoding().is_none(),
+        "swapped Matroska file must not open encode dialog"
+    );
+    let msg = harness.app.message().unwrap_or_default();
+    assert!(
+        msg.contains("UID mismatch") || msg.contains("reopen"),
+        "expected binding mismatch alert before probe, got {msg:?}"
+    );
+
+    // 2. Restore original file, open encode dialog (probing 440 Hz), then swap BEFORE confirming encode.
+    std::fs::write(&two_tones, &orig_bytes).expect("restore two_tones.mkv before dialog");
+    harness.onto_audio(0);
+    harness.act(Action::Encode);
+    assert!(
+        harness.app.encoding().is_some(),
+        "expected encode dialog to open on matching Matroska file: {:?}",
+        harness.app.message()
+    );
+
+    std::fs::write(&two_tones, &swapped_bytes).expect("swap two_tones.mkv before encode confirm");
+    harness.key(crossterm::event::KeyCode::Enter);
+    assert!(
+        harness.app.pending_encode().is_none(),
+        "swapped Matroska file must not start mtx-encode"
+    );
+    let confirm_msg = harness.app.message().unwrap_or_default();
+    assert!(
+        confirm_msg.contains("UID mismatch") || confirm_msg.contains("reopen"),
+        "expected binding mismatch alert before encode, got {confirm_msg:?}"
+    );
+
+    // 3. Restore original file and complete re-encode of t0: decoded PCM must carry 440 Hz, never 880 Hz.
+    std::fs::write(&two_tones, &orig_bytes).expect("restore two_tones.mkv for final encode");
+    harness.onto_audio(0);
+    let rep_id = harness.encode_focused_audio(&t0_id);
+    let rep_file = harness
+        .track(&rep_id)
+        .file
+        .as_deref()
+        .and_then(|fid| harness.app.state.files.iter().find(|f| f.id == fid))
+        .map(|f| std::path::PathBuf::from(&f.file_name))
+        .expect("replacement audio path");
+    let (ch, pcm) = decode_audio_stream_pcm(&rep_file, "0:a:0");
+    let e440 = tone_energy(&pcm, ch, 48_000.0, 440.0);
+    let e880 = tone_energy(&pcm, ch, 48_000.0, 880.0);
+    assert!(
+        e440 > e880 * 10.0,
+        "expected 440 Hz dominant tone on t0 encode, got e440={e440} e880={e880}"
+    );
+}

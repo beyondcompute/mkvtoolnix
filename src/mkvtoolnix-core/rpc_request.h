@@ -18,6 +18,7 @@ struct State {};
 struct Measure {};
 struct BuildOptions {};
 struct Validate {};
+struct VerifyTrack { QString track; };
 struct Abort {};
 struct GlobalSchema {};
 struct TrackSchema {};
@@ -157,7 +158,7 @@ struct Languages { QString query; int limit; };
 struct AddJob { QString description; bool startNow; };
 struct RemoveJob { QUuid uuid; QString uuidText; };
 
-using Request = std::variant<Hello, Shutdown, State, Measure, BuildOptions, Validate, Abort,
+using Request = std::variant<Hello, Shutdown, State, Measure, BuildOptions, Validate, VerifyTrack, Abort,
                              GlobalSchema, TrackSchema, FileTypes, ListJobs, RunPending,
                              New, Open, Save, Run, Extract, ExtractSubtitle, AbortExtract, Identify, AddFiles, InstallEncodedTrack, AppendFiles, UnappendFiles,
                              RemoveFiles, MoveFiles, MoveTracks, CanDrop, ChaptersOf, ViewAttachment,

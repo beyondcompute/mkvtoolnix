@@ -179,6 +179,7 @@ and destination.
 | method | answers |
 |---|---|
 | `merge.addFiles {paths, select?, attachments?}` | identifies and adds (`select` defaults to `true`), validating optional `attachments` and external chapter XML upfront in one undo step; returns state plus optional `notices` |
+| `merge.verifyTrack {track}` | verifies a regular Matroska track still matches its saved container binding (`track_id`, type, codec, UID) on disk; returns `{ok}` |
 | `merge.installEncodedTrack {track, path}` | validates a replacement file that is new to the project, installs it for a standalone audio track (refusing `short`/`sparse` sources), and returns `{track, state}` with the replacement’s ID |
 | `merge.appendFiles {paths?, files?, target, continues?}` | appends rather than muxing beside |
 | `merge.unappendFiles {files}` | an appended file becomes one of its own |

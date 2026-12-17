@@ -8098,6 +8098,103 @@ scenario "properties.uid serializes 64-bit unsigned TrackUID and FileUID as exac
          ".mtxcfg serialization should keep integer UIDs unchanged: #{[resaved_u0, resaved_u1].inspect}")
 end
 
+scenario "Matroska track-binding verification refuses swapped tracks across verifyTrack, mux, queue, and installEncodedTrack" do |c, tmp_dir|
+  sine_wav = lambda do |path, freq_hz, rate: 48_000, frames: 9_600|
+    pcm = (0...frames).map do |i|
+      sample = (Math.sin(2.0 * Math::PI * freq_hz * i / rate) * 16_000).round
+      [sample, sample]
+    end.flatten.pack("s<*")
+    write_wav(path, pcm, channels: 2, rate: rate)
+  end
+  tone_energy = lambda do |pcm_bytes, freq_hz, rate: 48_000|
+    samples = pcm_bytes[44..].to_s.unpack("s<*")
+    frames = samples.length / 2
+    omega = 2.0 * Math::PI * freq_hz / rate
+    cos_sum = 0.0
+    sin_sum = 0.0
+    frames.times do |i|
+      mono = (samples[2 * i] + samples[2 * i + 1]) * 0.5
+      cos_sum += mono * Math.cos(omega * i)
+      sin_sum += mono * Math.sin(omega * i)
+    end
+    Math.hypot(cos_sum, sin_sum)
+  end
+
+  wav_440 = sine_wav.call(File.join(tmp_dir, "tone440.wav"), 440.0)
+  wav_880 = sine_wav.call(File.join(tmp_dir, "tone880.wav"), 880.0)
+
+  src_mkv     = File.join(tmp_dir, "two_tones.mkv")
+  orig_backup = File.join(tmp_dir, "orig_backup.mkv")
+  swapped_mkv = File.join(tmp_dir, "swapped_tones.mkv")
+  rep_mka     = File.join(tmp_dir, "replacement_440.mka")
+
+  expect(system(MKVMERGE, "-q", "-o", src_mkv, wav_440, wav_880), "build two_tones.mkv")
+  expect(system(MKVMERGE, "-q", "-o", swapped_mkv, wav_880, wav_440), "build swapped_tones.mkv")
+  expect(system(MKVMERGE, "-q", "-o", rep_mka, wav_440), "build replacement_440.mka")
+  File.binwrite(orig_backup, File.binread(src_mkv))
+
+  # Non-Matroska verifyTrack succeeds; missing and non-regular tracks are refused.
+  c.result("merge.new", "paths" => [ wav_440 ])
+  wav_audio = c.result("merge.state")["tracks"].find { |t| t["type"] == "audio" }
+  expect(c.result("merge.verifyTrack", "track" => wav_audio["id"])["ok"] == true,
+         "expected merge.verifyTrack to return ok on non-Matroska file")
+  expect(c.call("merge.verifyTrack", "track" => "no-such")["error"]["code"] == -32001,
+         "expected UnknownObject for missing track")
+
+  # Open two_tones.mkv and select only track 0 (440 Hz).
+  state = c.result("merge.new", "paths" => [ src_mkv ])
+  audios = state["tracks"].select { |t| t["type"] == "audio" }
+  expect(audios.size == 2, "expected 2 audio tracks in #{src_mkv}")
+  t0 = audios[0]
+  t1 = audios[1]
+  c.result("merge.setCopy", "track" => t1["id"], "copy" => false)
+  expect(c.result("merge.verifyTrack", "track" => t0["id"])["ok"] == true,
+         "expected matching track binding before swap")
+
+  queued_out = File.join(tmp_dir, "queued_after_swap.mka")
+  c.result("merge.set", "key" => "destination", "value" => queued_out)
+  job = c.result("jobs.add", "description" => "Queued before swap", "startNow" => true)
+
+  # Swap physical container on disk (same track layout, swapped audio & distinct UIDs).
+  File.binwrite(src_mkv, File.binread(swapped_mkv))
+
+  v_err = c.call("merge.verifyTrack", "track" => t0["id"])["error"]
+  expect(v_err && v_err["code"] == -32602 && v_err["message"].include?("UID mismatch"),
+         "expected verifyTrack UID mismatch after swap, got #{v_err.inspect}")
+
+  fg_out = File.join(tmp_dir, "fg_after_swap.mka")
+  c.result("merge.set", "key" => "destination", "value" => fg_out)
+  run_err = c.call("merge.run")["error"]
+  expect(run_err && run_err["code"] == -32602 && run_err["message"].include?("UID mismatch"),
+         "expected merge.run UID mismatch after swap, got #{run_err.inspect}")
+  expect(!File.exist?(fg_out), "swapped foreground mux should not write #{fg_out}")
+
+  c.result("jobs.runPending")
+  ran_job = c.result("jobs.list")["jobs"].find { |j| j["uuid"] == job["uuid"] }
+  expect(ran_job["status"] == "failed", "expected queued job to fail after container swap: #{ran_job.inspect}")
+  expect(!File.exist?(queued_out), "swapped queued mux should not write #{queued_out}")
+
+  inst_err = c.call("merge.installEncodedTrack", "track" => t0["id"], "path" => rep_mka)["error"]
+  expect(inst_err && inst_err["code"] == -32602 && inst_err["message"].include?("UID mismatch"),
+         "expected installEncodedTrack refusal after swap, got #{inst_err.inspect}")
+
+  # Restore matching source -> verifyTrack passes and mux preserves the 440 Hz tone.
+  File.binwrite(src_mkv, File.binread(orig_backup))
+  expect(c.result("merge.verifyTrack", "track" => t0["id"])["ok"] == true,
+         "expected verifyTrack to pass after restoring original file")
+  ok_out = File.join(tmp_dir, "ok_440.mka")
+  c.result("merge.set", "key" => "destination", "value" => ok_out)
+  c.result("merge.run")
+  fin = c.wait_for_notification("merge.finished")["params"]
+  expect(fin["status"] == "ok", "expected matching mux to succeed: #{fin.inspect}")
+
+  extracted_wav = File.join(tmp_dir, "extracted_ok.wav")
+  expect(system(MKVEXTRACT, "-q", ok_out, "tracks", "0:#{extracted_wav}"), "mkvextract muxed track failed")
+  e440 = tone_energy.call(File.binread(extracted_wav), 440.0)
+  e880 = tone_energy.call(File.binread(extracted_wav), 880.0)
+  expect(e440 > e880 * 10.0, "expected 440 Hz dominant tone in #{ok_out}, got e440=#{e440} e880=#{e880}")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

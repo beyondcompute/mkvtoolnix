@@ -53,6 +53,18 @@ fn cleanup_draft(path: &Path) {
     }
 }
 
+/// Checks physical container identity via `merge.verifyTrack` before sending a
+/// track to `mtx-encode`. Older cores lacking `merge.verifyTrack` (`-32601`) are
+/// allowed through for backward compatibility.
+fn verify_track_binding(client: &mut Client, track: &str) -> Result<Option<String>, CallError> {
+    match client.ask(wire::VerifyTrack { track }) {
+        Ok(_) => Ok(None),
+        Err(CallError::Rpc(ref err)) if err.code == -32601 => Ok(None),
+        Err(CallError::Rpc(err)) => Ok(Some(err.message)),
+        Err(error) => Err(error),
+    }
+}
+
 /// Sends one `Request` to the core or encoder sidecar and adopts the resulting state.
 pub fn apply(
     client: &mut Client,
@@ -201,34 +213,43 @@ pub fn apply(
                             ));
                             Ok(None)
                         } else {
-                            let output = job.output.clone();
-                            let in_fallback_dir = job.in_fallback_dir;
-                            encoder
-                                .ask(wire::Encode {
-                                    source: job.source,
-                                    track: job.track,
-                                    audio_index: job.audio_index,
-                                    stream_identity: job.stream_identity,
-                                    output: job.output,
-                                    codec,
-                                    bitrate,
-                                    duration_ms: None,
-                                })
-                                .map(|_| {
-                                    application.start_encode(
-                                        track.clone(),
-                                        output,
-                                        in_fallback_dir,
-                                    );
-                                    None
-                                })
-                                .inspect_err(|error| {
-                                    application.finish_encode();
-                                    note = Some(app::Notice::Alert(format!(
-                                        "the encoder refused: {}",
-                                        error.user_message()
-                                    )));
-                                })
+                            match verify_track_binding(client, &track) {
+                                Err(error) => Err(error),
+                                Ok(Some(problem)) => {
+                                    note = Some(app::Notice::Alert(problem));
+                                    Ok(None)
+                                }
+                                Ok(None) => {
+                                    let output = job.output.clone();
+                                    let in_fallback_dir = job.in_fallback_dir;
+                                    encoder
+                                        .ask(wire::Encode {
+                                            source: job.source,
+                                            track: job.track,
+                                            audio_index: job.audio_index,
+                                            stream_identity: job.stream_identity,
+                                            output: job.output,
+                                            codec,
+                                            bitrate,
+                                            duration_ms: None,
+                                        })
+                                        .map(|_| {
+                                            application.start_encode(
+                                                track.clone(),
+                                                output,
+                                                in_fallback_dir,
+                                            );
+                                            None
+                                        })
+                                        .inspect_err(|error| {
+                                            application.finish_encode();
+                                            note = Some(app::Notice::Alert(format!(
+                                                "the encoder refused: {}",
+                                                error.user_message()
+                                            )));
+                                        })
+                                }
+                            }
                         }
                     }
                 }
@@ -295,31 +316,38 @@ pub fn apply(
                     ));
                     Ok(None)
                 }
-                Ok(source_info) => match encoder.ask(wire::Source {
-                    source: source_info.source,
-                    track: source_info.track,
-                    audio_index: source_info.audio_index,
-                    stream_identity: source_info.stream_identity,
-                }) {
-                    Ok(about) => {
-                        let known = application.state.tracks.iter().find(|t| t.id == track);
-                        application.open_encode(app::Source {
-                            channels: about
-                                .channels
-                                .or_else(|| known.and_then(|t| t.known_audio_channels())),
-                            bitrate_bps: about
-                                .bitrate
-                                .or_else(|| known.and_then(|t| t.known_bitrate_bps())),
-                        });
+                Ok(source_info) => match verify_track_binding(client, &track) {
+                    Err(error) => Err(error),
+                    Ok(Some(problem)) => {
+                        note = Some(app::Notice::Alert(problem));
                         Ok(None)
                     }
-                    Err(error) => {
-                        note = Some(app::Notice::Alert(format!(
-                            "the encoder could not inspect that track: {}",
-                            error.user_message()
-                        )));
-                        Err(error)
-                    }
+                    Ok(None) => match encoder.ask(wire::Source {
+                        source: source_info.source,
+                        track: source_info.track,
+                        audio_index: source_info.audio_index,
+                        stream_identity: source_info.stream_identity,
+                    }) {
+                        Ok(about) => {
+                            let known = application.state.tracks.iter().find(|t| t.id == track);
+                            application.open_encode(app::Source {
+                                channels: about
+                                    .channels
+                                    .or_else(|| known.and_then(|t| t.known_audio_channels())),
+                                bitrate_bps: about
+                                    .bitrate
+                                    .or_else(|| known.and_then(|t| t.known_bitrate_bps())),
+                            });
+                            Ok(None)
+                        }
+                        Err(error) => {
+                            note = Some(app::Notice::Alert(format!(
+                                "the encoder could not inspect that track: {}",
+                                error.user_message()
+                            )));
+                            Err(error)
+                        }
+                    },
                 },
             }
             }

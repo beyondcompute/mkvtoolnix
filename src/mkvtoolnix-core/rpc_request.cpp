@@ -131,6 +131,8 @@ decodeRequest(QString const &method,
     return BuildOptions{};
   if (method == Q("merge.validate"))
     return Validate{};
+  if (method == Q("merge.verifyTrack"))
+    return VerifyTrack{p.text(Q("track"))};
   if (method == Q("merge.abort"))
     return Abort{};
   if (method == Q("merge.globalSchema"))

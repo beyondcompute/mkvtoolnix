@@ -134,6 +134,11 @@ fn sent() -> Vec<(&'static str, &'static str, Value)> {
             }
         ),
         entry!(
+            "VerifyTrack<'_>",
+            wire::VerifyTrack,
+            wire::VerifyTrack { track: "t0" }
+        ),
+        entry!(
             "InstallEncodedTrack<'_>",
             wire::InstallEncodedTrack,
             wire::InstallEncodedTrack { track: "t0", path: "encoded.mka" }
