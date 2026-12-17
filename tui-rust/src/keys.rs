@@ -265,6 +265,15 @@ pub fn hints(keymap: &[Binding]) -> Vec<(&'static str, Vec<Action>)> {
     grouped
 }
 
+/// Returns the display hint for the default binding of `action`, if any.
+pub fn key_for(action: Action) -> Option<&'static str> {
+    let keymap = default_keymap();
+    hints(&keymap)
+        .into_iter()
+        .find(|(_, actions)| actions.contains(&action))
+        .map(|(key, _)| key)
+}
+
 /// Whether `hint` is bound to a key consumed as query text (`Intent::Narrow`) on an inline
 /// language cell (`open` indicates whether the match popup is already open).
 pub fn shadowed_by_typing(keymap: &[Binding], hint: &str, open: bool) -> bool {

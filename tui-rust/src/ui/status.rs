@@ -304,19 +304,21 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
     spots
 }
 
+fn key_hint(action: crate::app::Action, verb: &str) -> String {
+    match crate::keys::key_for(action) {
+        Some(key) => format!("  {key} {verb}"),
+        None => String::new(),
+    }
+}
+
 fn progress_row(view: &View, width: u16, single_row: bool) -> Line<'static> {
-    status_progress_row(view, width, single_row, view.muxing, "muxing", "  m stop")
+    let stop = key_hint(crate::app::Action::Mux, "stop");
+    status_progress_row(view, width, single_row, view.muxing, "muxing", &stop)
 }
 
 fn extracting_row(view: &View, width: u16, single_row: bool) -> Line<'static> {
-    status_progress_row(
-        view,
-        width,
-        single_row,
-        view.extracting,
-        "extracting",
-        "  e stop",
-    )
+    let stop = key_hint(crate::app::Action::Extract, "stop");
+    status_progress_row(view, width, single_row, view.extracting, "extracting", &stop)
 }
 
 fn status_progress_row(
@@ -335,12 +337,13 @@ fn status_progress_row(
         && !view.messages.is_empty()
         && !matches!(view.log, crate::app::Log::Viewer { .. })
     {
-        "  l show log"
+        key_hint(crate::app::Action::CycleLog, "show log")
     } else {
-        ""
+        String::new()
     };
-    let room =
-        (width as usize).saturating_sub(label.len() + 5 + stop.len() + log.len() + estimate.len());
+    let room = (width as usize).saturating_sub(
+        display_width(&label) + 5 + display_width(stop) + display_width(&log) + display_width(&estimate),
+    );
     let filled = room * percent as usize / 100;
 
     let unfilled_bg = view.theme.editable_background();
@@ -377,9 +380,11 @@ fn encoding_row(view: &View, width: u16, percent: Option<u8>, elapsed_ms: u128) 
         None => " encoding       ".to_owned(),
     };
 
+    let stop = key_hint(crate::app::Action::Encode, "stop");
     let estimate = written_estimate(view.encoding.remaining());
-    let room =
-        (width as usize).saturating_sub(label.chars().count() + 14 + estimate.chars().count());
+    let room = (width as usize).saturating_sub(
+        display_width(&label) + display_width(&stop) + 5 + display_width(&estimate),
+    );
 
     let bar = match percent {
         Some(percent) => {
@@ -421,7 +426,7 @@ fn encoding_row(view: &View, width: u16, percent: Option<u8>, elapsed_ms: u128) 
     )];
     spans.extend(bar);
     spans.push(Span::styled(estimate, view.theme.destination()));
-    spans.push(Span::styled("  e stops", view.theme.dim()));
+    spans.push(Span::styled(stop, view.theme.dim()));
 
     Line::from(spans)
 }
@@ -1120,5 +1125,113 @@ mod tests {
 
         view.notice = None;
         assert!(matches!(Banner::from_view(&view), Banner::LastPosted(_)));
+    }
+
+    #[test]
+    fn active_progress_bars_render_bound_stop_keys_that_dispatch_abort() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let theme = crate::theme::Theme::dark();
+        let layout = crate::layout::Layout::default();
+        let browsing = crate::app::Mode::Browsing;
+        let keymap = crate::keys::default_keymap();
+
+        let extract_stop_key = |row: &str| -> String {
+            let stop_at = row.find(" stop").unwrap_or_else(|| panic!("missing stop hint: {row}"));
+            row[..stop_at]
+                .split_whitespace()
+                .last()
+                .unwrap_or_else(|| panic!("missing key before stop hint: {row}"))
+                .to_owned()
+        };
+
+        let parse_char = |token: &str| -> KeyEvent {
+            let mut chars = token.chars();
+            let ch = chars.next().expect("non-empty stop key");
+            assert!(chars.next().is_none(), "expected single-char key, got {token:?}");
+            KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE)
+        };
+
+        let render_row0 = |s: &crate::model::State, muxing, extracting, encoding, width: u16| {
+            let facts = crate::app::Facts::of(s);
+            let view = super::super::View {
+                muxing,
+                extracting,
+                encoding,
+                ..super::super::View::test_default(s, &facts, &layout, &theme, &browsing)
+            };
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 2)).unwrap();
+            terminal
+                .draw(|frame| {
+                    render(frame, Rect::new(0, 0, width, 2), &view);
+                })
+                .unwrap();
+            let buf = terminal.backend().buffer();
+            (0..width).map(|x| buf[(x, 0)].symbol()).collect::<String>()
+        };
+
+        let audio_state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "files": [{"id": "f0", "fileName": "/media/Solo.wav", "container": "WAV"}],
+            "tracks": [{"id": "t0", "type": "audio", "file": "f0", "trackId": 0, "codec": "PCM", "copy": true}],
+            "global": {"destination": "/media/Solo.mka"}
+        }))
+        .expect("state");
+
+        for width in [80u16, 100, 150] {
+            let enc_row = render_row0(
+                &audio_state,
+                crate::app::Muxing::Idle,
+                crate::app::Muxing::Idle,
+                crate::app::Encoding::Running(crate::app::RunProgress::started(Some(15))),
+                width,
+            );
+            assert!(
+                !enc_row.contains("e stop") && !enc_row.contains("e stops"),
+                "width {width} still showed stale 'e stop(s)': {enc_row}"
+            );
+            let enc_key = extract_stop_key(&enc_row);
+            assert_eq!(Some(enc_key.as_str()), crate::keys::key_for(crate::app::Action::Encode));
+
+            let mut enc_app = crate::app::App::starting_from(audio_state.clone(), None);
+            enc_app.start_encode("t0".to_owned(), "/tmp/out.mka".to_owned(), false);
+            let enc_action = crate::keys::action_for(&keymap, parse_char(&enc_key)).expect("encode action");
+            assert_eq!(enc_app.act(enc_action), Some(crate::command::Request::AbortEncode));
+            let wrong_enc = crate::keys::action_for(&keymap, KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE)).expect("e action");
+            assert_eq!(enc_app.act(wrong_enc), None);
+
+            let ext_row = render_row0(
+                &audio_state,
+                crate::app::Muxing::Idle,
+                crate::app::Muxing::Running(crate::app::RunProgress::started(Some(35))),
+                crate::app::Encoding::Idle,
+                width,
+            );
+            let ext_key = extract_stop_key(&ext_row);
+            assert_eq!(Some(ext_key.as_str()), crate::keys::key_for(crate::app::Action::Extract));
+
+            let mut ext_app = crate::app::App::starting_from(audio_state.clone(), None);
+            ext_app.start_extract("/tmp/out.srt".to_owned(), crate::command::AfterExtract::Nothing);
+            let ext_action = crate::keys::action_for(&keymap, parse_char(&ext_key)).expect("extract action");
+            assert_eq!(ext_app.act(ext_action), Some(crate::command::Request::AbortExtract));
+            let wrong_ext = crate::keys::action_for(&keymap, KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE)).expect("r action");
+            assert_eq!(ext_app.act(wrong_ext), None);
+
+            let mut mux_state = audio_state.clone();
+            mux_state.muxing = true;
+            let mux_row = render_row0(
+                &mux_state,
+                crate::app::Muxing::Running(crate::app::RunProgress::started(Some(50))),
+                crate::app::Muxing::Idle,
+                crate::app::Encoding::Idle,
+                width,
+            );
+            let mux_key = extract_stop_key(&mux_row);
+            assert_eq!(Some(mux_key.as_str()), crate::keys::key_for(crate::app::Action::Mux));
+
+            let mut mux_app = crate::app::App::starting_from(mux_state, None);
+            let mux_action = crate::keys::action_for(&keymap, parse_char(&mux_key)).expect("mux action");
+            assert_eq!(mux_app.act(mux_action), Some(crate::command::Request::Abort));
+        }
     }
 }

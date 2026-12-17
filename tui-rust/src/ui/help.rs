@@ -30,15 +30,9 @@ struct Section {
 }
 
 fn sections_for() -> (Section, Section, Section, Section) {
-    let keymap = crate::keys::default_keymap();
-    let hints = crate::keys::hints(&keymap);
+    use crate::keys::key_for;
 
-    let key_for = |target: Action| -> Option<&'static str> {
-        hints
-            .iter()
-            .find(|(_, actions)| actions.contains(&target))
-            .map(|(key, _)| *key)
-    };
+    let keymap = crate::keys::default_keymap();
 
     let push = |entries: &mut Vec<Entry>, action: Action, label: Option<&str>| {
         if let Some(key) = key_for(action) {
