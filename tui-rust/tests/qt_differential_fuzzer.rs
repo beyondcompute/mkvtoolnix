@@ -721,215 +721,6 @@ fn triggers_known_qt_track_mover_bug(tracks: &[TrackEntry], chosen: &[usize], up
     false
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ParsedSequence {
-    mode: u8,
-    prefix: String,
-    suffix: String,
-    number: u32,
-}
-
-fn parse_sequence_basename(file_name: &str) -> Option<ParsedSequence> {
-    if let Some(rest) = file_name.strip_prefix("GOPR")
-        && let Some(first) = rest.chars().next()
-        && first.is_ascii_digit()
-    {
-        return Some(ParsedSequence {
-            mode: 1,
-            prefix: "GP".to_owned(),
-            suffix: rest.to_owned(),
-            number: 0,
-        });
-    }
-
-    let end = file_name.trim_end_matches(|c: char| !c.is_ascii_digit());
-    if end.len() == file_name.len() || end.is_empty() {
-        return None;
-    }
-    let suffix = &file_name[end.len()..];
-    let digit_start = end
-        .rfind(|c: char| !c.is_ascii_digit())
-        .map_or(0, |idx| idx + 1);
-    let prefix = &end[..digit_start];
-    let number = end[digit_start..].parse::<u32>().ok()?;
-    Some(ParsedSequence {
-        mode: 0,
-        prefix: prefix.to_owned(),
-        suffix: suffix.to_owned(),
-        number,
-    })
-}
-
-fn path_insert_priority(path: &str) -> u8 {
-    let lower = path.to_ascii_lowercase();
-    if lower.ends_with(".mkv") {
-        0
-    } else if lower.ends_with(".wav") {
-        1
-    } else if lower.ends_with(".srt") {
-        2
-    } else {
-        3
-    }
-}
-
-fn track_priorities_of(path: &str) -> &'static [usize] {
-    let lower = path.to_ascii_lowercase();
-    if lower.ends_with(".mkv") {
-        &[0, 1, 3]
-    } else if lower.ends_with(".wav") {
-        &[1]
-    } else if lower.ends_with(".srt") {
-        &[2]
-    } else {
-        &[3]
-    }
-}
-
-#[derive(PartialEq, Eq)]
-struct BatchLayout {
-    files_by_priority: Vec<(String, Vec<String>)>,
-    tracks_by_band: [Vec<String>; 4],
-}
-
-fn batch_layout(mut groups: Vec<(String, Vec<String>)>) -> BatchLayout {
-    let mut tracks_by_band: [Vec<String>; 4] = Default::default();
-    for (head, _) in &groups {
-        for &band in track_priorities_of(head) {
-            tracks_by_band[band].push(head.clone());
-        }
-    }
-    groups.sort_by_key(|(head, _)| path_insert_priority(head));
-    BatchLayout {
-        files_by_priority: groups,
-        tracks_by_band,
-    }
-}
-
-fn simulate_qt_add_batch(paths: &[&str]) -> BatchLayout {
-    let mut ordered: Vec<&str> = paths.to_vec();
-    // Matches `Fixtures::media` natural order for ASCII fixture names (`Clip.001` < `Clip.002` < `Clip.003`, etc.).
-    ordered.sort_unstable();
-
-    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
-    let mut prev_seq: Option<ParsedSequence> = None;
-
-    for &path in &ordered {
-        let name = Path::new(path)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or(path)
-            .to_owned();
-        let seq = parse_sequence_basename(&name);
-        let follows = matches!((&seq, &prev_seq), (Some(cur), Some(prev))
-            if cur.mode == prev.mode
-                && cur.prefix == prev.prefix
-                && cur.suffix == prev.suffix
-                && prev.number.checked_add(1) == Some(cur.number));
-
-        if follows && !groups.is_empty() {
-            groups.last_mut().expect("non-empty").1.push(name);
-            prev_seq = seq;
-            continue;
-        }
-
-        groups.push((name, Vec::new()));
-        prev_seq = seq;
-    }
-
-    batch_layout(groups)
-}
-
-fn simulate_core_add_batch(paths: &[&str]) -> BatchLayout {
-    use std::collections::BTreeMap;
-
-    #[derive(PartialEq, Eq, PartialOrd, Ord)]
-    struct BucketKey {
-        dir: String,
-        mode: u8,
-        prefix: String,
-        suffix: String,
-    }
-
-    let mut buckets: BTreeMap<BucketKey, BTreeMap<u32, Vec<(usize, String)>>> = BTreeMap::new();
-    let mut groups: Vec<(usize, String, Vec<String>)> = Vec::new();
-
-    for (idx, &path) in paths.iter().enumerate() {
-        let p = Path::new(path);
-        let dir = p
-            .parent()
-            .map(|d| d.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let name = p
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or(path)
-            .to_owned();
-        if let Some(seq) = parse_sequence_basename(&name) {
-            buckets
-                .entry(BucketKey {
-                    dir,
-                    mode: seq.mode,
-                    prefix: seq.prefix,
-                    suffix: seq.suffix,
-                })
-                .or_default()
-                .entry(seq.number)
-                .or_default()
-                .push((idx, name));
-        } else {
-            groups.push((idx, name, Vec::new()));
-        }
-    }
-
-    let mut flush_run = |run: &[(u32, Vec<(usize, String)>)]| {
-        let unambiguous = run.len() >= 2 && run.iter().all(|(_, entries)| entries.len() == 1);
-        if unambiguous {
-            let slot = run.iter().map(|(_, e)| e[0].0).min().unwrap_or(0);
-            let mut iter = run.iter().map(|(_, e)| e[0].1.clone());
-            let head = iter.next().expect("non-empty");
-            groups.push((slot, head, iter.collect()));
-        } else {
-            for (_, entries) in run {
-                for (slot, name) in entries {
-                    groups.push((*slot, name.clone(), Vec::new()));
-                }
-            }
-        }
-    };
-
-    for (_key, by_number) in buckets {
-        let mut run: Vec<(u32, Vec<(usize, String)>)> = Vec::new();
-        for (number, entries) in by_number {
-            if let Some((prev_num, _)) = run.last()
-                && prev_num.checked_add(1) != Some(number)
-            {
-                flush_run(&run);
-                run.clear();
-            }
-            run.push((number, entries));
-        }
-        if !run.is_empty() {
-            flush_run(&run);
-        }
-    }
-
-    groups.sort_unstable_by_key(|(slot, _, _)| *slot);
-    let ordered: Vec<(String, Vec<String>)> = groups
-        .into_iter()
-        .map(|(_, head, children)| (head, children))
-        .collect();
-    batch_layout(ordered)
-}
-
-/// Returns true if `AddBatch` exercises the deliberate divergence where
-/// `mkvtoolnix-core` preserves caller input order for unrelated inputs and
-/// scopes sequence reconstruction to unique same-directory runs at the earliest
-/// member's slot, whereas upstream Qt naturally sorts the entire batch first.
-fn triggers_deliberate_core_input_order_divergence(paths: &[&str]) -> bool {
-    paths.len() > 1 && simulate_qt_add_batch(paths) != simulate_core_add_batch(paths)
-}
-
 #[derive(Clone, Copy, Debug)]
 enum InitKind {
     MultiAudioSub,
@@ -1009,7 +800,6 @@ struct Coverage {
     candrop_denied: usize,
     skipped_qt_move_quirks: usize,
     skipped_qt_remove_quirks: usize,
-    skipped_core_order_divergence: usize,
 }
 
 fn pick_unique_indices(len: usize, raw: &[usize], reversed: bool) -> Vec<usize> {
@@ -1180,14 +970,15 @@ fn run_case(
                 assert_configs_equal(core, harness, fixtures, seq, &ctx, &history, cov)?;
             }
             Action::AddBatch { media_idxs } => {
-                let paths: Vec<&str> = media_idxs
+                let mut paths: Vec<&str> = media_idxs
                     .iter()
                     .map(|&i| fixtures.media[i % fixtures.media.len()].as_str())
                     .collect();
-                if triggers_deliberate_core_input_order_divergence(&paths) {
-                    cov.skipped_core_order_divergence += 1;
-                    continue;
-                }
+                // Pre-normalize batch inputs (ASCII, zero-padded, single-dir fixtures where lexical
+                // matches Qt's natural sort) so Qt and core compare on comparable batches; unordered
+                // and duplicate batch ordering are covered explicitly in `tests/corpus/rpc.rb`.
+                paths.sort_unstable();
+                paths.dedup();
                 let names: Vec<String> = paths
                     .iter()
                     .filter_map(|p| Path::new(p).file_name())
@@ -1490,7 +1281,7 @@ fn fuzz_qt_model_differential() {
     eprintln!(
         "qt_differential_fuzzer: cases={} seed={} elapsed={:.2}s comparisons={} \
          ops(new={}, add={}, append={}, remove={}, move_files={}, move_tracks={}, can_drop={}) \
-         branches(reversed={}, appended_targets={}, candrop_allowed={}, candrop_denied={}, skipped_qt_move={}, skipped_qt_remove={}, skipped_core_order={})",
+         branches(reversed={}, appended_targets={}, candrop_allowed={}, candrop_denied={}, skipped_qt_move={}, skipped_qt_remove={})",
         cov.cases,
         seed,
         elapsed.as_secs_f64(),
@@ -1508,7 +1299,6 @@ fn fuzz_qt_model_differential() {
         cov.candrop_denied,
         cov.skipped_qt_move_quirks,
         cov.skipped_qt_remove_quirks,
-        cov.skipped_core_order_divergence,
     );
 
     if let Err(err) = result {
