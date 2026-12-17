@@ -44,9 +44,53 @@ pub struct Field {
     pub dim: bool,
 }
 
-pub struct Surface {
+pub enum Rows<'a> {
+    Owned(Vec<Row>),
+    Lazy {
+        len: usize,
+        build: Box<dyn Fn(usize) -> Row + 'a>,
+    },
+}
+
+impl Rows<'_> {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Owned(rows) => rows.len(),
+            Self::Lazy { len, .. } => *len,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn for_each_in(&self, from: usize, shown: usize, mut f: impl FnMut(usize, &Row)) {
+        let end = from.saturating_add(shown).min(self.len());
+        match self {
+            Self::Owned(rows) => {
+                for (offset, row) in rows[from..end].iter().enumerate() {
+                    f(offset, row);
+                }
+            }
+            Self::Lazy { build, .. } => {
+                for (offset, index) in (from..end).enumerate() {
+                    let row = build(index);
+                    f(offset, &row);
+                }
+            }
+        }
+    }
+}
+
+impl From<Vec<Row>> for Rows<'static> {
+    fn from(rows: Vec<Row>) -> Self {
+        Self::Owned(rows)
+    }
+}
+
+pub struct Surface<'a> {
     pub fields_before: Vec<Field>,
-    pub rows: Vec<Row>,
+    pub rows: Rows<'a>,
     pub at: usize,
     pub error: Option<String>,
     pub warning: Option<String>,
@@ -88,7 +132,7 @@ struct Placement {
 }
 
 impl Placement {
-    fn of(area: Rect, surface: &Surface) -> Self {
+    fn of(area: Rect, surface: &Surface<'_>) -> Self {
         const BORDER: u16 = 1;
         const FRAME: u16 = 2;
         let available = usize::from(area.height.saturating_sub(FRAME));
@@ -192,7 +236,7 @@ impl Rendered {
     }
 }
 
-pub fn hit(area: Rect, surface: &Surface, x: u16, y: u16) -> Option<Option<usize>> {
+pub fn hit(area: Rect, surface: &Surface<'_>, x: u16, y: u16) -> Option<Option<usize>> {
     let placement = Placement::of(area, surface);
     build_body(surface, &Theme::dark(), &placement)
         .1
@@ -204,7 +248,7 @@ pub fn render(
     area: Rect,
     layout: &Layout,
     theme: &Theme,
-    surface: Surface,
+    surface: Surface<'_>,
 ) -> Rendered {
     let placement = Placement::of(area, &surface);
     let (lines, rendered) = build_body(&surface, theme, &placement);
@@ -223,7 +267,7 @@ pub fn render(
 }
 
 fn build_body(
-    surface: &Surface,
+    surface: &Surface<'_>,
     theme: &Theme,
     placement: &Placement,
 ) -> (Vec<Line<'static>>, Rendered) {
@@ -276,13 +320,7 @@ fn build_body(
             theme.read_only(),
         )));
     } else {
-        for (offset, row) in surface
-            .rows
-            .iter()
-            .skip(placement.from)
-            .take(placement.shown)
-            .enumerate()
-        {
+        surface.rows.for_each_in(placement.from, placement.shown, |offset, row| {
             let row_line = lines.len();
             if width > 0 && row_line < placement.inner.height as usize {
                 rendered.rows.push((
@@ -295,71 +333,8 @@ fn build_body(
                     placement.from + offset,
                 ));
             }
-            let style = if row.chosen {
-                theme.text_entry()
-            } else if row.attachable_dim {
-                theme.attachable_dim()
-            } else if row.dim {
-                theme.dim()
-            } else if row.apart {
-                theme.configuration()
-            } else {
-                theme.normal()
-            };
-            let is_dir = matches!(row.kind, RowKind::Directory | RowKind::Parent);
-            let mark_style = if row.chosen {
-                theme.text_entry()
-            } else if is_dir {
-                theme.directory()
-            } else {
-                style
-            };
-            let marks = match row.kind {
-                RowKind::Parent => " \u{2191} ".to_owned(),
-                RowKind::Directory => " \u{25a0} ".to_owned(),
-                RowKind::File => {
-                    let tick = if row.marked { "\u{2713}" } else { " " };
-                    match row.order {
-                        Some(order) => format!("{order}{tick} "),
-                        None => format!(" {tick} "),
-                    }
-                }
-            };
-
-            let marks_width = if row.attachment_marked {
-                3
-            } else {
-                super::display_width(&marks)
-            };
-            let badge_gap = 2usize;
-            let badge_text = row.badge.filter(|badge| {
-                (width as usize) >= marks_width + 12 + badge_gap + super::display_width(badge)
-            });
-            let badge_cost =
-                badge_text.map_or(0, |badge| badge_gap + super::display_width(badge));
-            let right_pad = usize::from(badge_text.is_none() && (width as usize) > marks_width);
-            let entry_room = (width as usize).saturating_sub(marks_width + badge_cost + right_pad);
-            let shown = super::elide_middle(&row.shown, entry_room);
-            let used = marks_width + super::display_width(&shown) + badge_cost;
-            let pad = " ".repeat((width as usize).saturating_sub(used));
-
-            let mut spans = Vec::with_capacity(6);
-            if row.attachment_marked {
-                spans.push(Span::styled(" ", style));
-                spans.push(Span::styled("+", theme.attachment_mark(row.chosen)));
-                spans.push(Span::styled(" ", style));
-            } else {
-                spans.push(Span::styled(marks, mark_style));
-            }
-            spans.push(Span::styled(shown, style));
-            if let Some(badge) = badge_text {
-                spans.push(Span::styled(format!("{pad}  "), style));
-                spans.push(Span::styled(badge, theme.attachment_tag(row.chosen)));
-            } else {
-                spans.push(Span::styled(pad, style));
-            }
-            lines.push(Line::from(spans));
-        }
+            lines.push(build_row_line(row, width, theme));
+        });
     }
     lines.resize_with(list_end, Line::default);
 
@@ -405,6 +380,72 @@ fn build_body(
     };
     lines.push(Line::from(Span::styled(footer, theme.footer())));
     (lines, rendered)
+}
+
+fn build_row_line(row: &Row, width: u16, theme: &Theme) -> Line<'static> {
+    let style = if row.chosen {
+        theme.text_entry()
+    } else if row.attachable_dim {
+        theme.attachable_dim()
+    } else if row.dim {
+        theme.dim()
+    } else if row.apart {
+        theme.configuration()
+    } else {
+        theme.normal()
+    };
+    let is_dir = matches!(row.kind, RowKind::Directory | RowKind::Parent);
+    let mark_style = if row.chosen {
+        theme.text_entry()
+    } else if is_dir {
+        theme.directory()
+    } else {
+        style
+    };
+    let marks = match row.kind {
+        RowKind::Parent => " \u{2191} ".to_owned(),
+        RowKind::Directory => " \u{25a0} ".to_owned(),
+        RowKind::File => {
+            let tick = if row.marked { "\u{2713}" } else { " " };
+            match row.order {
+                Some(order) => format!("{order}{tick} "),
+                None => format!(" {tick} "),
+            }
+        }
+    };
+
+    let marks_width = if row.attachment_marked {
+        3
+    } else {
+        super::display_width(&marks)
+    };
+    let badge_gap = 2usize;
+    let badge_text = row.badge.filter(|badge| {
+        (width as usize) >= marks_width + 12 + badge_gap + super::display_width(badge)
+    });
+    let badge_cost = badge_text.map_or(0, |badge| badge_gap + super::display_width(badge));
+    let right_pad = usize::from(badge_text.is_none() && (width as usize) > marks_width);
+    let entry_room = (width as usize).saturating_sub(marks_width + badge_cost + right_pad);
+    let shown = super::elide_middle(&row.shown, entry_room);
+    let used = marks_width + super::display_width(&shown) + badge_cost;
+    let pad = " ".repeat((width as usize).saturating_sub(used));
+
+    let mut spans = Vec::with_capacity(6);
+    if row.attachment_marked {
+        spans.push(Span::styled(" ", style));
+        spans.push(Span::styled("+", theme.attachment_mark(row.chosen)));
+        spans.push(Span::styled(" ", style));
+    } else {
+        spans.push(Span::styled(marks, mark_style));
+    }
+    spans.push(Span::styled(shown, style));
+    if let Some(badge) = badge_text {
+        spans.push(Span::styled(format!("{pad}  "), style));
+        spans.push(Span::styled(badge, theme.attachment_tag(row.chosen)));
+    } else {
+        spans.push(Span::styled(pad, style));
+    }
+    Line::from(spans)
 }
 
 pub(super) fn action_line(width: usize, actions: &[Action], theme: &Theme) -> Line<'static> {
@@ -599,7 +640,7 @@ mod tests {
             title: "Open".into(),
             fields_before: Vec::new(),
             empty: "very long empty message that exceeds short width".into(),
-            rows: Vec::new(),
+            rows: Vec::new().into(),
             at: 0,
             error: None,
             warning: None,
@@ -633,7 +674,8 @@ mod tests {
                 kind: RowKind::File,
                 badge: None,
                 shown: "file.mkv".into(),
-            }],
+            }]
+            .into(),
             at: 0,
             error: Some("Permission denied".into()),
             warning: None,
@@ -667,7 +709,8 @@ mod tests {
                 kind: RowKind::File,
                 badge: None,
                 shown: "12345".into(),
-            }],
+            }]
+            .into(),
             at: 0,
             error: None,
             warning: None,
@@ -730,7 +773,8 @@ mod tests {
                     kind: RowKind::File,
                     badge: Some(" attachment! "),
                     shown: "poster.jpg".into(),
-                }],
+                }]
+                .into(),
                 at: 0,
                 error: None,
                 warning: None,

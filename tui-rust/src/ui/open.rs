@@ -56,7 +56,7 @@ fn order_of(field: &Opening, entry: &crate::paths::Entry) -> Option<&'static str
     (field.marked_media() > 1).then(|| crate::model::superscript(at))
 }
 
-fn surface(field: &Opening, state: &crate::model::State) -> path_box::Surface {
+fn surface(field: &Opening, state: &crate::model::State) -> path_box::Surface<'static> {
     let title = match field.what() {
         Opens::Beside => " open ".to_owned(),
         Opens::Attachments => " add attachments ".to_owned(),
@@ -73,7 +73,7 @@ fn surface(field: &Opening, state: &crate::model::State) -> path_box::Surface {
     listing(field, title, field.error())
 }
 
-fn listing(field: &Opening, title: String, error: Option<&str>) -> path_box::Surface {
+fn listing(field: &Opening, title: String, error: Option<&str>) -> path_box::Surface<'static> {
     let footer = match field.is_truncated() {
         true => format!(
             " {} · first 200 (type to filter)",
@@ -118,7 +118,8 @@ fn listing(field: &Opening, title: String, error: Option<&str>) -> path_box::Sur
                     dim: field.dims(entry),
                 }
             })
-            .collect(),
+            .collect::<Vec<_>>()
+            .into(),
         at: field.at(),
         error: error.map(str::to_owned),
         warning: None,

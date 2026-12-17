@@ -76,7 +76,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<path_box::Re
     ))
 }
 
-fn surface(field: &Saving) -> path_box::Surface {
+fn surface<'a>(field: &'a Saving) -> path_box::Surface<'a> {
     let (title, empty) = if field.creating_directory().is_some() {
         (
             " new directory ".to_owned(),
@@ -164,29 +164,28 @@ fn surface(field: &Saving) -> path_box::Surface {
     let warning = error.is_none().then(|| field.warning()).flatten();
 
     let parent_offset = usize::from(field.has_parent());
-    let rows = field
-        .has_parent()
-        .then(|| path_box::Row {
-            shown: "../".to_owned(),
-            chosen: field.is_chosen(0),
-            marked: false,
-            attachment_marked: false,
-            attachable_dim: false,
-            apart: false,
-            kind: path_box::RowKind::Parent,
-            order: None,
-            badge: None,
-            dim: false,
-        })
-        .into_iter()
-        .chain(
-            field
-                .matches()
-                .iter()
-                .enumerate()
-                .map(|(at, entry)| path_box::Row {
+    let len = parent_offset + field.matches().len();
+    let rows = path_box::Rows::Lazy {
+        len,
+        build: Box::new(move |at| {
+            if at < parent_offset {
+                path_box::Row {
+                    shown: "../".to_owned(),
+                    chosen: field.is_chosen(0),
+                    marked: false,
+                    attachment_marked: false,
+                    attachable_dim: false,
+                    apart: false,
+                    kind: path_box::RowKind::Parent,
+                    order: None,
+                    badge: None,
+                    dim: false,
+                }
+            } else {
+                let entry = &field.matches()[at - parent_offset];
+                path_box::Row {
                     shown: entry.shown(),
-                    chosen: field.is_chosen(at + parent_offset),
+                    chosen: field.is_chosen(at),
                     marked: false,
                     attachment_marked: false,
                     attachable_dim: false,
@@ -199,9 +198,10 @@ fn surface(field: &Saving) -> path_box::Surface {
                     order: None,
                     badge: None,
                     dim: false,
-                }),
-        )
-        .collect();
+                }
+            }
+        }),
+    };
     let footer = format!(" {}", crate::app::saving_keys_row(field));
 
     path_box::Surface {

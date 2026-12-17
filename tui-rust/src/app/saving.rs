@@ -294,11 +294,12 @@ impl Saving {
         }
 
         self.spot = Spot::Name;
+        let was_dot = self.name().starts_with('.');
         self.name_field.insert(character);
         if std::path::is_separator(character) {
             self.absorb_path_from_name();
         } else {
-            self.relist();
+            self.relist_if_dot_visibility_changed(was_dot);
         }
     }
 
@@ -374,8 +375,9 @@ impl Saving {
             }
         }
 
+        let was_dot = self.name().starts_with('.');
         self.name_field.insert_str(&text);
-        self.relist();
+        self.relist_if_dot_visibility_changed(was_dot);
     }
 
     fn absorb_path_from_name(&mut self) {
@@ -428,8 +430,9 @@ impl Saving {
         }
 
         self.spot = Spot::Name;
+        let was_dot = self.name().starts_with('.');
         self.name_field.backspace();
-        self.relist();
+        self.relist_if_dot_visibility_changed(was_dot);
     }
 
     fn backspace_word(&mut self) {
@@ -448,8 +451,9 @@ impl Saving {
         }
 
         self.spot = Spot::Name;
+        let was_dot = self.name().starts_with('.');
         self.name_field.delete_word_backward();
-        self.relist();
+        self.relist_if_dot_visibility_changed(was_dot);
     }
 
     fn delete(&mut self) {
@@ -468,8 +472,9 @@ impl Saving {
         }
 
         self.spot = Spot::Name;
+        let was_dot = self.name().starts_with('.');
         self.name_field.delete();
-        self.relist();
+        self.relist_if_dot_visibility_changed(was_dot);
     }
 
     fn clear(&mut self) {
@@ -489,9 +494,42 @@ impl Saving {
             return;
         }
         let normalized = crate::paths::absolutize(&self.listing_dir());
+        let changed = normalized != self.dir_field.as_str();
         self.dir_field.set(normalized);
         self.spot = Spot::Name;
-        self.relist();
+        if changed {
+            self.relist();
+        }
+    }
+
+    fn relist_if_dot_visibility_changed(&mut self, was_dot: bool) {
+        let had_error = self.directory_error.is_some();
+        if was_dot != self.name().starts_with('.') {
+            self.relist();
+            return;
+        }
+        if self.check_directory_error().is_some() {
+            self.matches.clear();
+            if matches!(self.spot, Spot::Row(_)) {
+                self.spot = Spot::Directory;
+            }
+        } else if had_error {
+            self.relist();
+        }
+    }
+
+    fn check_directory_error(&mut self) -> Option<&str> {
+        let expanded = crate::paths::expand(self.raw_directory());
+        self.directory_error = std::fs::read_dir(&expanded).err().map(|error| {
+            use std::io::ErrorKind;
+            match error.kind() {
+                ErrorKind::NotFound => "directory does not exist".to_owned(),
+                ErrorKind::NotADirectory => "directory portion is not a directory".to_owned(),
+                ErrorKind::PermissionDenied => "directory cannot be read".to_owned(),
+                _ => format!("cannot read directory: {error}"),
+            }
+        });
+        self.directory_error.as_deref()
     }
 
     fn walk_to(&mut self, directory: String) {
@@ -547,23 +585,14 @@ impl Saving {
 
     pub(super) fn relist(&mut self) {
         self.validation_error = None;
-        let expanded = crate::paths::expand(self.raw_directory());
-        self.directory_error = std::fs::read_dir(&expanded).err().map(|error| {
-            use std::io::ErrorKind;
-            match error.kind() {
-                ErrorKind::NotFound => "directory does not exist".to_owned(),
-                ErrorKind::NotADirectory => "directory portion is not a directory".to_owned(),
-                ErrorKind::PermissionDenied => "directory cannot be read".to_owned(),
-                _ => format!("cannot read directory: {error}"),
-            }
-        });
-        if self.directory_error.is_some() {
+        if self.check_directory_error().is_some() {
             self.matches.clear();
             if matches!(self.spot, Spot::Row(_)) {
                 self.spot = Spot::Directory;
             }
             return;
         }
+        let expanded = crate::paths::expand(self.raw_directory());
 
         let directory = crate::paths::with_separator(std::path::Path::new(&expanded));
         let purpose = self.purpose.clone();
@@ -1241,8 +1270,10 @@ impl App {
                 };
                 let entry = field.matches.get(listed)?.clone();
                 field.validation_error = None;
+                let was_dot = field.name().starts_with('.');
                 field.name_field.set_at_stem(entry.name);
                 field.spot = Spot::Name;
+                field.relist_if_dot_visibility_changed(was_dot);
                 None
             }
         }
@@ -2467,6 +2498,95 @@ mod tests {
         clear_name(&mut app);
         typed_save(&mut app, "   ");
         assert!(!app.saving().unwrap().can_save());
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn filename_edits_reuse_cached_listing_unless_dot_visibility_or_folder_changes_and_keep_live_overwrite_checks() {
+        let at = scratch("reuse-listing");
+        std::fs::write(at.join("existing.mkv"), "mkv").expect("existing mkv");
+        std::fs::write(at.join(".hidden.mkv"), "hidden").expect("hidden mkv");
+        std::fs::write(at.join(".hidden.mtxcfg"), "{}").expect("hidden cfg");
+
+        let mut app = App::starting_from(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": at.join("Film.mkv"), "container": "Matroska"}],
+                "tracks": [],
+                "global": {"destination": at.join("Film.mkv")}
+            }))
+            .expect("state"),
+            Some(crate::paths::with_separator(&at)),
+        );
+
+        app.act(Action::EditDestination);
+        assert!(app.saving().unwrap().matches().iter().all(|e| e.name != ".hidden.mkv"));
+
+        // Add a new file on disk after opening the dialog, then type an ordinary character.
+        std::fs::write(at.join("added_later.mkv"), "late").expect("late mkv");
+        std::fs::write(at.join("Film_x.mkv"), "late").expect("late overwrite target");
+        // Move caret before `.mkv` (caret is at stem `"Film"`).
+        app.key_in_saving(KeyCode::Char('_'), KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Char('x'), KeyModifiers::NONE);
+        assert!(
+            app.saving().unwrap().matches().iter().all(|e| e.name != "added_later.mkv"),
+            "ordinary filename edits must reuse the cached listing instead of rescanning"
+        );
+        // Live Destination overwrite warning still sees `Film_x.mkv` added after opening.
+        assert_eq!(
+            app.saving().unwrap().warning().as_deref(),
+            Some("Film_x.mkv exists — mux will ask before overwriting")
+        );
+
+        // Save dialog live overwrite confirmation also detects files created after opening.
+        app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
+        app.act(Action::Save);
+        assert!(app.saving().unwrap().matches().iter().all(|e| e.name != ".hidden.mtxcfg"));
+        std::fs::write(at.join("Film_z.mtxcfg"), "{}").expect("late cfg");
+        app.key_in_saving(KeyCode::Char('_'), KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Char('z'), KeyModifiers::NONE);
+        assert!(
+            app.saving().unwrap().matches().iter().all(|e| e.name != "Film_z.mtxcfg"),
+            "ordinary filename edits in Save must not rescan"
+        );
+        assert_eq!(app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE), None);
+        assert!(
+            app.mode()
+                .confirming()
+                .is_some_and(|c| c.question() == "Film_z.mtxcfg already exists — replace it?"),
+            "live overwrite prompt must still trigger for files created after opening"
+        );
+        app.key_in_confirm(KeyCode::Char('n'), KeyModifiers::NONE);
+
+        // Typing a leading `.` refreshes dotfile visibility; removing it hides dotfiles again.
+        app.key_in_saving(KeyCode::Home, KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Char('.'), KeyModifiers::NONE);
+        assert!(
+            app.saving().unwrap().matches().iter().any(|e| e.name == ".hidden.mtxcfg"),
+            "leading '.' must refresh dotfile visibility"
+        );
+        app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
+        assert!(
+            app.saving().unwrap().matches().iter().all(|e| e.name != ".hidden.mtxcfg"),
+            "removing leading '.' must hide dotfiles again"
+        );
+
+        // Deleting first char via Delete to reveal leading `.` refreshes too.
+        app.key_in_saving(KeyCode::Home, KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Char('.'), KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Home, KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Char('x'), KeyModifiers::NONE);
+        assert!(app.saving().unwrap().matches().iter().all(|e| e.name != ".hidden.mtxcfg"));
+        app.key_in_saving(KeyCode::Home, KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Delete, KeyModifiers::NONE);
+        assert!(app.saving().unwrap().matches().iter().any(|e| e.name == ".hidden.mtxcfg"));
+
+        // Creating a new folder refreshes into the new folder.
+        app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
+        typed_save(&mut app, "new_sub");
+        app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(app.saving().unwrap().directory().ends_with("new_sub/"));
+        assert!(app.saving().unwrap().matches().is_empty());
 
         let _ = std::fs::remove_dir_all(&at);
     }
