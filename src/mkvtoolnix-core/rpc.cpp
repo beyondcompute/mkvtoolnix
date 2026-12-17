@@ -851,7 +851,8 @@ applyImportedChapters(Merge::MuxConfig &config,
                       ChapterImport mode,
                       QJsonArray &notices) {
   auto hadPrevious = !config.m_chapters.trimmed().isEmpty();
-  auto prevName    = QFileInfo{config.m_chapters}.fileName();
+  auto wasEdited   = hadPrevious && hasActiveChaptersOwner(config);
+  auto prevName    = wasEdited ? Q("edited chapters") : QFileInfo{config.m_chapters}.fileName();
   auto nextName    = QFileInfo{chapterPath}.fileName();
 
   QStringList deselectedSources;
@@ -887,6 +888,8 @@ applyImportedChapters(Merge::MuxConfig &config,
     notice += Q(" — deselected embedded chapters from %1").arg(deselectedSources.join(Q(", ")));
     notice += mode == ChapterImport::Undoable ? Q(" (Space to include both, u to undo)")
                                              : Q(" (Space to include both)");
+  } else if (wasEdited && (mode == ChapterImport::Undoable)) {
+    notice += Q(" (u to undo)");
   }
   notices << notice;
 }
