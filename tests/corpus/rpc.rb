@@ -124,6 +124,47 @@ def write_wav(path, pcm_or_bytes = 4_800, channels: 2, rate: 48_000)
   path
 end
 
+def wav_pcm_bytes(wav_bytes)
+  pos = 12
+  while pos + 8 <= wav_bytes.bytesize
+    chunk_id = wav_bytes.byteslice(pos, 4)
+    chunk_size = wav_bytes.byteslice(pos + 4, 4).unpack1("V")
+    return wav_bytes.byteslice(pos + 8, chunk_size) if chunk_id == "data"
+
+    pos += 8 + chunk_size + (chunk_size.odd? ? 1 : 0)
+  end
+  raise "missing RIFF data chunk in WAV (#{wav_bytes.bytesize} bytes)"
+end
+
+def assert_dominant_tone_wav(wav_bytes, wanted_hz, other_hz, label, rate: 48_000, min_frames: 4_800, expected_pcm: nil)
+  pcm_bytes = wav_pcm_bytes(wav_bytes)
+  expect(pcm_bytes == expected_pcm, "#{label}: lossless PCM payload mismatch (got #{pcm_bytes.bytesize}B vs expected #{expected_pcm.bytesize}B)") if expected_pcm
+  samples = pcm_bytes.unpack("s<*")
+  frames = samples.length / 2
+  expect(frames >= min_frames, "#{label}: expected >= #{min_frames} frames, got #{frames}")
+  half = frames / 2
+  window_energy = lambda do |start_f, end_f, freq_hz|
+    omega = 2.0 * Math::PI * freq_hz / rate
+    cos_sum = 0.0
+    sin_sum = 0.0
+    sq_sum = 0.0
+    (start_f...end_f).each do |i|
+      mono = (samples[2 * i] + samples[2 * i + 1]) * 0.5
+      sq_sum += mono * mono
+      cos_sum += mono * Math.cos(omega * i)
+      sin_sum += mono * Math.sin(omega * i)
+    end
+    rms = Math.sqrt(sq_sum / [end_f - start_f, 1].max)
+    [rms, Math.hypot(cos_sum, sin_sum)]
+  end
+  [["early", 0, half], ["late", half, frames]].each do |wname, s_f, e_f|
+    rms, wanted_e = window_energy.call(s_f, e_f, wanted_hz)
+    _, other_e = window_energy.call(s_f, e_f, other_hz)
+    expect(rms > 50.0, "#{label} (#{wname}): unexpectedly silent (rms=#{rms})")
+    expect(wanted_e > other_e * 10.0, "#{label} (#{wname}): wanted #{wanted_hz} Hz (#{wanted_e}) <= 10x #{other_hz} Hz (#{other_e})")
+  end
+end
+
 def write_png(path, width = 1, height = 1, colour = [ 255, 0, 0 ])
   chunk = ->(type, data) { [ data.bytesize ].pack("N") + type.b + data + [ Zlib.crc32(type.b + data) ].pack("N") }
   scanlines = ("\0".b + colour.pack("C*") * width) * height
@@ -7936,8 +7977,10 @@ scenario "input protection blocks option aliases, symlinks, hardlinks, and space
     c.result("merge.set", "key" => "additional-options", "value" => opt_str)
 
     [ real_path, sym_path, hard_path ].each do |target|
+      snap_entries = Dir.children(tmp_dir).sort
       save_err = c.call("merge.save", "path" => target)["error"]
       expect(save_err && save_err["code"] == -32602, "merge.save did not protect #{name} via #{target}: #{save_err.inspect}")
+      expect(Dir.children(tmp_dir).sort == snap_entries, "refused merge.save left stray files for #{name} via #{target}")
 
       c.result("merge.set", "key" => "destination", "value" => target)
       c.notifications.clear
@@ -7953,14 +7996,46 @@ scenario "input protection blocks option aliases, symlinks, hardlinks, and space
         expect(lines.any? { |line| line.include?("overwrite a source file") },
                "missing overwrite a source file line for #{name} via #{target}: #{lines.inspect}")
       end
+      expect(Dir.children(tmp_dir).sort == snap_entries, "refused merge.run left stray files for #{name} via #{target}")
 
       ext_err = c.call("merge.extract", "track" => sub["id"], "path" => target, "overwrite" => true)["error"]
       expect(ext_err && ext_err["code"] == -32602, "merge.extract did not protect #{name} via #{target}: #{ext_err.inspect}")
+      expect(Dir.children(tmp_dir).sort == snap_entries, "refused merge.extract left stray files for #{name} via #{target}")
+      expect(File.symlink?(sym_path) && File.readlink(sym_path) == real_path, "symlink mutated for #{name}")
       expect(File.binread(real_path) == content, "#{name} bytes mutated after refused overwrites")
     end
 
     c.result("merge.set", "key" => "destination", "value" => mux_out)
   end
+
+  # Queued collision against a protected tags file must fail without altering bytes, and non-colliding
+  # extraction + subsequent mux still succeed and recover original ARTIST tags.
+  q_tags_xml = "<Tags><Tag><Targets/><Simple><Name>ARTIST</Name><String>Keep</String></Simple></Tag></Tags>\n"
+  q_tags = File.join(tmp_dir, "queued_tags.xml")
+  File.binwrite(q_tags, q_tags_xml)
+  c.result("merge.set", "key" => "additional-options", "value" => "--global-tags '#{q_tags}'")
+  c.result("merge.set", "key" => "destination", "value" => q_tags)
+  q_job = c.result("jobs.add", "description" => "Queued collision", "startNow" => true)
+  c.result("jobs.runPending")
+  ran_q = c.result("jobs.list")["jobs"].find { |j| j["uuid"] == q_job["uuid"] }
+  expect(ran_q && ran_q["status"] == "failed", "expected queued collision to fail: #{ran_q.inspect}")
+  expect(File.binread(q_tags) == q_tags_xml, "queued collision mutated #{q_tags}")
+
+  good_sub_out = File.join(tmp_dir, "clean_extract.srt")
+  c.result("merge.extract", "track" => sub["id"], "path" => good_sub_out)
+  ext_fin = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(ext_fin["status"] == "ok" && File.read(good_sub_out).include?("Line one"),
+         "clean extraction failed: #{ext_fin.inspect}")
+
+  c.result("merge.set", "key" => "destination", "value" => mux_out)
+  c.result("merge.run", "overwrite" => true)
+  mux_fin = c.wait_for_notification("merge.finished")["params"]
+  expect(mux_fin["status"] == "ok", "mux recovering tags failed: #{mux_fin.inspect}")
+  extracted_mux_tags = File.join(tmp_dir, "mux_tags.xml")
+  expect(system(MKVEXTRACT, "-q", mux_out, "tags", extracted_mux_tags), "mkvextract mux tags failed")
+  tags_text = File.read(extracted_mux_tags)
+  expect(tags_text.include?("<Name>ARTIST</Name>") && tags_text.include?("<String>Keep</String>"),
+         "mux did not carry protected tags file content: #{tags_text}")
 
   # Track-level additionalOptions (checked and unchecked) must also be protected.
   c.result("merge.set", "key" => "additional-options", "value" => "")
@@ -8106,19 +8181,7 @@ scenario "Matroska track-binding verification refuses swapped tracks across veri
     end.flatten.pack("s<*")
     write_wav(path, pcm, channels: 2, rate: rate)
   end
-  tone_energy = lambda do |pcm_bytes, freq_hz, rate: 48_000|
-    samples = pcm_bytes[44..].to_s.unpack("s<*")
-    frames = samples.length / 2
-    omega = 2.0 * Math::PI * freq_hz / rate
-    cos_sum = 0.0
-    sin_sum = 0.0
-    frames.times do |i|
-      mono = (samples[2 * i] + samples[2 * i + 1]) * 0.5
-      cos_sum += mono * Math.cos(omega * i)
-      sin_sum += mono * Math.sin(omega * i)
-    end
-    Math.hypot(cos_sum, sin_sum)
-  end
+  # Uses top-level wav_pcm_bytes / assert_dominant_tone_wav helpers.
 
   wav_440 = sine_wav.call(File.join(tmp_dir, "tone440.wav"), 440.0)
   wav_880 = sine_wav.call(File.join(tmp_dir, "tone880.wav"), 880.0)
@@ -8190,9 +8253,8 @@ scenario "Matroska track-binding verification refuses swapped tracks across veri
 
   extracted_wav = File.join(tmp_dir, "extracted_ok.wav")
   expect(system(MKVEXTRACT, "-q", ok_out, "tracks", "0:#{extracted_wav}"), "mkvextract muxed track failed")
-  e440 = tone_energy.call(File.binread(extracted_wav), 440.0)
-  e880 = tone_energy.call(File.binread(extracted_wav), 880.0)
-  expect(e440 > e880 * 10.0, "expected 440 Hz dominant tone in #{ok_out}, got e440=#{e440} e880=#{e880}")
+  assert_dominant_tone_wav(File.binread(extracted_wav), 440.0, 880.0, "matched Matroska 440 Hz mux",
+                           expected_pcm: wav_pcm_bytes(File.binread(wav_440)))
 end
 
 scenario "jobs.add resolves symlink parent traversals and spaced paths cleanly across runner CWD changes and rejects broken traversal" do |_c, tmp_dir|
@@ -8213,19 +8275,7 @@ scenario "jobs.add resolves symlink parent traversals and spaced paths cleanly a
     end.flatten.pack("s<*")
     write_wav(path, pcm, channels: 2, rate: rate)
   end
-  tone_energy = lambda do |pcm_bytes, freq_hz, rate: 48_000|
-    samples = pcm_bytes[44..].to_s.unpack("s<*")
-    frames = samples.length / 2
-    omega = 2.0 * Math::PI * freq_hz / rate
-    cos_sum = 0.0
-    sin_sum = 0.0
-    frames.times do |i|
-      mono = (samples[2 * i] + samples[2 * i + 1]) * 0.5
-      cos_sum += mono * Math.cos(omega * i)
-      sin_sum += mono * Math.sin(omega * i)
-    end
-    Math.hypot(cos_sum, sin_sum)
-  end
+  # Uses top-level wav_pcm_bytes / assert_dominant_tone_wav helpers.
 
   w440 = sine_wav.call(File.join(tmp_dir, "w440.wav"), 440.0)
   w880 = sine_wav.call(File.join(tmp_dir, "w880.wav"), 880.0)
@@ -8272,9 +8322,110 @@ scenario "jobs.add resolves symlink parent traversals and spaced paths cleanly a
   expect(File.exist?(out_mka), "expected queued output #{out_mka}")
   extracted0 = File.join(tmp_dir, "t0.wav")
   expect(system(MKVEXTRACT, "-q", out_mka, "tracks", "0:#{extracted0}"), "mkvextract track 0 failed")
-  e440 = tone_energy.call(File.binread(extracted0), 440.0)
-  e880 = tone_energy.call(File.binread(extracted0), 880.0)
-  expect(e440 > e880 * 10.0, "queued symlink job picked decoy 880 Hz instead of 440 Hz! e440=#{e440} e880=#{e880}")
+  assert_dominant_tone_wav(File.binread(extracted0), 440.0, 880.0, "queued symlink 440 Hz mux")
+end
+
+scenario "differential output content covers equal-length duplicate attachments, extract/extractSubtitle parity, extract-original vs mux-edited chapters, and refused install state preservation" do |c, tmp_dir|
+  att_a = File.join(tmp_dir, "dir_one", "dup.bin")
+  att_b = File.join(tmp_dir, "dir_two", "dup.bin")
+  FileUtils.mkdir_p([File.dirname(att_a), File.dirname(att_b)])
+  bytes_a = "PAYLOAD_ALPHA_01".b
+  bytes_b = "PAYLOAD_BETA__02".b
+  expect(bytes_a.bytesize == bytes_b.bytesize, "equal length precondition")
+  File.binwrite(att_a, bytes_a)
+  File.binwrite(att_b, bytes_b)
+
+  srt_in = File.join(tmp_dir, "cues.srt")
+  srt_body = <<~SRT
+    1
+    00:00:00,100 --> 00:00:00,900
+    First cue
+
+    2
+    00:00:01,200 --> 00:00:02,300
+    Final cue preserved
+  SRT
+  File.write(srt_in, srt_body)
+  orig_chap = write_chapters_xml(File.join(tmp_dir, "orig_ch.xml"), "OrigChap")
+  edited_chap = write_chapters_xml(File.join(tmp_dir, "edited_ch.xml"), "EditedChap")
+  w440 = write_wav(File.join(tmp_dir, "a440.wav"), ("\x10\0\x20\0".b * 2_400), channels: 2)
+
+  bundle_mkv = File.join(tmp_dir, "bundle.mkv")
+  twin_mkv = File.join(tmp_dir, "twin.mkv")
+  expect(system(MKVMERGE, "-q", "-o", bundle_mkv,
+                "--chapters", orig_chap,
+                "--attach-file", att_a,
+                "--attach-file", att_b,
+                w440, srt_in),
+         "build bundle.mkv")
+  # Swapped tracks for installEncodedTrack refusal check (subtitle first -> Type/UID mismatch on track 0).
+  expect(system(MKVMERGE, "-q", "-o", twin_mkv, srt_in, w440), "build twin.mkv")
+
+  state = c.result("merge.new", "paths" => [ bundle_mkv ])
+  atts = state["tracks"].select { |t| t["type"] == "attachment" }
+  expect(atts.size == 2 && atts.all? { |a| a["name"] == "dup.bin" },
+         "expected two duplicate-named attachments: #{atts.inspect}")
+  out_a = File.join(tmp_dir, "ext_a.bin")
+  out_b = File.join(tmp_dir, "ext_b.bin")
+  [ [atts[0], bytes_a, out_a], [atts[1], bytes_b, out_b] ].each do |row, expected, dest|
+    c.result("merge.extract", "track" => row["id"], "path" => dest)
+    fin = c.wait_for_notification("merge.extractFinished")["params"]
+    expect(fin["status"] == "ok" && File.binread(dest) == expected,
+           "duplicate-named attachment #{row['id']} bytes wrong: #{fin.inspect}")
+  end
+
+  # Extract vs legacy extractSubtitle produce identical cues & timestamps including final cue.
+  sub = state["tracks"].find { |t| t["type"] == "subtitles" }
+  out_new = File.join(tmp_dir, "sub_new.srt")
+  out_old = File.join(tmp_dir, "sub_old.srt")
+  c.result("merge.extract", "track" => sub["id"], "path" => out_new)
+  expect(c.wait_for_notification("merge.extractFinished")["params"]["status"] == "ok", "merge.extract sub failed")
+  c.result("merge.extractSubtitle", "track" => sub["id"], "path" => out_old)
+  expect(c.wait_for_notification("merge.extractFinished")["params"]["status"] == "ok", "merge.extractSubtitle failed")
+  sub_expected_path = File.join(tmp_dir, "sub_expected.srt")
+  expect(system(MKVEXTRACT, "-q", bundle_mkv, "tracks", "1:#{sub_expected_path}"), "mkvextract baseline sub failed")
+  sub_expected_text = File.read(sub_expected_path).gsub("\r\n", "\n").strip
+  sub_new_text = File.read(out_new).gsub("\r\n", "\n").strip
+  sub_old_text = File.read(out_old).gsub("\r\n", "\n").strip
+  expect(sub_new_text == sub_old_text &&
+         sub_new_text == sub_expected_text &&
+         sub_new_text.include?("Final cue preserved"),
+         "subtitle parity / final cue check failed:\nnew=#{sub_new_text.inspect}\nold=#{sub_old_text.inspect}\nexp=#{sub_expected_text.inspect}")
+
+  # Extract original vs mux edited chapters.
+  chap_row = state["tracks"].find { |t| t["type"] == "chapters" }
+  c.result("merge.replaceMetadata", "track" => chap_row["id"], "path" => edited_chap)
+  out_orig_ch = File.join(tmp_dir, "extracted_orig_ch.xml")
+  c.result("merge.extract", "track" => chap_row["id"], "path" => out_orig_ch)
+  expect(c.wait_for_notification("merge.extractFinished")["params"]["status"] == "ok", "extract chapters failed")
+  expect(File.read(out_orig_ch).include?("OrigChap") && !File.read(out_orig_ch).include?("EditedChap"),
+         "expected original embedded chapters on extract")
+
+  muxed_ch_mkv = File.join(tmp_dir, "muxed_edited_ch.mkv")
+  c.result("merge.set", "key" => "destination", "value" => muxed_ch_mkv)
+  c.result("merge.run")
+  expect(c.wait_for_notification("merge.finished")["params"]["status"] == "ok", "mux edited chapters failed")
+  muxed_ch_xml = File.join(tmp_dir, "muxed_ch.xml")
+  expect(system(MKVEXTRACT, "-q", muxed_ch_mkv, "chapters", muxed_ch_xml), "extract muxed chapters")
+  expect(File.read(muxed_ch_xml).include?("EditedChap") && !File.read(muxed_ch_xml).include?("OrigChap"),
+         "expected edited chapters in muxed output")
+
+  # Refused installEncodedTrack preserves exact rows, copy flags, undo/redo flags, and directory entries.
+  audio = state["tracks"].find { |t| t["type"] == "audio" }
+  rep_mka = File.join(tmp_dir, "rep.mka")
+  expect(system(MKVMERGE, "-q", "-o", rep_mka, w440), "build rep.mka")
+  before_state = c.result("merge.state")
+  before_entries = Dir.children(tmp_dir).sort
+  File.binwrite(bundle_mkv, File.binread(twin_mkv))
+  refused = c.call("merge.installEncodedTrack", "track" => audio["id"], "path" => rep_mka)["error"]
+  expect(refused && refused["code"] == -32602, "expected mismatch refusal: #{refused.inspect}")
+  after_state = c.result("merge.state")
+  expect(after_state["tracks"].map { |t| [t["id"], t["type"], t["copy"], t["name"]] } ==
+         before_state["tracks"].map { |t| [t["id"], t["type"], t["copy"], t["name"]] } &&
+         after_state["undo"] == before_state["undo"] &&
+         after_state["redo"] == before_state["redo"],
+         "refused installEncodedTrack mutated state/copy/undo: #{after_state.inspect}")
+  expect(Dir.children(tmp_dir).sort == before_entries, "refused installEncodedTrack left stray files")
 end
 
 scenario "merge.save is refused while a mux or extraction is running and succeeds once idle" do |c, tmp_dir|

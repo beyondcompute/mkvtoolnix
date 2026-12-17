@@ -914,6 +914,65 @@ fn tone_energy(samples: &[f32], channels: usize, sample_rate: f64, freq_hz: f64)
     (cos_sum * cos_sum + sin_sum * sin_sum).sqrt()
 }
 
+fn check_dominant_tone(
+    samples: &[f32],
+    channels: usize,
+    sample_rate: f64,
+    wanted_hz: f64,
+    other_hz: f64,
+    min_frames: usize,
+    label: &str,
+) -> Result<(), String> {
+    if channels == 0 {
+        return Err(format!("{label}: zero channels"));
+    }
+    let frames = samples.len() / channels;
+    if frames < min_frames {
+        return Err(format!("{label}: expected >= {min_frames} frames, got {frames}"));
+    }
+    let mid = frames / 2;
+    let windows = [
+        ("early", &samples[..mid * channels]),
+        ("late", &samples[mid * channels..frames * channels]),
+    ];
+    for (name, slice) in windows {
+        let win_frames = slice.len() / channels;
+        let rms = (slice
+            .iter()
+            .map(|&s| f64::from(s) * f64::from(s))
+            .sum::<f64>()
+            / slice.len() as f64)
+            .sqrt();
+        if rms <= 1e-3 {
+            return Err(format!("{label} ({name}, {win_frames} frames): unexpectedly silent (rms={rms})"));
+        }
+        let wanted = tone_energy(slice, channels, sample_rate, wanted_hz);
+        let other = tone_energy(slice, channels, sample_rate, other_hz);
+        if wanted <= other * 10.0 {
+            return Err(format!(
+                "{label} ({name}): wanted {wanted_hz} Hz ({wanted}) did not exceed {other_hz} Hz ({other}) by 10x"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn assert_dominant_tone(
+    samples: &[f32],
+    channels: usize,
+    sample_rate: f64,
+    wanted_hz: f64,
+    other_hz: f64,
+    min_frames: usize,
+    label: &str,
+) {
+    if let Err(reason) =
+        check_dominant_tone(samples, channels, sample_rate, wanted_hz, other_hz, min_frames, label)
+    {
+        panic!("{reason}");
+    }
+}
+
 #[test]
 fn vob_mpeg_ps_encodes_requested_track_by_stream_identity_and_after_reorder() {
     let scratch = scratch();
@@ -1352,10 +1411,208 @@ fn matroska_swap_refuses_before_probe_and_before_encode() {
         .map(|f| std::path::PathBuf::from(&f.file_name))
         .expect("replacement audio path");
     let (ch, pcm) = decode_audio_stream_pcm(&rep_file, "0:a:0");
-    let e440 = tone_energy(&pcm, ch, 48_000.0, 440.0);
-    let e880 = tone_energy(&pcm, ch, 48_000.0, 880.0);
+    assert_dominant_tone(&pcm, ch, 48_000.0, 440.0, 880.0, 24_000, "matroska_swap final t0");
+}
+
+#[test]
+fn two_tone_differential_reencode_move_edit_and_reopen() {
+    let Some(mkvmerge) = common::mkvmerge_binary() else {
+        return;
+    };
+    let scratch = scratch();
+    let f440 = scratch.path().join("t440.flac");
+    let f880 = scratch.path().join("t880.flac");
+    if !run_ffmpeg(
+        &["-f", "lavfi", "-i", "sine=f=440:r=48000:d=2", "-ac", "2", "-c:a", "flac"],
+        &f440,
+        "ffmpeg could not create t440.flac",
+    ) || !run_ffmpeg(
+        &["-f", "lavfi", "-i", "sine=f=880:r=48000:d=2", "-ac", "2", "-c:a", "flac"],
+        &f880,
+        "ffmpeg could not create t880.flac",
+    ) {
+        return;
+    }
+
+    let source = scratch.path().join("paired_two_tones.mkv");
+    let mkv_st = Command::new(&mkvmerge)
+        .args([
+            "-q",
+            "-o",
+            source.to_str().unwrap(),
+            "--language", "0:eng",
+            "--track-name", "0:Eng 440",
+            f440.to_str().unwrap(),
+            "--language", "0:jpn",
+            "--track-name", "0:Jpn 880",
+            f880.to_str().unwrap(),
+        ])
+        .status()
+        .expect("run mkvmerge for two tones");
+    assert!(mkv_st.success(), "mkvmerge failed for two_tones fixture");
+
+    // Verify independent detector identifies each stream and rejects silent-tail truncation.
+    let (ch0, pcm0) = decode_audio_stream_pcm(&source, "0:a:0");
+    assert_dominant_tone(&pcm0, ch0, 48_000.0, 440.0, 880.0, 80_000, "fixture stream 0");
+    let (ch1, pcm1) = decode_audio_stream_pcm(&source, "0:a:1");
+    assert_dominant_tone(&pcm1, ch1, 48_000.0, 880.0, 440.0, 80_000, "fixture stream 1");
+    let mut half_silent = pcm0.clone();
+    let half_start = (half_silent.len() / (2 * ch0)) * ch0;
+    half_silent[half_start..].fill(0.0);
     assert!(
-        e440 > e880 * 10.0,
-        "expected 440 Hz dominant tone on t0 encode, got e440={e440} e880={e880}"
+        check_dominant_tone(&half_silent, ch0, 48_000.0, 440.0, 880.0, 80_000, "silent tail").is_err(),
+        "late-window silence check must reject truncated audio tail"
+    );
+
+    let mut reopened_saved: Option<(std::path::PathBuf, f64, f64, String)> = None;
+    for (idx, wanted_hz, other_hz, label, move_up) in [
+        (0usize, 440.0, 880.0, "Edited English 440", false),
+        (1usize, 880.0, 440.0, "Edited Japanese 880", true),
+    ] {
+        let Some(mut harness) = Harness::start_with_source(scratch.path(), &source) else {
+            return;
+        };
+        let audio_ids: Vec<String> = harness
+            .app
+            .state
+            .tracks
+            .iter()
+            .filter(|t| t.kind == "audio")
+            .map(|t| t.id.clone())
+            .collect();
+        assert_eq!(audio_ids.len(), 2);
+        let target_id = audio_ids[idx].clone();
+        let other_id = audio_ids[1 - idx].clone();
+
+        // Exclude the non-selected track, rename the selected one, and move it past the sibling.
+        let r1 = harness
+            .core
+            .ask(mkvtui::wire::SetCopy {
+                track: other_id,
+                copy: false,
+            })
+            .expect("exclude sibling audio track");
+        harness.app.adopt(r1.state);
+
+        let mut props = serde_json::Map::new();
+        props.insert("name".to_owned(), serde_json::json!(label));
+        let r2 = harness
+            .core
+            .ask(mkvtui::wire::SetTrack {
+                tracks: vec![target_id.clone()],
+                props,
+            })
+            .expect("rename target track");
+        harness.app.adopt(r2.state);
+
+        let r3 = harness
+            .core
+            .ask(mkvtui::wire::MoveTracks {
+                tracks: vec![target_id.clone()],
+                direction: if move_up {
+                    mkvtui::wire::Direction::Up
+                } else {
+                    mkvtui::wire::Direction::Down
+                },
+                after_move: None,
+            })
+            .expect("move target track");
+        harness.app.adopt(r3.state);
+
+        // Move TUI cursor onto `target_id` after the row move, encode it, and check the installed file.
+        let cursor_row = harness
+            .app
+            .rows()
+            .iter()
+            .position(|row| {
+                row.track()
+                    .and_then(|ti| harness.app.state.track(ti))
+                    .is_some_and(|t| t.id == target_id)
+            })
+            .expect("target row after move");
+        harness.app.tracks.move_to(cursor_row, harness.app.rows().len(), 10);
+        let rep_id = harness.encode_focused_audio(&target_id);
+        let rep_file = harness
+            .track(&rep_id)
+            .file
+            .as_deref()
+            .and_then(|fid| harness.app.state.files.iter().find(|f| f.id == fid))
+            .map(|f| std::path::PathBuf::from(&f.file_name))
+            .expect("installed replacement file");
+        let (rep_ch, rep_pcm) = decode_audio_stream_pcm(&rep_file, "0:a:0");
+        assert_dominant_tone(
+            &rep_pcm,
+            rep_ch,
+            48_000.0,
+            wanted_hz,
+            other_hz,
+            80_000,
+            &format!("installed replacement {wanted_hz} Hz"),
+        );
+
+        let cfg_path = scratch.path().join(format!("moved_{idx}.mtxcfg"));
+        harness
+            .core
+            .ask(mkvtui::wire::SaveConfig {
+                path: cfg_path.to_string_lossy().into_owned(),
+                persist_metadata: true,
+            })
+            .expect("save project after move+encode");
+        if idx == 0 {
+            reopened_saved = Some((cfg_path, wanted_hz, other_hz, label.to_owned()));
+        }
+
+        let out_path = scratch.path().join(format!("direct_mux_{idx}.mkv"));
+        let out_json = harness.mux_and_reidentify(Some(&out_path));
+        assert_eq!(out_json["tracks"].as_array().map(Vec::len), Some(1));
+        assert_eq!(
+            out_json["tracks"][0]["properties"]["track_name"].as_str(),
+            Some(label)
+        );
+        let (mux_ch, mux_pcm) = decode_audio_stream_pcm(&out_path, "0:a:0");
+        assert_dominant_tone(
+            &mux_pcm,
+            mux_ch,
+            48_000.0,
+            wanted_hz,
+            other_hz,
+            80_000,
+            &format!("direct mux {wanted_hz} Hz"),
+        );
+    }
+
+    // Reopen saved moved+encoded project in a fresh session and confirm identical mux output & metadata.
+    let (saved_cfg, wanted_hz, other_hz, label) = reopened_saved.expect("saved cfg");
+    let mut core2 = common::connect_core(scratch.path()).expect("connect second core");
+    let state2 = core2
+        .ask(mkvtui::wire::OpenConfig {
+            path: saved_cfg.to_string_lossy().into_owned(),
+        })
+        .expect("reopen saved project");
+    let (enc2, encoders2) = mkvtui::encoder::start(scratch.path());
+    let mut app2 = App::new(state2);
+    app2.learn_encoders(encoders2);
+    let mut harness2 = Harness {
+        core: core2,
+        encoder: enc2,
+        app: app2,
+        reordering: None,
+    };
+    let reopen_out = scratch.path().join("reopened_mux.mkv");
+    let reopen_json = harness2.mux_and_reidentify(Some(&reopen_out));
+    assert_eq!(reopen_json["tracks"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        reopen_json["tracks"][0]["properties"]["track_name"].as_str(),
+        Some(label.as_str())
+    );
+    let (re_ch, re_pcm) = decode_audio_stream_pcm(&reopen_out, "0:a:0");
+    assert_dominant_tone(
+        &re_pcm,
+        re_ch,
+        48_000.0,
+        wanted_hz,
+        other_hz,
+        80_000,
+        "reopened mux 440 Hz",
     );
 }
