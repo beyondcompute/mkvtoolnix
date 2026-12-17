@@ -4,6 +4,7 @@
 #include "common/unique_numbers.h"
 
 #include <QString>
+#include <QStringList>
 
 namespace mtx::gui::Core {
 
@@ -46,6 +47,7 @@ private:
 bool hasXmlExtension(QString const &path);
 ChaptersValidation validateChaptersFile(QString const &path);
 QString webmChapterWarning(QString const &path);
+QString chaptersUidCollisionWarning(QString const &standalonePath, QStringList const &embeddedMatroskaPaths);
 XmlClassification classifyOpenXml(QString const &path);
 
 } // namespace mtx::gui::Core

@@ -208,9 +208,28 @@ runMux(Merge::MuxConfig const &config,
     return outcome;
   }
 
-  if (!config.m_chapters.isEmpty() && effectiveWebmMode(config)) {
+  if (!config.m_chapters.isEmpty()) {
     auto path = Merge::resolvePathPreservingLeaf(config.m_chapters, workingDirectory);
-    if (auto warning = webmChapterWarning(path); !warning.isEmpty())
+    if (effectiveWebmMode(config)) {
+      if (auto warning = webmChapterWarning(path); !warning.isEmpty())
+        report(warning, true);
+    }
+
+    QStringList embeddedChapterFiles;
+    auto collectEmbeddedChapters = [&embeddedChapterFiles, &workingDirectory](Merge::SourceFile const &file) {
+      if (file.m_type != mtx::file_type_e::matroska)
+        return;
+      auto hasActiveChapters = std::any_of(file.m_tracks.cbegin(), file.m_tracks.cend(),
+                                           [](auto const &track) { return track->isChapters() && track->m_muxThis; });
+      if (hasActiveChapters)
+        embeddedChapterFiles << Merge::resolvePathPreservingLeaf(file.m_fileName, workingDirectory);
+    };
+    for (auto const &file : config.m_files) {
+      collectEmbeddedChapters(*file);
+      for (auto const &appended : file->m_appendedFiles)
+        collectEmbeddedChapters(*appended);
+    }
+    if (auto warning = chaptersUidCollisionWarning(path, embeddedChapterFiles); !warning.isEmpty())
       report(warning, true);
   }
 

@@ -889,8 +889,8 @@ applyImportedChapters(Merge::MuxConfig &config,
                             : Q("imported chapters from %1").arg(nextName);
   if (!deselectedSources.isEmpty()) {
     notice += Q(" — deselected embedded chapters from %1").arg(deselectedSources.join(Q(", ")));
-    notice += mode == ChapterImport::Undoable ? Q(" (Space to include both, u to undo)")
-                                             : Q(" (Space to include both)");
+    notice += mode == ChapterImport::Undoable ? Q(" (Space to re-enable embedded chapters, u to undo)")
+                                             : Q(" (Space to re-enable embedded chapters)");
   } else if (wasEdited && (mode == ChapterImport::Undoable)) {
     notice += Q(" (u to undo)");
   }

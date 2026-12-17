@@ -1,9 +1,17 @@
 #include "common/common_pch.h"
 
+#include <unordered_map>
+#include <unordered_set>
+
 #include <QFile>
 #include <QFileInfo>
 
+#include <matroska/KaxChapters.h>
+#include <matroska/KaxSemantic.h>
+
 #include "common/chapters/chapters.h"
+#include "common/ebml.h"
+#include "common/kax_analyzer.h"
 #include "common/list_utils.h"
 #include "common/qt.h"
 #include "common/xml/ebml_chapters_converter.h"
@@ -89,6 +97,41 @@ validateChaptersXml(QString const &path,
   return {true, count, webmChapterWarning(root), {}};
 }
 
+uint64_t
+xmlUid(pugi::xml_node const &node,
+       char const *name) {
+  if (auto child = node.child(name))
+    return child.text().as_ullong(0);
+  if (auto attr = node.attribute(name))
+    return attr.as_ullong(0);
+  return 0;
+}
+
+void
+collectXmlChapterUids(pugi::xml_node const &node,
+                      std::unordered_set<uint64_t> &chapterUids) {
+  for (auto atom : node.children("ChapterAtom")) {
+    if (auto uid = xmlUid(atom, "ChapterUID"); uid != 0)
+      chapterUids.insert(uid);
+    collectXmlChapterUids(atom, chapterUids);
+  }
+}
+
+bool
+hasMatchingChapterUid(libebml::EbmlMaster const &master,
+                      std::unordered_set<uint64_t> const &chapterUids) {
+  for (auto const *child : master) {
+    auto atom = dynamic_cast<libmatroska::KaxChapterAtom const *>(child);
+    if (!atom)
+      continue;
+    if (auto uid = find_child<libmatroska::KaxChapterUID>(*atom); uid && (uid->GetValue() != 0) && chapterUids.contains(uid->GetValue()))
+      return true;
+    if (hasMatchingChapterUid(*atom, chapterUids))
+      return true;
+  }
+  return false;
+}
+
 } // namespace
 
 bool
@@ -110,6 +153,76 @@ webmChapterWarning(QString const &path) {
     // mkvmerge reports unreadable or malformed inputs.
     return {};
   }
+}
+
+QString
+chaptersUidCollisionWarning(QString const &standalonePath,
+                            QStringList const &embeddedMatroskaPaths) {
+  if (standalonePath.isEmpty() || embeddedMatroskaPaths.isEmpty() || !hasXmlExtension(standalonePath))
+    return {};
+
+  std::unordered_map<uint64_t, std::unordered_set<uint64_t>> xmlEditions;
+  try {
+    auto doc  = mtx::xml::load_file(to_utf8(standalonePath));
+    auto root = doc->child("Chapters");
+    for (auto edition : root.children("EditionEntry")) {
+      auto euid = xmlUid(edition, "EditionUID");
+      if (!euid)
+        continue;
+      auto &cuids = xmlEditions[euid];
+      collectXmlChapterUids(edition, cuids);
+    }
+  } catch (std::exception const &) {
+    return {};
+  }
+
+  if (xmlEditions.empty())
+    return {};
+
+  QString editionOnlyFile;
+  for (auto const &embeddedPath : embeddedMatroskaPaths) {
+    try {
+      auto analyzer = std::make_shared<kax_analyzer_c>(to_utf8(embeddedPath));
+      if (!analyzer->set_parse_mode(kax_analyzer_c::parse_mode_fast)
+             .set_open_mode(libebml::MODE_READ)
+             .set_throw_on_error(false)
+             .process())
+        continue;
+
+      auto element  = analyzer->read_all(EBML_INFO(libmatroska::KaxChapters));
+      auto chapters = dynamic_cast<libmatroska::KaxChapters *>(element.get());
+      if (!chapters)
+        continue;
+
+      for (auto const *child : *chapters) {
+        auto edition = dynamic_cast<libmatroska::KaxEditionEntry const *>(child);
+        if (!edition)
+          continue;
+
+        auto euid = find_child<libmatroska::KaxEditionUID>(*edition);
+        if (!euid || !euid->GetValue())
+          continue;
+
+        auto it = xmlEditions.find(euid->GetValue());
+        if (it == xmlEditions.end())
+          continue;
+
+        auto const fileName = QFileInfo{embeddedPath}.fileName();
+        if (!it->second.empty() && hasMatchingChapterUid(*edition, it->second))
+          return Q("Imported chapters share an EditionUID and ChapterUID with embedded chapters in %1 — mkvmerge will merge matching chapters and keep the earlier start time instead of keeping both.").arg(fileName);
+
+        if (editionOnlyFile.isEmpty())
+          editionOnlyFile = fileName;
+      }
+    } catch (std::exception const &) {
+      continue;
+    }
+  }
+
+  if (!editionOnlyFile.isEmpty())
+    return Q("Imported chapters share an EditionUID with embedded chapters in %1 — mkvmerge will combine both into one edition.").arg(editionOnlyFile);
+
+  return {};
 }
 
 ChaptersValidation

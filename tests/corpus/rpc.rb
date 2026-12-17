@@ -7077,6 +7077,7 @@ scenario "external chapter XML resolves embedded conflicts, verifies muxed count
   # Startup establishes a baseline. Only an interactive import can be undone.
   initial = c.result("merge.new", "paths" => [ src_mkv, ex2 ])
   expect(!initial.dig("undo", "can") && initial["notices"].join.include?("deselected embedded chapters") &&
+         initial["notices"].join.include?("Space to re-enable embedded chapters") &&
          !initial["notices"].join.include?("undo"), "startup promised an unavailable undo: #{initial['notices'].inspect}")
   c.result("merge.new")
 
@@ -7086,7 +7087,7 @@ scenario "external chapter XML resolves embedded conflicts, verifies muxed count
   ext = opened["tracks"].find { |t| t["id"] == "chapters" }
   expect(emb && emb["copy"] == false, "expected embedded chapters deselected: #{emb.inspect}")
   expect(ext && ext["copy"] == true && ext["entries"] == 2, "expected active standalone chapters: #{ext.inspect}")
-  expect(opened["notices"] && opened["notices"].any? { |n| n.include?("deselected embedded chapters") },
+  expect(opened["notices"] && opened["notices"].any? { |n| n.include?("deselected embedded chapters") && n.include?("Space to re-enable embedded chapters") },
          "expected deselection notice: #{opened.inspect}")
   expect(opened.dig("undo", "can") && opened["notices"].join.include?("u to undo"), "missing undo hint for Open")
 
@@ -7803,6 +7804,89 @@ scenario "merge.extract refuses mismatched subtitle tracks after remux while kee
   fin_ok = c.wait_for_notification("merge.extractFinished")["params"]
   expect(fin_ok["status"] == "ok", "expected completed matching subtitle extraction to succeed: #{fin_ok.inspect}")
   expect(File.read(dest_srt).include?("Original subtitle"), "extracted subtitle did not match original text")
+end
+
+scenario "re-enabling embedded chapters warns when imported XML shares EditionUID/ChapterUID and preserves both when EditionUID differs" do |c, tmp_dir|
+  wav = write_wav(File.join(tmp_dir, "clip.wav"), 2 * 8_000 * 2, channels: 1, rate: 8_000)
+  orig_xml = File.join(tmp_dir, "orig_chap.xml")
+  File.write(orig_xml, <<~XML)
+    <?xml version="1.0"?>
+    <!DOCTYPE Chapters SYSTEM "matroskachapters.dtd">
+    <Chapters>
+      <EditionEntry>
+        <EditionUID>1001001</EditionUID>
+        <ChapterAtom>
+          <ChapterUID>2002002</ChapterUID>
+          <ChapterTimeStart>00:00:00.000000000</ChapterTimeStart>
+          <ChapterDisplay>
+            <ChapterString>Original</ChapterString>
+            <ChapterLanguage>eng</ChapterLanguage>
+          </ChapterDisplay>
+        </ChapterAtom>
+      </EditionEntry>
+    </Chapters>
+  XML
+
+  src_mkv = File.join(tmp_dir, "with_uid_chap.mkv")
+  expect(system(MKVMERGE, "-q", "-o", src_mkv, "--chapters", orig_xml, wav), "failed to build with_uid_chap.mkv")
+
+  st = c.result("merge.new", "paths" => [ src_mkv ])
+  emb = st["tracks"].find { |t| t["type"] == "chapters" && t["file"] }
+  expect(emb, "expected embedded chapters row")
+
+  extracted_xml = File.join(tmp_dir, "extracted_chap.xml")
+  c.result("merge.extract", "track" => emb["id"], "path" => extracted_xml)
+  ex_fin = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(ex_fin["status"] == "ok", "chapter extract failed: #{ex_fin.inspect}")
+
+  # Import extracted chapters, edit title and start time, and re-enable the embedded chapters row.
+  imp = c.result("merge.addFiles", "paths" => [ extracted_xml ])
+  expect(imp["notices"].join.include?("Space to re-enable embedded chapters"),
+         "expected re-enable hint in notices: #{imp['notices'].inspect}")
+
+  edited_content = File.read(extracted_xml)
+                       .sub("Original", "Edited")
+                       .sub("00:00:00.000000000", "00:00:00.500000000")
+  File.write(extracted_xml, edited_content)
+
+  c.result("merge.setCopy", "track" => emb["id"], "copy" => true)
+  out_same = File.join(tmp_dir, "merged_same_uid.mkv")
+  c.result("merge.set", "key" => "destination", "value" => out_same)
+  c.notifications.clear
+  c.result("merge.run")
+  res_same = c.wait_for_notification("merge.finished")["params"]
+  expect(res_same["status"] == "warnings" && res_same["warnings"].to_i >= 1,
+         "expected UID collision warning on mux: #{res_same.inspect}")
+  warn_lines = c.notifications.select { |n| n["method"] == "merge.line" && n.dig("params", "kind") == "warning" }
+                .map { |n| n.dig("params", "text").to_s }
+  expect(warn_lines.any? { |w| w.include?("EditionUID") && w.include?("ChapterUID") },
+         "missing EditionUID/ChapterUID collision warning in #{warn_lines.inspect}")
+
+  got_same, st_same = Open3.capture2(MKVEXTRACT, out_same, "chapters")
+  expect(st_same.success?, "mkvextract same_uid failed")
+  atoms_same = REXML::Document.new(got_same).elements.to_a("//ChapterAtom").map do |atom|
+    [atom.elements["ChapterDisplay/ChapterString"].text, atom.elements["ChapterTimeStart"].text]
+  end
+  expect(atoms_same == [[ "Edited", "00:00:00.000000000" ]],
+         "expected merged chapter Edited at 00:00:00.000000000, got #{atoms_same.inspect}")
+
+  # Changing only the imported EditionUID keeps both Original (0 ms) and Edited (500 ms) with zero warnings.
+  File.write(extracted_xml, edited_content.sub("<EditionUID>1001001</EditionUID>", "<EditionUID>9009009</EditionUID>"))
+  out_diff = File.join(tmp_dir, "merged_distinct_uid.mkv")
+  c.result("merge.set", "key" => "destination", "value" => out_diff)
+  c.notifications.clear
+  c.result("merge.run")
+  res_diff = c.wait_for_notification("merge.finished")["params"]
+  expect(res_diff["status"] == "ok" && res_diff["warnings"].to_i == 0,
+         "expected clean mux when EditionUIDs differ: #{res_diff.inspect}")
+
+  got_diff, st_diff = Open3.capture2(MKVEXTRACT, out_diff, "chapters")
+  expect(st_diff.success?, "mkvextract distinct_uid failed")
+  atoms_diff = REXML::Document.new(got_diff).elements.to_a("//ChapterAtom").map do |atom|
+    [atom.elements["ChapterDisplay/ChapterString"].text, atom.elements["ChapterTimeStart"].text]
+  end
+  expect(atoms_diff.sort == [[ "Edited", "00:00:00.500000000" ], [ "Original", "00:00:00.000000000" ]],
+         "expected both chapters with preserved timestamps, got #{atoms_diff.inspect}")
 end
 
 puts
