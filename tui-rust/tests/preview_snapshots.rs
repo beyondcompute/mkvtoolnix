@@ -3878,9 +3878,9 @@ fn live_stage_distinguishes_disabled_global_hidden_contextual_and_handover_hints
         .any(|spot| spot.action == Action::Encode));
     let enc_y = stext
         .iter()
-        .rposition(|line| line.contains("e encode"))
+        .rposition(|line| line.contains("r re-encode"))
         .expect("encode hint row") as u16;
-    let enc_x = column_of(&stext[enc_y as usize], "encode").expect("encode label") as u16;
+    let enc_x = column_of(&stext[enc_y as usize], "re-encode").expect("encode label") as u16;
     assert_eq!(Some(settled.buffer[(enc_x, enc_y)].bg), theme.handover().bg);
 }
 

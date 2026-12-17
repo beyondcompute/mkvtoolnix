@@ -3,7 +3,7 @@
 //! [`App::act`] takes an [`Action`], updates local state, and returns any
 //! [`Request`] for the core or sidecar. Merge rules remain owned by the core.
 
-use crate::command::{Request, Target};
+use crate::command::{AfterExtract, ExtractKind, Request, Target};
 use crate::model::State;
 
 mod actions;
@@ -267,7 +267,7 @@ enum ActiveExtract {
     Idle,
     Running {
         path: String,
-        add_after: bool,
+        after: AfterExtract,
         progress: RunProgress,
     },
 }
@@ -317,6 +317,7 @@ pub struct App {
     schema: Vec<crate::wire::Property>,
     desktop: bool,
     supports_cover_art: bool,
+    supports_extract: bool,
     supports_extract_subtitle: bool,
     opened_in: Option<String>,
     encoders: Encoders,
@@ -347,9 +348,9 @@ enum Transition {
     BeginOpening(Opens),
     BeginSaving,
     BeginDestination,
-    BeginExtractSubtitle {
+    BeginExtract {
         track: String,
-        extension: String,
+        kind: ExtractKind,
     },
     BeginNamePrompt,
     BeginPropertyPrompt,
@@ -373,7 +374,7 @@ impl Transition {
             | Self::BeginOpening(_)
             | Self::BeginSaving
             | Self::BeginDestination
-            | Self::BeginExtractSubtitle { .. }
+            | Self::BeginExtract { .. }
             | Self::BeginNamePrompt
             | Self::BeginPropertyPrompt
             | Self::ConfirmOverwrite
@@ -421,6 +422,7 @@ impl App {
             schema: Vec::new(),
             desktop: false,
             supports_cover_art: false,
+            supports_extract: false,
             supports_extract_subtitle: false,
             opened_in: None,
             showing: (0, 0),
@@ -435,12 +437,43 @@ impl App {
         app
     }
 
+    pub fn learn_extract(&mut self, supported: bool) {
+        self.supports_extract = supported;
+    }
+
+    pub fn supports_extract(&self) -> bool {
+        self.supports_extract
+    }
+
     pub fn learn_extract_subtitle(&mut self, supported: bool) {
         self.supports_extract_subtitle = supported;
     }
 
+    pub fn extractable(&self) -> Option<(&crate::model::Track, ExtractKind)> {
+        let track = self.current_track()?;
+        if track.is_stream() && track.kind == "subtitles" {
+            return (self.supports_extract || self.supports_extract_subtitle)
+                .then(|| {
+                    track
+                        .extractable_subtitle_extension()
+                        .map(|ext| (track, ExtractKind::Subtitle { extension: ext.to_owned() }))
+                })
+                .flatten();
+        }
+        if !self.supports_extract {
+            return None;
+        }
+        if track.is_attachment() && !track.is_external_attachment() && !track.generated_cover() {
+            return Some((track, ExtractKind::Attachment));
+        }
+        if track.is_chapters() && !track.is_external_chapters() {
+            return Some((track, ExtractKind::Chapters { overridden: track.is_overridden() }));
+        }
+        None
+    }
+
     pub fn extractable_subtitle(&self) -> Option<(&crate::model::Track, &str)> {
-        if !self.supports_extract_subtitle {
+        if !(self.supports_extract || self.supports_extract_subtitle) {
             return None;
         }
         match self.rows().get(self.tracks.cursor()) {
@@ -549,16 +582,6 @@ impl App {
 
             Action::ClearCell if self.on_removable_attachment() => Some(Action::RemoveAttachment),
 
-            Action::Encode if self.activity() == Activity::Extracting => Some(Action::Extract),
-
-            Action::Encode
-                if self.activity() == Activity::Idle
-                    && self.focus == Focus::Tracks
-                    && self.extractable_subtitle().is_some() =>
-            {
-                Some(Action::Extract)
-            }
-
             Action::ToggleCopy | Action::Edit if self.on_the_tags_captions() => {
                 Some(Action::ToggleAllTags)
             }
@@ -650,6 +673,15 @@ impl App {
             Action::Mux if self.activity() == Activity::Muxing => "stop mux",
             Action::Encode if self.activity() == Activity::Encoding => "stop encode",
             Action::Extract if self.activity() == Activity::Extracting => "stop extract",
+            Action::Extract
+                if self.focus == Focus::Tracks
+                    && matches!(
+                        self.extractable(),
+                        Some((_, ExtractKind::Chapters { overridden: true }))
+                    ) =>
+            {
+                "extract original"
+            }
 
             Action::EditRow => match self.current_track() {
                 Some(track) if track.is_chapters() => "edit chapters",
@@ -806,19 +838,19 @@ impl App {
                     if self.focus() != Focus::Tracks {
                         return None;
                     }
-                    let (track, extension) = self.extractable_subtitle()?;
+                    let (track, kind) = self.extractable()?;
                     if self
                         .state
                         .source_of(track)
                         .is_some_and(crate::model::File::is_incomplete)
                     {
                         return Some(Transition::Message(
-                            "cannot extract subtitles while the source file is incomplete — wait for the download to finish".to_owned(),
+                            "cannot extract while the source file is incomplete — wait for the download to finish".to_owned(),
                         ));
                     }
-                    Some(Transition::BeginExtractSubtitle {
+                    Some(Transition::BeginExtract {
                         track: track.id.clone(),
-                        extension: extension.to_owned(),
+                        kind,
                     })
                 }
             },
@@ -1117,10 +1149,10 @@ impl App {
         self.active_extract.progress()
     }
 
-    pub fn start_extract(&mut self, path: String, add_after: bool) {
+    pub fn start_extract(&mut self, path: String, after: AfterExtract) {
         self.active_extract = ActiveExtract::Running {
             path,
-            add_after,
+            after,
             progress: RunProgress::started(None),
         };
     }
@@ -1129,27 +1161,25 @@ impl App {
         self.active_extract = match &self.active_extract {
             ActiveExtract::Idle => ActiveExtract::Running {
                 path: String::new(),
-                add_after: false,
+                after: AfterExtract::Nothing,
                 progress: RunProgress::started(percent),
             },
             ActiveExtract::Running {
                 path,
-                add_after,
+                after,
                 progress,
             } => ActiveExtract::Running {
                 path: path.clone(),
-                add_after: *add_after,
+                after: *after,
                 progress: progress.at(percent),
             },
         };
     }
 
-    pub fn finish_extract(&mut self) -> Option<(String, bool)> {
+    pub fn finish_extract(&mut self) -> Option<(String, AfterExtract)> {
         match std::mem::take(&mut self.active_extract) {
             ActiveExtract::Idle => None,
-            ActiveExtract::Running {
-                path, add_after, ..
-            } => Some((path, add_after)),
+            ActiveExtract::Running { path, after, .. } => Some((path, after)),
         }
     }
 
@@ -1322,8 +1352,8 @@ impl App {
                 self.begin_destination();
                 None
             }
-            Transition::BeginExtractSubtitle { track, extension } => {
-                self.begin_extract_subtitle(track, extension);
+            Transition::BeginExtract { track, kind } => {
+                self.begin_extract(track, kind);
                 None
             }
             Transition::BeginNamePrompt => {

@@ -32,17 +32,21 @@ Mouse clicks, row drags and scrollbars work throughout.
 - **Language cell (`lang`):** Just start typing to filter languages
   (lowercase letters search instead of running shortcuts); `Up`/`Down` pick a
   match, `Enter` or moving off commits and `Esc` cancels.
-- **Re-encode audio or extract subtitles (`e`):** On an audio track, opens the
+- **Re-encode audio (`r`):** On an audio track, opens the
   `ffmpeg`-backed encoder box (`Up`/`Down` codec, `Left`/`Right` bitrate —
   omitted for lossless, `a` toggle shortlist/all, `Enter` start, `Esc` cancel)
   and swaps the encoded track in as one undo step
   ([mtx-encode](../encode-rust/README.md),
   [re-encoding decisions](../doc/frontend-decoupling/decisions.md#re-encoding-ffmpeg-sidecar)).
-  On a container’s text subtitle track (`SubRip/SRT`, `SubStationAlpha`,
-  `Timed Text`, `WebVTT`, `UniversalSubtitleFormat`; excluding appended,
-  standalone or bitmap subtitles), opens the save dialog pre-filled with
-  `<source>.<lang>.<ext>` (**Extract** or **Extract & add**). Press `e` while
-  running to stop.
+- **Extract (`e`):** Extracts a container’s text subtitle track (`SubRip/SRT`,
+  `SubStationAlpha`, `Timed Text`, `WebVTT`, `UniversalSubtitleFormat`;
+  excluding appended, standalone or bitmap subtitles), an embedded attachment
+  (`@`) or original embedded chapters (`§`, Matroska XML — full hierarchy and
+  metadata from Matroska sources; converted via `mkvmerge` from other
+  containers like MP4, keeping titles and start times without explicit end
+  times). Subtitles and chapters offer **Extract** or **Extract & add**
+  (imports extracted chapters as the active `§+` set); embedded attachments
+  offer **Extract** with raw bytes preserved. Press `e` while running to stop.
 - **External editor & clearing (`x`, `Ctrl+X`, `Ctrl+U`):** `x` edits the
   selected track, chapters row (preserving XML for standalone chapter files, or
   a flat chapter list noting nested/hidden status for embedded chapters) or tags
@@ -98,7 +102,7 @@ Mouse clicks, row drags and scrollbars work throughout.
 
 Inputs marked `▲` stay openable. Muxing asks before recovering partial data
 (gaps possible; completion banner marks partial); background size scans skip `▲`
-inputs, and in-place re-encoding and subtitle extraction refuse them until the
+inputs, and in-place re-encoding and extraction refuse them until the
 download finishes.
 
 With `~`, every selected stream and attachment is counted and output on disk is

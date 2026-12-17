@@ -67,14 +67,19 @@ fn sections_for() -> (Section, Section, Section, Section) {
             push(&mut tracks, Action::EditColumn, None);
         }
     }
-    for (action, label) in [
-        (Action::View, None),
-        (Action::CoverArt, None),
-        (Action::Encode, Some("encode / extract")),
-        (Action::ClearCell, Some("clear / remove")),
-    ] {
-        push(&mut tracks, action, label);
+    push(&mut tracks, Action::View, None);
+    push(&mut tracks, Action::CoverArt, None);
+    match (key_for(Action::Encode), key_for(Action::Extract)) {
+        (Some(encode), Some(extract)) => tracks.push(Entry {
+            key: format!("{encode} / {extract}"),
+            label: "re-encode / extract".to_owned(),
+        }),
+        _ => {
+            push(&mut tracks, Action::Encode, None);
+            push(&mut tracks, Action::Extract, None);
+        }
     }
+    push(&mut tracks, Action::ClearCell, Some("clear / remove"));
 
     let mut files = Vec::new();
     for (action, label) in [

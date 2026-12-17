@@ -1157,6 +1157,7 @@ fn any_key() -> impl Strategy<Value = (KeyCode, KeyModifiers, KeyEventKind)> {
         Just(KeyCode::Char('U')),
         Just(KeyCode::Char('a')),
         Just(KeyCode::Char('e')),
+        Just(KeyCode::Char('r')),
         Just(KeyCode::Char('c')),
         Just(KeyCode::Char('d')),
         Just(KeyCode::Char('m')),
@@ -1542,7 +1543,7 @@ fn tui_stage_stub_host_invariants() {
                                 }))
                             }) {
                                 move_to_row(target, &mut stage, &mut host, &mut last_event)?;
-                                press_key(KeyCode::Char('e'), &mut stage, &mut host, &mut last_event)?;
+                                press_key(KeyCode::Char('r'), &mut stage, &mut host, &mut last_event)?;
                             }
                         }
                         5 => {
@@ -1762,6 +1763,7 @@ fn live_step_strategy() -> impl Strategy<Value = LiveStep> {
         Just((KeyCode::Tab, KeyModifiers::NONE)),
         Just((KeyCode::Char(' '), KeyModifiers::NONE)),
         Just((KeyCode::Char('e'), KeyModifiers::NONE)),
+        Just((KeyCode::Char('r'), KeyModifiers::NONE)),
         Just((KeyCode::Enter, KeyModifiers::NONE)),
         Just((KeyCode::Esc, KeyModifiers::NONE)),
         Just((KeyCode::Char('u'), KeyModifiers::NONE)),

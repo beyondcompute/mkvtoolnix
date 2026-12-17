@@ -1,4 +1,4 @@
-use crate::command::Request;
+use crate::command::{AfterExtract, ExtractKind, Request};
 
 use super::dialogs::Confirm;
 use super::surface::{SurfaceBinding, find_surface_action, surface_ctrl, surface_key, surface_keys_row, surface_plain};
@@ -54,9 +54,9 @@ impl DirectoryName {
 pub(super) enum SavingPurpose {
     Configuration,
     Destination,
-    ExtractSubtitle {
+    Extract {
         track: String,
-        extension: String,
+        kind: ExtractKind,
     },
 }
 
@@ -75,13 +75,27 @@ impl Saving {
         self.purpose == SavingPurpose::Destination
     }
 
-    pub fn is_extract_subtitle(&self) -> bool {
-        matches!(self.purpose, SavingPurpose::ExtractSubtitle { .. })
+    pub fn is_extract(&self) -> bool {
+        matches!(self.purpose, SavingPurpose::Extract { .. })
+    }
+
+    pub fn extract_kind(&self) -> Option<&ExtractKind> {
+        match &self.purpose {
+            SavingPurpose::Extract { kind, .. } => Some(kind),
+            _ => None,
+        }
+    }
+
+    pub fn has_extract_and_add(&self) -> bool {
+        matches!(
+            self.extract_kind(),
+            Some(ExtractKind::Subtitle { .. } | ExtractKind::Chapters { .. })
+        )
     }
 
     pub fn extract_track(&self) -> Option<&str> {
         match &self.purpose {
-            SavingPurpose::ExtractSubtitle { track, .. } => Some(track),
+            SavingPurpose::Extract { track, .. } => Some(track),
             _ => None,
         }
     }
@@ -135,16 +149,17 @@ impl Saving {
     }
 
     pub fn extract_and_add_at(&self) -> Option<usize> {
-        (self.is_extract_subtitle() && self.creating.is_none()).then(|| self.save_at() + 1)
+        (self.has_extract_and_add() && self.creating.is_none()).then(|| self.save_at() + 1)
     }
 
     pub fn new_directory_at(&self) -> Option<usize> {
         if self.creating.is_some() {
             return None;
         }
-        match self.purpose {
+        match &self.purpose {
             SavingPurpose::Destination => Some(self.save_at() + 1),
-            SavingPurpose::ExtractSubtitle { .. } => Some(self.save_at() + 2),
+            SavingPurpose::Extract { .. } if self.has_extract_and_add() => Some(self.save_at() + 2),
+            SavingPurpose::Extract { .. } => Some(self.save_at() + 1),
             SavingPurpose::Configuration => None,
         }
     }
@@ -190,7 +205,7 @@ impl Saving {
                 None => SavingTarget::Parent,
                 Some(listed) => SavingTarget::Entry(listed),
             },
-            Spot::Button(1) if self.is_extract_subtitle() => SavingTarget::ExtractAndAdd,
+            Spot::Button(1) if self.has_extract_and_add() => SavingTarget::ExtractAndAdd,
             Spot::Button(_) => SavingTarget::NewDirectory,
         }
     }
@@ -274,7 +289,7 @@ impl Saving {
     fn sync_from_field(&mut self) {
         let value = self.field.as_str().to_owned();
         match &self.purpose {
-            SavingPurpose::Configuration | SavingPurpose::ExtractSubtitle { .. } => self.name = value,
+            SavingPurpose::Configuration | SavingPurpose::Extract { .. } => self.name = value,
             SavingPurpose::Destination => {
                 let (directory, name) = value.rfind(std::path::is_separator).map_or_else(
                     || (String::new(), value.clone()),
@@ -289,7 +304,7 @@ impl Saving {
 
     fn sync_to_field(&mut self) {
         let value = match &self.purpose {
-            SavingPurpose::Configuration | SavingPurpose::ExtractSubtitle { .. } => self.name.clone(),
+            SavingPurpose::Configuration | SavingPurpose::Extract { .. } => self.name.clone(),
             SavingPurpose::Destination => format!("{}{}", self.directory, self.name),
         };
         self.field.set(value);
@@ -378,7 +393,20 @@ impl Saving {
                 match purpose {
                     SavingPurpose::Configuration => crate::paths::is_configuration(&entry.name),
                     SavingPurpose::Destination => crate::paths::is_output_container(&entry.name),
-                    SavingPurpose::ExtractSubtitle { .. } => crate::paths::is_subtitle_file(&entry.name),
+                    SavingPurpose::Extract {
+                        kind: ExtractKind::Subtitle { .. },
+                        ..
+                    } => crate::paths::is_subtitle_file(&entry.name),
+                    SavingPurpose::Extract {
+                        kind: ExtractKind::Chapters { .. },
+                        ..
+                    } => std::path::Path::new(&entry.name)
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("xml")),
+                    SavingPurpose::Extract {
+                        kind: ExtractKind::Attachment,
+                        ..
+                    } => true,
                 }
             },
         );
@@ -470,7 +498,7 @@ impl Saving {
     fn begin_creating_directory(&mut self) -> bool {
         self.validation_error = None;
         if self.creating.is_some()
-            || !(self.is_destination() || self.is_extract_subtitle())
+            || !(self.is_destination() || self.is_extract())
             || self.directory_error.is_some()
         {
             return false;
@@ -493,10 +521,11 @@ impl Saving {
         if self.creating.is_some() {
             1
         } else {
-            match self.purpose {
+            match &self.purpose {
                 SavingPurpose::Configuration => 1,
                 SavingPurpose::Destination => 2,
-                SavingPurpose::ExtractSubtitle { .. } => 3,
+                SavingPurpose::Extract { .. } if self.has_extract_and_add() => 3,
+                SavingPurpose::Extract { .. } => 2,
             }
         }
     }
@@ -541,7 +570,7 @@ impl SavingAction {
     pub(super) fn available(self, field: &Saving) -> bool {
         let creating = field.creating.is_some();
         match self {
-            Self::NewDirectory => (field.is_destination() || field.is_extract_subtitle()) && !creating,
+            Self::NewDirectory => (field.is_destination() || field.is_extract()) && !creating,
             Self::Page(_) | Self::Upwards => !creating,
             Self::Clear => creating,
             _ => true,
@@ -720,7 +749,7 @@ impl App {
         self.mode = Mode::Saving(field);
     }
 
-    pub(super) fn begin_extract_subtitle(&mut self, track_id: String, extension: String) {
+    pub(super) fn begin_extract(&mut self, track_id: String, kind: ExtractKind) {
         let Some(track) = self.state.tracks.iter().find(|track| track.id == track_id) else {
             return;
         };
@@ -734,12 +763,31 @@ impl App {
             })
             .or_else(|| self.opened_in.clone())
             .unwrap_or_else(crate::paths::current_directory);
-        let name = track.default_subtitle_filename(&self.state.files, &extension);
+        let name = match &kind {
+            ExtractKind::Subtitle { extension } => {
+                track.default_subtitle_filename(&self.state.files, extension)
+            }
+            ExtractKind::Chapters { .. } => self
+                .state
+                .source_of(track)
+                .and_then(|file| std::path::Path::new(&file.file_name).file_stem())
+                .map(|stem| format!("{}.chapters.xml", stem.to_string_lossy()))
+                .unwrap_or_else(|| "chapters.xml".to_owned()),
+            ExtractKind::Attachment => {
+                let raw = track.name_display();
+                let leaf = raw.rsplit(['/', '\\']).next().unwrap_or("").trim();
+                if leaf.is_empty() || matches!(leaf, "." | "..") {
+                    "attachment.bin".to_owned()
+                } else {
+                    leaf.to_owned()
+                }
+            }
+        };
 
         let mut field = Saving {
-            purpose: SavingPurpose::ExtractSubtitle {
+            purpose: SavingPurpose::Extract {
                 track: track_id,
-                extension,
+                kind,
             },
             directory,
             field: TextField::with_value(name.clone()),
@@ -934,7 +982,11 @@ impl App {
         enum ResolvedSave {
             Destination(String),
             Configuration(String),
-            Extract { track: String, path: String },
+            Extract {
+                track: String,
+                path: String,
+                after: AfterExtract,
+            },
         }
 
         let resolved = {
@@ -948,10 +1000,21 @@ impl App {
                 return None;
             }
             if !field.can_save() {
-                field.validation_error = Some(match field.purpose {
+                field.validation_error = Some(match &field.purpose {
                     SavingPurpose::Destination => "give the output a file name".to_owned(),
                     SavingPurpose::Configuration => "give the configuration a file name".to_owned(),
-                    SavingPurpose::ExtractSubtitle { .. } => "give the subtitle a file name".to_owned(),
+                    SavingPurpose::Extract {
+                        kind: ExtractKind::Subtitle { .. },
+                        ..
+                    } => "give the subtitle a file name".to_owned(),
+                    SavingPurpose::Extract {
+                        kind: ExtractKind::Chapters { .. },
+                        ..
+                    } => "give the chapters a file name".to_owned(),
+                    SavingPurpose::Extract {
+                        kind: ExtractKind::Attachment,
+                        ..
+                    } => "give the attachment a file name".to_owned(),
                 });
                 return None;
             }
@@ -978,8 +1041,23 @@ impl App {
                     }
                     ResolvedSave::Configuration(path)
                 }
-                SavingPurpose::ExtractSubtitle { track, extension } => {
-                    let path = crate::paths::subtitle_name(&raw_path, extension);
+                SavingPurpose::Extract { track, kind } => {
+                    let path = match kind {
+                        ExtractKind::Subtitle { extension } => {
+                            crate::paths::subtitle_name(&raw_path, extension)
+                        }
+                        ExtractKind::Chapters { .. } => {
+                            if std::path::Path::new(&raw_path)
+                                .extension()
+                                .is_some_and(|ext| ext.eq_ignore_ascii_case("xml"))
+                            {
+                                raw_path
+                            } else {
+                                format!("{raw_path}.xml")
+                            }
+                        }
+                        ExtractKind::Attachment => raw_path,
+                    };
                     if std::path::Path::new(&path).is_dir() {
                         field.validation_error = Some("that name is a directory".to_owned());
                         return None;
@@ -989,9 +1067,19 @@ impl App {
                             Some("that path is an open source file".to_owned());
                         return None;
                     }
+                    let after = if !add_after {
+                        AfterExtract::Nothing
+                    } else {
+                        match kind {
+                            ExtractKind::Subtitle { .. } => AfterExtract::AddUnselected,
+                            ExtractKind::Chapters { .. } => AfterExtract::ImportChapters,
+                            ExtractKind::Attachment => AfterExtract::Nothing,
+                        }
+                    };
                     ResolvedSave::Extract {
                         track: track.clone(),
                         path,
+                        after,
                     }
                 }
             }
@@ -1030,22 +1118,22 @@ impl App {
                     req,
                 )
             }
-            ResolvedSave::Extract { track, path } => {
+            ResolvedSave::Extract { track, path, after } => {
                 let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
                 (
                     path.clone(),
                     format!("{name} already exists — overwrite it?"),
-                    Request::ExtractSubtitle {
+                    Request::Extract {
                         track: track.clone(),
                         path: path.clone(),
                         overwrite: false,
-                        add_after,
+                        after,
                     },
-                    Request::ExtractSubtitle {
+                    Request::Extract {
                         track,
                         path,
                         overwrite: true,
-                        add_after,
+                        after,
                     },
                 )
             }
@@ -1376,55 +1464,55 @@ mod tests {
         );
         app.learn_extract_subtitle(true);
 
-        assert_eq!(app.reads_as(Action::Encode), ("extract", true));
-        assert_eq!(app.act(Action::Encode), None);
+        assert_eq!(app.reads_as(Action::Extract), ("extract", true));
+        assert_eq!(app.act(Action::Extract), None);
 
         let field = app.saving().expect("extract dialog");
-        assert!(field.is_extract_subtitle());
+        assert!(field.is_extract());
         assert_eq!(field.name(), "Episode.en.srt");
         assert!(field.extract_and_add_at().is_some());
         assert!(field.new_directory_at().is_some());
 
-        // Enter on field emits disk-only extract (`add_after: false`).
+        // Enter on field emits disk-only extract (`AfterExtract::Nothing`).
         let request = app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
         assert_eq!(
             request,
-            Some(Request::ExtractSubtitle {
+            Some(Request::Extract {
                 track: "t0".to_owned(),
                 path: existing.to_string_lossy().into_owned(),
                 overwrite: false,
-                add_after: false,
+                after: AfterExtract::Nothing,
             })
         );
 
-        // `Extract & add` button emits `add_after: true` (Tab -> Row -> Extract -> Right -> Extract & add).
-        app.act(Action::Encode);
+        // `Extract & add` button emits `AfterExtract::AddUnselected` (Tab -> Row -> Extract -> Right -> Extract & add).
+        app.act(Action::Extract);
         app.key_in_saving(KeyCode::Tab, KeyModifiers::NONE);
         app.key_in_saving(KeyCode::Tab, KeyModifiers::NONE);
         app.key_in_saving(KeyCode::Right, KeyModifiers::NONE);
         let add_request = app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
         assert_eq!(
             add_request,
-            Some(Request::ExtractSubtitle {
+            Some(Request::Extract {
                 track: "t0".to_owned(),
                 path: existing.to_string_lossy().into_owned(),
                 overwrite: false,
-                add_after: true,
+                after: AfterExtract::AddUnselected,
             })
         );
 
         // Existing destination requires confirmation and sets `overwrite: true` on `'y'`.
         std::fs::write(&existing, "old srt").expect("existing");
-        app.act(Action::Encode);
+        app.act(Action::Extract);
         assert_eq!(app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE), None);
         assert!(app.mode().confirming().is_some());
         assert_eq!(
             app.key_in_confirm(KeyCode::Char('y'), KeyModifiers::NONE),
-            Some(Request::ExtractSubtitle {
+            Some(Request::Extract {
                 track: "t0".to_owned(),
                 path: existing.to_string_lossy().into_owned(),
                 overwrite: true,
-                add_after: false,
+                after: AfterExtract::Nothing,
             })
         );
 
@@ -1446,7 +1534,7 @@ mod tests {
             None,
         );
         guarded_app.learn_extract_subtitle(true);
-        guarded_app.act(Action::Encode);
+        guarded_app.act(Action::Extract);
         clear_save_name(&mut guarded_app);
         typed_save(&mut guarded_app, "OpenSub.srt");
         assert_eq!(
@@ -1478,7 +1566,163 @@ mod tests {
         app.learn_extract_subtitle(true);
 
         assert_eq!(app.activity(), crate::app::Activity::Extracting);
-        assert_eq!(app.reads_as(Action::Encode), ("stop extract", true));
-        assert_eq!(app.act(Action::Encode), Some(Request::AbortExtract));
+        assert_eq!(app.reads_as(Action::Extract), ("stop extract", true));
+        assert_eq!(app.act(Action::Extract), Some(Request::AbortExtract));
+    }
+
+    #[test]
+    fn r_reencodes_while_e_extracts_embedded_chapters_and_attachments_only() {
+        let at = scratch("extract-kinds");
+        let movie = at.join("Film.mkv");
+
+        let mut app = App::starting_from(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": movie, "container": "Matroska"}],
+                "tracks": [
+                    {"id": "t0", "type": "audio", "file": "f0", "trackId": 1, "codec": "AC-3", "copy": true},
+                    {"id": "t1", "type": "chapters", "file": "f0", "entries": 4, "copy": true},
+                    {"id": "t2", "type": "attachment", "file": "f0", "trackId": 1, "name": "../dir/Font.ttf", "originalName": "Font.ttf", "bytes": 1024, "copy": true},
+                    {"id": "att0", "type": "attachment", "name": "ext.png", "originalName": "ext.png", "path": "/tmp/ext.png", "bytes": 512, "copy": true},
+                    {"id": "small-cover-t2", "type": "attachment", "name": "small_cover.jpg", "originalName": "small_cover.jpg", "bytes": 256, "copy": true, "properties": {"generatedCover": true}},
+                    {"id": "chapters", "type": "chapters", "entries": 2, "path": "/tmp/ext_ch.xml", "name": "ext_ch.xml", "copy": true}
+                ],
+                "global": {"destination": at.join("Film (1).mkv")}
+            }))
+            .expect("state"),
+            None,
+        );
+        app.learn_extract(true);
+
+        // Row 0: audio -> `r` encodes (`"re-encode"`), `e` unavailable.
+        assert_eq!(app.reads_as(Action::Encode), ("re-encode", true));
+        assert!(!app.is_available(Action::Extract));
+
+        // Row 1: embedded chapters -> `e` opens extract dialog with Extract & Extract & add + `.xml` suffix.
+        app.act(Action::MoveCursor(crate::app::Direction::Down));
+        assert_eq!(app.reads_as(Action::Extract), ("extract", true));
+        assert!(!app.is_available(Action::Encode));
+        assert_eq!(app.act(Action::Extract), None);
+        let chap_field = app.saving().expect("chapters extract dialog");
+        assert!(chap_field.is_extract());
+        assert_eq!(chap_field.name(), "Film.chapters.xml");
+        assert!(chap_field.has_extract_and_add());
+        assert_eq!(chap_field.extract_and_add_at(), Some(chap_field.save_at() + 1));
+        assert_eq!(chap_field.new_directory_at(), Some(chap_field.save_at() + 2));
+
+        // Clicking/selecting Extract & add on chapters emits AfterExtract::ImportChapters; plain name appends .xml.
+        clear_save_name(&mut app);
+        typed_save(&mut app, "custom");
+        app.key_in_saving(KeyCode::Tab, KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Tab, KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(
+            app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE),
+            Some(Request::Extract {
+                track: "t1".to_owned(),
+                path: at.join("custom.xml").to_string_lossy().into_owned(),
+                overwrite: false,
+                after: AfterExtract::ImportChapters,
+            })
+        );
+
+        // Row 2: standalone external chapters -> cannot be extracted (`rows_of` groups streams & chapters before attachments).
+        app.act(Action::MoveCursor(crate::app::Direction::Down));
+        assert!(!app.is_available(Action::Extract), "expected Extract unavailable on {:?}", app.current_track());
+
+        // Row 4 (skipping AttachmentsRule): embedded attachment -> `e` opens extract dialog with Extract + New directory (NO Extract & add) and verbatim filename.
+        app.act(Action::MoveCursor(crate::app::Direction::Down));
+        assert_eq!(app.reads_as(Action::Extract), ("extract", true));
+        assert_eq!(app.act(Action::Extract), None);
+        let att_field = app.saving().expect("attachment extract dialog");
+        assert_eq!(att_field.name(), "Font.ttf");
+        assert!(!att_field.has_extract_and_add());
+        assert_eq!(att_field.extract_and_add_at(), None);
+        assert_eq!(att_field.new_directory_at(), Some(att_field.save_at() + 1));
+        assert_eq!(
+            app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE),
+            Some(Request::Extract {
+                track: "t2".to_owned(),
+                path: at.join("Font.ttf").to_string_lossy().into_owned(),
+                overwrite: false,
+                after: AfterExtract::Nothing,
+            })
+        );
+
+        // Rows 5, 6: external attachment and generated cover cannot be extracted.
+        for _ in 0..2 {
+            app.act(Action::MoveCursor(crate::app::Direction::Down));
+            assert!(!app.is_available(Action::Extract), "expected Extract unavailable on {:?}", app.current_track());
+        }
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn overridden_chapters_extract_dialog_marks_original_in_status_and_buttons() {
+        let at = scratch("extract-overridden-chapters");
+        let movie = at.join("Film.mkv");
+
+        let mut app = App::starting_from(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": movie, "container": "Matroska"}],
+                "tracks": [{
+                    "id": "t1",
+                    "type": "chapters",
+                    "file": "f0",
+                    "entries": 2,
+                    "overridden": true,
+                    "replacement": "/tmp/edited.txt",
+                    "copy": true
+                }],
+                "global": {"destination": at.join("Film (1).mkv")}
+            }))
+            .expect("state"),
+            None,
+        );
+        app.learn_extract(true);
+
+        assert_eq!(app.reads_as(Action::Extract), ("extract original", true));
+        assert_eq!(app.act(Action::Extract), None);
+
+        let field = app.saving().expect("overridden chapters extract dialog");
+        assert_eq!(
+            field.extract_kind(),
+            Some(&ExtractKind::Chapters { overridden: true })
+        );
+
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal = ratatui::Terminal::new(backend).expect("terminal");
+        let layout = crate::layout::Layout::default();
+        let theme = crate::theme::Theme::dark();
+        let view = crate::ui::View::test_default(&app.state, app.facts(), &layout, &theme, app.mode());
+        terminal
+            .draw(|frame| {
+                crate::ui::save::render(frame, frame.area(), &view);
+            })
+            .expect("draw");
+
+        let buf = terminal.backend().buffer();
+        let rendered: String = (0..buf.area.height)
+            .map(|y| {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            rendered.contains(" extract original chapters "),
+            "missing dialog title:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("[ Extract orig ]"),
+            "missing Extract orig button:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("[ Extract & add orig ]"),
+            "missing Extract & add orig button:\n{rendered}"
+        );
+
+        let _ = std::fs::remove_dir_all(&at);
     }
 }

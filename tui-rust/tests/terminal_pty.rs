@@ -552,7 +552,7 @@ fn pty_two_step_ctrl_c_during_active_encode() {
     let enc_pid = read_pid_file(&enc_pid_file, Duration::from_secs(5));
 
     // Open encode box and confirm libopus.
-    session.write_bytes(b"e");
+    session.write_bytes(b"r");
     session.wait_for_plain("libopus", Duration::from_secs(5));
     session.write_bytes(b"\r");
     wait_for_file(&started_flag, Duration::from_secs(5));
@@ -649,7 +649,7 @@ time.sleep(30)
     let core_pid = read_pid_file(&core_pid_file, Duration::from_secs(5));
     let enc_pid = read_pid_file(&enc_pid_file, Duration::from_secs(5));
 
-    session.write_bytes(b"e");
+    session.write_bytes(b"r");
     session.wait_for_plain("libopus", Duration::from_secs(5));
     session.write_bytes(b"\r");
 

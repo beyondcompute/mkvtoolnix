@@ -796,7 +796,7 @@ mod tests {
             })
         };
 
-        for label in ["edit track", "edit column", "view", "encode", "append"] {
+        for label in ["edit track", "edit column", "view", "re-encode", "append"] {
             assert!(emphasised(label), "{label} is not emphasised");
         }
 

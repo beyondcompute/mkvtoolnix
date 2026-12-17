@@ -33,7 +33,7 @@ Capabilities are strings, and additive features are announced rather than implie
 by the protocol number, so a partial implementation can say what it supports:
 `merge`, `identify`, `structure`, `options`, `jobs`, `notifications`,
 `trackEditing`, `undo`, `languages`, `encodedTrack`, `trackEditBatch`,
-`moveOutcome`, `moveCheckpoint`, `coverArt`, `extractSubtitle`.
+`moveOutcome`, `moveCheckpoint`, `coverArt`, `extractSubtitle`, `extract`.
 
 ## Identification
 
@@ -61,8 +61,9 @@ settings.
 | `merge.validate` | wraps `findErrorInStructure`, never `verifyStructure` |
 | `merge.run {overwrite?, allowIncomplete?}` | validates inputs and standalone `chapters`, starts a mux, and returns `{started, state}` |
 | `merge.abort` | asks the running mux to stop and returns `{stopping, state}` |
+| `merge.extract {track, path, overwrite?}` | extracts a text subtitle, embedded attachment, or embedded chapters XML to disk and returns `{started, state}` |
 | `merge.extractSubtitle {track, path, overwrite?}` | extracts a text subtitle track to disk and returns `{started, state}` |
-| `merge.abortExtract` | asks the running subtitle extraction to stop and returns `{stopping, state}` |
+| `merge.abortExtract` | asks the running extraction to stop and returns `{stopping, state}` |
 
 With `persistMetadata: true`, saving copies edited chapter and tag files used
 by metadata rows — plus scratch-edited standalone chapters installed through
@@ -78,11 +79,25 @@ still prunes queue-owned metadata directories once no remaining job references
 them). Keep that metadata directory beside the project file when reopening it.
 Other metadata paths remain external references.
 
-Muxes, subtitle extractions, and size scans run off the dispatch thread (reporting
+Muxes, extractions, and size scans run off the dispatch thread (reporting
 `muxing`, `extracting`, or `measuring` in state) so other requests remain responsive.
 On Unix, aborting interrupts `mkvmerge`/`mkvextract` and kills it if it does not exit;
-on Windows, the core terminates the child process. Muxing and subtitle extraction
+on Windows, the core terminates the child process. Muxing and extraction
 are mutually exclusive within a session.
+
+`merge.extract` extracts a text subtitle stream (the same tracks accepted by
+`merge.extractSubtitle`), an embedded container attachment (`type: "attachment"`
+with `file`), or embedded container chapters (`type: "chapters"` with `file`).
+Embedded attachments write raw container bytes with user-writable permissions
+and without preview MIME filtering (bridging non-Matroska containers and
+Vorbis-comment pictures via `mkvmerge`). Embedded chapters always extract from
+the source container (ignoring any active `merge.replaceMetadata` override)
+and write Matroska XML via `mkvextract chapters`: Matroska sources preserve
+the full chapter tree and metadata, while non-Matroska inputs are bridged via
+`mkvmerge` (preserving what `mkvmerge` imports, e.g. start times and titles
+for MP4 without explicit end times). Standalone external chapters
+(`"chapters"`), external attachments, and generated cover thumbnails
+(`small-cover-*`) are refused with `-32602`.
 
 `merge.extractSubtitle` extracts a non-appended text subtitle stream (`SubRip/SRT`,
 `Timed Text`, `SubStationAlpha`, `WebVTT`, `UniversalSubtitleFormat`; excluding standalone
@@ -91,10 +106,10 @@ subtitle files and bitmap subtitles). Extractable subtitle tracks carry `extract
 appended, bitmap, or standalone subtitle tracks), derived by the same check
 `merge.extractSubtitle` enforces. Single Matroska inputs invoke `mkvextract`
 directly; non-Matroska, multi-part, and playlist inputs remux the stream into a
-scratch Matroska file via `mkvmerge` and extract it from there. Output is staged
-beside `path`, refuses to overwrite existing files unless `overwrite: true`,
-never overwrites open source files, and refuses `short`/`sparse` sources (and
-additional parts).
+scratch Matroska file via `mkvmerge` and extract it from there. Both extraction
+methods stage output beside `path`, refuse to overwrite existing files unless
+`overwrite: true`, never overwrite open source files, and refuse `short`/`sparse`
+sources (and additional parts).
 
 The core stages mux output beside the destination and refuses to replace an
 existing output unless `overwrite: true` is passed. Source files remain
@@ -406,9 +421,9 @@ Notifications have no ID and expect no reply.
 | `merge.line` | a mux diagnostic, with `text` and `kind` (`info`, `warning`, or `error`) |
 | `merge.measured` | a scan finished |
 | `merge.finished` | a mux finished, with `status` and either `exitCode`, `warnings`, and `errors`, or an `error` string if running the mux threw an exception |
-| `merge.extractProgress` | during subtitle extraction |
-| `merge.extractLine` | a subtitle extraction diagnostic, with `text` and `kind` (`info`, `warning`, or `error`) |
-| `merge.extractFinished` | subtitle extraction finished, with `status`, `path`, and either `exitCode`, `warnings`, and `errors`, or an `error` string |
+| `merge.extractProgress` | during extraction |
+| `merge.extractLine` | an extraction diagnostic, with `text` and `kind` (`info`, `warning`, or `error`) |
+| `merge.extractFinished` | extraction finished, with `status`, `path`, and either `exitCode`, `warnings`, and `errors`, or an `error` string |
 | `jobs.progress` | |
 | `jobs.line` | |
 

@@ -24,11 +24,10 @@ pub fn bar_hints(application: &app::App, keymap: &[keys::Binding]) -> Vec<ui::Hi
 
             let opens_surface = actions.len() == 1
                 && actions[0].opens_a_surface()
-                && !(actions[0] == app::Action::Encode
-                    && matches!(
-                        application.activity(),
-                        app::Activity::Encoding | app::Activity::Extracting
-                    ));
+                && !((actions[0] == app::Action::Encode
+                    && application.activity() == app::Activity::Encoding)
+                    || (actions[0] == app::Action::Extract
+                        && application.activity() == app::Activity::Extracting));
 
             Some(ui::Hint {
                 key: hint,

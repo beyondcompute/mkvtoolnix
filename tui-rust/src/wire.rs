@@ -152,7 +152,15 @@ pub struct AddFiles {
     pub attachments: Vec<String>,
 }
 
-/// Extracts a text subtitle track to `path` (`merge.extractSubtitle`).
+/// Extracts a text subtitle, embedded attachment, or embedded chapters XML to `path` (`merge.extract`).
+#[derive(Serialize)]
+pub struct Extract {
+    pub track: String,
+    pub path: String,
+    pub overwrite: bool,
+}
+
+/// Legacy subtitle-only extraction (`merge.extractSubtitle`) fallback for older cores.
 #[derive(Serialize)]
 pub struct ExtractSubtitle {
     pub track: String,
@@ -160,7 +168,7 @@ pub struct ExtractSubtitle {
     pub overwrite: bool,
 }
 
-/// Stops an active subtitle extraction (`merge.abortExtract`).
+/// Stops an active extraction (`merge.abortExtract`).
 #[derive(Serialize)]
 pub struct AbortExtract {}
 
@@ -736,6 +744,7 @@ methods! {
     SetGlobal       => "merge.set",          StateReply;
     Run             => "merge.run",          StateReply;
     Abort           => "merge.abort",        StateReply;
+    Extract         => "merge.extract",      StateReply;
     ExtractSubtitle => "merge.extractSubtitle", StateReply;
     AbortExtract    => "merge.abortExtract", StateReply;
     Measure         => "merge.measure",      Acknowledged;

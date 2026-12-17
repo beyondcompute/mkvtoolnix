@@ -267,7 +267,7 @@ impl Action {
             Self::ClearCell => "clear",
             Self::EditDestination => "destination",
             Self::Mux => "mux",
-            Self::Encode => "encode",
+            Self::Encode => "re-encode",
             Self::Extract => "extract",
             Self::Open => "open",
             Self::OpenAttachments => "attach",

@@ -16,6 +16,20 @@ pub enum Target {
     Tags(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExtractKind {
+    Subtitle { extension: String },
+    Chapters { overridden: bool },
+    Attachment,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterExtract {
+    Nothing,
+    AddUnselected,
+    ImportChapters,
+}
+
 /// Request returned by navigation so state transitions stay pure and RPC happens in one place.
 #[must_use]
 #[derive(Debug, Clone, PartialEq)]
@@ -124,11 +138,11 @@ pub enum Request {
         allow_incomplete: bool,
     },
     Abort,
-    ExtractSubtitle {
+    Extract {
         track: String,
         path: String,
         overwrite: bool,
-        add_after: bool,
+        after: AfterExtract,
     },
     AbortExtract,
     /// Set one property across one or more tracks.
@@ -174,7 +188,7 @@ impl Request {
             | Self::SetGlobal { .. }
             | Self::Mux { .. }
             | Self::Abort
-            | Self::ExtractSubtitle { .. }
+            | Self::Extract { .. }
             | Self::AbortExtract
             | Self::SetTrack { .. } => false,
         }

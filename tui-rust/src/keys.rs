@@ -133,7 +133,8 @@ pub fn default_keymap() -> Vec<Binding> {
         plain(KeyCode::Char('v'), Action::View, Some("v")),
         plain(KeyCode::Char('c'), Action::CoverArt, Some("c")),
         plain(KeyCode::Char('m'), Action::Mux, Some("m")),
-        plain(KeyCode::Char('e'), Action::Encode, Some("e")),
+        plain(KeyCode::Char('r'), Action::Encode, Some("r")),
+        plain(KeyCode::Char('e'), Action::Extract, Some("e")),
         with(
             KeyModifiers::CONTROL,
             KeyCode::Char('u'),
@@ -291,9 +292,9 @@ mod tests {
         ),
         (
             "x",
-            "no word to be the first letter of. `e` is encode and `r` reads as \
-             reload; `x` was taken because it is free, short and confusable with \
-             nothing -- see the binding",
+            "no word to be the first letter of. `e` is extract and `r` is \
+             re-encode; `x` was taken because it is free, short and confusable \
+             with nothing -- see the binding",
         ),
         (
             "ctrl+u",

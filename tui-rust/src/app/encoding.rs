@@ -1545,7 +1545,7 @@ mod tests {
         let mut sub_app = App::new(sub_state);
         sub_app.learn_extract_subtitle(true);
         sub_app.focus = crate::app::Focus::Tracks;
-        match sub_app.plan(crate::app::Action::Encode) {
+        match sub_app.plan(crate::app::Action::Extract) {
             Some(crate::app::Transition::Message(msg)) => {
                 assert!(msg.contains("incomplete"), "unexpected subtitle message: {msg}");
             }

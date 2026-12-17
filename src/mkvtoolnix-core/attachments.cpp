@@ -428,14 +428,38 @@ viewAttachmentData(QByteArray const &bytes, QString const &into, QString &error)
   return copyForViewing(source, into, error);
 }
 
-std::optional<Viewable>
-extractAttachment(QString const &fileName,
-                  uint64_t uid,
-                  uint64_t ordinal,
-                  QString const &into,
-                  QString const &namePrefix,
-                  QString &error,
-                  bool *notFoundInContainer) {
+bool
+writeBytesAtomicallyToFile(QString const &path,
+                           unsigned char const *bytes,
+                           std::size_t size,
+                           QString &error) {
+  QFile out{path};
+  if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    error = Q("could not write %1").arg(path);
+    return false;
+  }
+
+  auto wanted  = static_cast<qint64>(size);
+  auto written = out.write(reinterpret_cast<char const *>(bytes), wanted);
+  out.close();
+
+  if (written != wanted) {
+    QFile::remove(path);
+    error = Q("only %1 of %2 bytes could be written").arg(written).arg(wanted);
+    return false;
+  }
+
+  return true;
+}
+
+template<typename Fn>
+bool
+withAttachedData(QString const &fileName,
+                 uint64_t uid,
+                 uint64_t ordinal,
+                 QString &error,
+                 bool *notFoundInContainer,
+                 Fn &&fn) {
   if (notFoundInContainer)
     *notFoundInContainer = false;
 
@@ -453,7 +477,7 @@ extractAttachment(QString const &fileName,
 
     if (!ok) {
       error = Q("%1 could not be read").arg(fileName);
-      return {};
+      return false;
     }
 
     auto element = analyzer->read_all(EBML_INFO(libmatroska::KaxAttachments));
@@ -463,7 +487,7 @@ extractAttachment(QString const &fileName,
       if (notFoundInContainer)
         *notFoundInContainer = true;
       error = Q("%1 has no attachments").arg(fileName);
-      return {};
+      return false;
     }
 
     auto attached = attachmentIn(*holder, uid, ordinal);
@@ -471,16 +495,50 @@ extractAttachment(QString const &fileName,
       if (notFoundInContainer)
         *notFoundInContainer = true;
       error = Q("that attachment is not in %1").arg(fileName);
-      return {};
+      return false;
     }
 
     auto data = find_child<libmatroska::KaxFileData>(attached);
     if (!data || (data->GetSize() == 0)) {
       error = Q("that attachment holds no data");
-      return {};
+      return false;
     }
 
-    auto kind   = kindOf(data->GetBuffer(), data->GetSize());
+    return fn(*attached, *data);
+
+  } catch (mtx::mm_io::exception const &ex) {
+    error = Q("%1 could not be opened: %2").arg(fileName).arg(Q(ex.what()));
+    return false;
+
+  } catch (mtx::kax_analyzer_x const &ex) {
+    error = Q("%1 is not a Matroska file this can read: %2").arg(fileName).arg(Q(ex.what()));
+    return false;
+
+  // Nothing may escape: this runs on the dispatch thread, and an exception
+  // leaving it takes the session with it. A damaged file is exactly the input
+  // that reaches here, so the catch-all is the point rather than a formality.
+  } catch (std::exception const &ex) {
+    error = Q("%1 could not be read: %2").arg(fileName).arg(Q(ex.what()));
+    return false;
+
+  } catch (...) {
+    error = Q("%1 could not be read").arg(fileName);
+    return false;
+  }
+}
+
+std::optional<Viewable>
+extractAttachment(QString const &fileName,
+                  uint64_t uid,
+                  uint64_t ordinal,
+                  QString const &into,
+                  QString const &namePrefix,
+                  QString &error,
+                  bool *notFoundInContainer) {
+  std::optional<Viewable> result;
+  withAttachedData(fileName, uid, ordinal, error, notFoundInContainer,
+                   [&](libmatroska::KaxAttached &attached, libmatroska::KaxFileData const &data) {
+    auto kind   = kindOf(data.GetBuffer(), data.GetSize());
     auto suffix = extensionFor(kind);
 
     // Refused rather than failed, and worded so a front-end can tell the two
@@ -489,15 +547,15 @@ extractAttachment(QString const &fileName,
     // had checked it.
     if (kind.isEmpty() || suffix.isEmpty()) {
       error = Q("not a kind of file this offers to open");
-      return {};
+      return false;
     }
 
     if (!QDir{}.mkpath(into)) {
       error = Q("could not make the directory %1").arg(into);
-      return {};
+      return false;
     }
 
-    auto declared = find_child_value<libmatroska::KaxFileName>(attached);
+    auto declared = find_child_value<libmatroska::KaxFileName>(&attached);
     auto stem     = safeStem(QFileInfo{Q(declared)}.completeBaseName());
 
     auto leaf = stem.isEmpty() ? namePrefix : namePrefix + Q("-") + stem;
@@ -511,47 +569,30 @@ extractAttachment(QString const &fileName,
       QFile::remove(path);
     }
 
-    QFile out{path};
-    if (!out.open(QIODevice::WriteOnly)) {
-      error = Q("could not write %1").arg(path);
-      return {};
-    }
-
-    auto wanted  = static_cast<qint64>(data->GetSize());
-    auto written = out.write(reinterpret_cast<char const *>(data->GetBuffer()), wanted);
-    out.close();
-
-    if (written != wanted) {
-      QFile::remove(path);
-      error = Q("only %1 of %2 bytes could be written").arg(written).arg(wanted);
-      return {};
-    }
+    if (!writeBytesAtomicallyToFile(path, data.GetBuffer(), data.GetSize(), error))
+      return false;
 
     // After the writing rather than before, or the write would need the
     // permission this takes away.
     QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::ReadGroup | QFileDevice::ReadOther);
 
-    return Viewable{path, kind, data->GetSize()};
+    result = Viewable{path, kind, data.GetSize()};
+    return true;
+  });
+  return result;
+}
 
-  } catch (mtx::mm_io::exception const &ex) {
-    error = Q("%1 could not be opened: %2").arg(fileName).arg(Q(ex.what()));
-    return {};
-
-  } catch (mtx::kax_analyzer_x const &ex) {
-    error = Q("%1 is not a Matroska file this can read: %2").arg(fileName).arg(Q(ex.what()));
-    return {};
-
-  // Nothing may escape: this runs on the dispatch thread, and an exception
-  // leaving it takes the session with it. A damaged file is exactly the input
-  // that reaches here, so the catch-all is the point rather than a formality.
-  } catch (std::exception const &ex) {
-    error = Q("%1 could not be read: %2").arg(fileName).arg(Q(ex.what()));
-    return {};
-
-  } catch (...) {
-    error = Q("%1 could not be read").arg(fileName);
-    return {};
-  }
+bool
+extractRawAttachment(QString const &fileName,
+                     uint64_t uid,
+                     uint64_t ordinal,
+                     QString const &destPath,
+                     QString &error,
+                     bool *notFoundInContainer) {
+  return withAttachedData(fileName, uid, ordinal, error, notFoundInContainer,
+                          [&](libmatroska::KaxAttached &, libmatroska::KaxFileData const &data) {
+    return writeBytesAtomicallyToFile(destPath, data.GetBuffer(), data.GetSize(), error);
+  });
 }
 
 std::optional<Viewable>

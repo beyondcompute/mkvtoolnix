@@ -767,8 +767,8 @@ fn subtitle_extraction_and_unselected_add_work_end_to_end() {
 
         let mut encoder = None;
         let mut reordering = None;
-        assert_eq!(app.act(Action::Encode), None);
-        assert!(app.saving().is_some_and(|s| s.is_extract_subtitle()));
+        assert_eq!(app.act(Action::Extract), None);
+        assert!(app.saving().is_some_and(|s| s.is_extract()));
 
         // Select `Extract & add` (`Tab` -> `Tab` -> `Right` -> `Enter`).
         app.key_in_saving(crossterm::event::KeyCode::Tab, crossterm::event::KeyModifiers::NONE);
@@ -780,7 +780,7 @@ fn subtitle_extraction_and_unselected_add_work_end_to_end() {
 
         let expected_out = scratch.join("Show.en.srt");
         assert!(
-            matches!(&request, Request::ExtractSubtitle { path, add_after: true, overwrite: false, .. } if path == expected_out.to_str().unwrap()),
+            matches!(&request, Request::Extract { path, after: mkvtui::command::AfterExtract::AddUnselected, overwrite: false, .. } if path == expected_out.to_str().unwrap()),
             "unexpected extract request: {request:?}"
         );
 
@@ -1150,5 +1150,139 @@ fn chapter_errors_keep_the_reason_visible_and_full_paths_in_the_log() {
         assert!(logged.contains("edits kept at") && logged.contains(path));
         let screen = mkvtui::preview::Preview::from_app(app).render(100, 24).lines().join("\n");
         assert!(screen.contains("ChapterTimeStart") && screen.contains("bad.xml"), "{screen}");
+    });
+}
+
+#[test]
+fn extracts_embedded_attachment_raw_bytes_and_extracts_and_imports_chapters_against_core() {
+    let Some(mkvmerge) = common::mkvmerge_binary() else {
+        return;
+    };
+
+    with_core!(client, scratch, {
+        let wav = generate_inputs(scratch, &["Clip.wav"]);
+        let raw_bytes = b"\x00\x01\xffRAW_PAYLOAD\x02\x03".to_vec();
+        let raw_in = scratch.join("payload.bin");
+        std::fs::write(&raw_in, &raw_bytes).expect("write payload");
+        let ex2 = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/example-chapters-2.xml");
+
+        let source = scratch.join("Clip.mkv");
+        common::run_mkvmerge(
+            &mkvmerge,
+            &source,
+            &[
+                "--chapters",
+                ex2.to_str().unwrap(),
+                "--attachment-mime-type",
+                "application/octet-stream",
+                "--attach-file",
+                raw_in.to_str().unwrap(),
+                &wav[0],
+            ],
+        );
+        std::fs::remove_file(&raw_in).expect("remove source payload fixture so extraction creates it fresh");
+
+        let state: State = serde_json::from_value(
+            client
+                .call("merge.addFiles", json!({ "paths": [source.to_str().unwrap()] }))
+                .expect("add Clip.mkv"),
+        )
+        .expect("state");
+
+        let mut app = App::new(state);
+        app.learn_extract(true);
+        app.set_viewport(12, 8, 8, 8);
+        let mut encoder = None;
+        let mut reordering = None;
+
+        // 1. Select embedded attachment row and extract raw bytes via `e`.
+        let att_row = app
+            .rows()
+            .iter()
+            .position(|row| {
+                row.track()
+                    .and_then(|idx| app.state.track(idx))
+                    .is_some_and(|t| t.is_attachment() && !t.is_external_attachment())
+            })
+            .expect("embedded attachment row");
+        app.tracks.move_to(att_row, app.rows().len(), 8);
+        assert_eq!(app.act(Action::Extract), None);
+        assert_eq!(app.saving().expect("extract attachment dialog").name(), "payload.bin");
+        let att_req = app
+            .key_in_saving(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::NONE)
+            .expect("Enter commits attachment extract");
+        mkvtui::session::apply(&mut client, &mut encoder, &mut app, att_req, &mut reordering);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while app.activity() == mkvtui::app::Activity::Extracting {
+            assert!(std::time::Instant::now() < deadline, "attachment extract timed out");
+            let _ = mkvtui::session::drain_notifications(&mut client, &mut app);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        // Default directory is `scratch`, where `payload.bin` already exists, or rename? Wait: `payload.bin` wasn't an open source file, AND it existed in `scratch`, so Enter popped Confirm overwrite!
+        // Confirm overwrite cleanly or extract to a non-colliding filename if Confirm opened.
+        if app.mode().confirming().is_some() {
+            let confirm_req = app
+                .key_in_confirm(crossterm::event::KeyCode::Char('y'), crossterm::event::KeyModifiers::NONE)
+                .expect("y overwrites payload.bin");
+            mkvtui::session::apply(&mut client, &mut encoder, &mut app, confirm_req, &mut reordering);
+            while app.activity() == mkvtui::app::Activity::Extracting {
+                assert!(std::time::Instant::now() < deadline, "attachment extract timed out");
+                let _ = mkvtui::session::drain_notifications(&mut client, &mut app);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+        assert_eq!(std::fs::read(&raw_in).expect("extracted payload"), raw_bytes);
+
+        // 2. Select embedded chapters row, extract + import via `Extract & add` -> becomes active standalone §+ chapters and deselects embedded chapters.
+        let chap_row = app
+            .rows()
+            .iter()
+            .position(|row| {
+                row.track()
+                    .and_then(|idx| app.state.track(idx))
+                    .is_some_and(|t| t.is_chapters() && !t.is_external_chapters())
+            })
+            .expect("embedded chapters row");
+        app.tracks.move_to(chap_row, app.rows().len(), 8);
+        assert_eq!(app.act(Action::Extract), None);
+        assert_eq!(app.saving().expect("extract chapters dialog").name(), "Clip.chapters.xml");
+        app.key_in_saving(crossterm::event::KeyCode::Tab, crossterm::event::KeyModifiers::NONE);
+        app.key_in_saving(crossterm::event::KeyCode::Tab, crossterm::event::KeyModifiers::NONE);
+        app.key_in_saving(crossterm::event::KeyCode::Right, crossterm::event::KeyModifiers::NONE);
+        let chap_req = app
+            .key_in_saving(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::NONE)
+            .expect("Enter on Extract & add");
+        mkvtui::session::apply(&mut client, &mut encoder, &mut app, chap_req, &mut reordering);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while app.activity() == mkvtui::app::Activity::Extracting {
+            assert!(std::time::Instant::now() < deadline, "chapters extract timed out");
+            let _ = mkvtui::session::drain_notifications(&mut client, &mut app);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        let extracted_xml = scratch.join("Clip.chapters.xml");
+        assert!(extracted_xml.is_file(), "expected extracted Clip.chapters.xml");
+        let standalone = app
+            .state
+            .tracks
+            .iter()
+            .find(|t| t.is_external_chapters())
+            .expect("extracted chapters imported as standalone row");
+        assert_eq!(standalone.entries(), Some(2));
+        let embedded_chap = app
+            .state
+            .tracks
+            .iter()
+            .find(|t| t.is_chapters() && !t.is_external_chapters())
+            .expect("embedded chapters row");
+        assert!(!embedded_chap.copy, "embedded chapters should auto-deselect on Extract & add");
+
+        // One undo reverts the imported standalone chapters + embedded chapter deselection.
+        mkvtui::session::apply(&mut client, &mut encoder, &mut app, Request::Undo, &mut reordering);
+        assert!(!app.state.tracks.iter().any(|t| t.is_external_chapters()));
+        assert!(app.state.tracks.iter().any(|t| t.is_chapters() && t.copy));
     });
 }

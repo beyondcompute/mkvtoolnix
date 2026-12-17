@@ -37,6 +37,7 @@ struct Open {
 
 struct Save { QString path; bool persistMetadata; };
 struct Run { bool overwrite; bool allowIncomplete; };
+struct Extract { QString track; QString path; bool overwrite; };
 struct ExtractSubtitle { QString track; QString path; bool overwrite; };
 struct AbortExtract {};
 struct Identify { QString path; };
@@ -158,7 +159,7 @@ struct RemoveJob { QUuid uuid; QString uuidText; };
 
 using Request = std::variant<Hello, Shutdown, State, Measure, BuildOptions, Validate, Abort,
                              GlobalSchema, TrackSchema, FileTypes, ListJobs, RunPending,
-                             New, Open, Save, Run, ExtractSubtitle, AbortExtract, Identify, AddFiles, InstallEncodedTrack, AppendFiles, UnappendFiles,
+                             New, Open, Save, Run, Extract, ExtractSubtitle, AbortExtract, Identify, AddFiles, InstallEncodedTrack, AppendFiles, UnappendFiles,
                              RemoveFiles, MoveFiles, MoveTracks, CanDrop, ChaptersOf, ViewAttachment,
                              AddAttachments, RemoveAttachments, CoverArtContext, PreviewCoverArt, ApplyCoverArt,
                              EditTags, ReplaceMetadata, SetCopy, SetTrack, EditTracks, SetGlobal, Undo, Redo,

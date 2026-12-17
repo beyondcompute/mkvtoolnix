@@ -17,7 +17,7 @@ managing cover art, plus chapter/tag editing in `$EDITOR`.
 
 #### Extra features of the TUI:
   * Re-encoding audio tracks (optional, available when `ffmpeg` is installed).
-  * Extracting text subtitles.
+  * Extracting text subtitles, attachments and chapters.
   * Scanning and displaying file/track sizes (even when there are no tags).
   * Editing a single track’s parameters or a whole column (all *track names*, for example) in `$EDITOR`.
 
@@ -35,7 +35,7 @@ managing cover art, plus chapter/tag editing in `$EDITOR`.
 - **Thin, synchronous terminal frontend (`mkvtui`, Rust):** Holds no merge logic
   of its own (dark/light/plain themes, mouse and keyboard) and serves as a
   behavioral reference for future graphical or web frontends. Long-running work
-  (muxing, re-encoding, size scans, subtitle extraction) runs off-thread with
+  (muxing, re-encoding, size scans, extraction) runs off-thread with
   streaming progress; keeping the UI loop synchronous (`std::thread` + channels,
   no `async`/Tokio) keeps `$EDITOR` handoffs clean, avoids out-of-order state
   bugs and keeps tests deterministic — at the cost of blocking renders during
@@ -58,7 +58,7 @@ managing cover art, plus chapter/tag editing in `$EDITOR`.
   beside the destination with overwrite protection (shared with GUI job
   handoff), explicit foreground recovery for incomplete inputs, background
   per-track size measurement (skipping unnecessary Adler-32 hashing), cover-art
-  management and text subtitle extraction. Stopping a mux discards staged output
+  management and asset extraction. Stopping a mux discards staged output
   (no pause/resume across exit), staging needs space on the destination’s
   filesystem and completeness checks (`▲`) detect truncated files and sparse
   holes, not downloads preallocated with real zeros.

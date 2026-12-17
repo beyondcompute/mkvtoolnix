@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::app;
-use crate::command::Request;
+use crate::command::{AfterExtract, Request};
 use crate::core::client::{CallError, Client};
 use crate::model::{self, State};
 use crate::wire::{self, Note};
@@ -136,21 +136,30 @@ pub fn apply(
             Err(error) => Err(error),
         },
         Request::Abort => client.ask(wire::Abort {}).map(|reply| Some(reply.state)),
-        Request::ExtractSubtitle {
+        Request::Extract {
             track,
             path,
             overwrite,
-            add_after,
-        } => client
-            .ask(wire::ExtractSubtitle {
-                track,
-                path: path.clone(),
-                overwrite,
-            })
-            .map(|reply| {
-                application.start_extract(path, add_after);
+            after,
+        } => {
+            let reply = if application.supports_extract() {
+                client.ask(wire::Extract {
+                    track,
+                    path: path.clone(),
+                    overwrite,
+                })
+            } else {
+                client.ask(wire::ExtractSubtitle {
+                    track,
+                    path: path.clone(),
+                    overwrite,
+                })
+            };
+            reply.map(|reply| {
+                application.start_extract(path, after);
                 Some(reply.state)
-            }),
+            })
+        }
         Request::AbortExtract => client
             .ask(wire::AbortExtract {})
             .map(|reply| Some(reply.state)),
@@ -746,26 +755,41 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
 
     let (refresh, add_extracted) = apply_notifications_with_extract(&notes, application);
 
-    if let Some((path, clean)) = add_extracted {
+    if let Some((path, after, clean)) = add_extracted {
+        let select = matches!(after, AfterExtract::ImportChapters);
         match client.ask(wire::AddFiles {
             paths: vec![path.clone()],
-            select: Some(false),
+            select: Some(select),
             attachments: Vec::new(),
         }) {
             Ok(added) => {
                 application.adopt(added.state);
-                measure(client, application);
-                let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
-                let text = format!("extracted & added {name} (unselected)");
-                if clean {
-                    application.set_ok(text);
+                if select {
+                    let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
+                    let text = if added.notices.is_empty() {
+                        format!("extracted & imported {name}")
+                    } else {
+                        format!("extracted · {}", added.notices.join(" · "))
+                    };
+                    if clean {
+                        application.set_ok(text);
+                    } else {
+                        application.set_notice(text);
+                    }
                 } else {
-                    application.set_notice(text);
+                    measure(client, application);
+                    let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
+                    let text = format!("extracted & added {name} (unselected)");
+                    if clean {
+                        application.set_ok(text);
+                    } else {
+                        application.set_notice(text);
+                    }
                 }
                 return true;
             }
             Err(error) => application.set_error(format!(
-                "extracted subtitle, but could not add to project: {}",
+                "extracted file, but could not add to project: {}",
                 error.user_message()
             )),
         }
@@ -794,7 +818,7 @@ fn apply_notifications(
 fn apply_notifications_with_extract(
     notes: &[crate::core::client::Notification],
     application: &mut app::App,
-) -> (bool, Option<(String, bool)>) {
+) -> (bool, Option<(String, AfterExtract, bool)>) {
     let mut refresh = false;
     let mut add_extracted = None;
     let now = app::Message::now();
@@ -900,7 +924,7 @@ fn apply_notifications_with_extract(
                     application.set_error("the core sent an unreadable extraction completion".into());
                     continue;
                 };
-                let (path, add_after) = job.unwrap_or((finished.path.clone(), false));
+                let (path, after) = job.unwrap_or((finished.path.clone(), AfterExtract::Nothing));
                 let target_path = if finished.path.is_empty() {
                     path
                 } else {
@@ -913,14 +937,14 @@ fn apply_notifications_with_extract(
 
                 let summary = match finished.status {
                     wire::Outcome::Ok => {
-                        if add_after && !target_path.is_empty() {
-                            add_extracted = Some((target_path.clone(), true));
+                        if after != AfterExtract::Nothing && !target_path.is_empty() {
+                            add_extracted = Some((target_path.clone(), after, true));
                         }
                         format!("extracted {name}")
                     }
                     wire::Outcome::Warnings => {
-                        if add_after && !target_path.is_empty() {
-                            add_extracted = Some((target_path.clone(), false));
+                        if after != AfterExtract::Nothing && !target_path.is_empty() {
+                            add_extracted = Some((target_path.clone(), after, false));
                         }
                         let unit = if finished.warnings == 1 {
                             "warning"

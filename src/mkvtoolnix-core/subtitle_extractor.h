@@ -29,6 +29,24 @@ std::optional<QString> subtitleExtensionFor(QString const &codec, QString const 
 /// When `reason` is non-null and extraction is disallowed, writes the user-facing error.
 std::optional<QString> extractableSubtitleExtension(Merge::Track const &track, QString *reason = nullptr);
 
+enum class ExtractAssetKind {
+  Subtitle,
+  Attachment,
+  Chapters,
+};
+
+struct ExtractJob {
+  ExtractAssetKind kind{ExtractAssetKind::Subtitle};
+  QStringList      sourceFiles;
+  int64_t          trackId{};
+  uint64_t         attachmentUid{};
+  uint64_t         attachmentOrdinal{};
+  QString          destination;
+  bool             directMatroska{true};
+  bool             overwrite{};
+  QStringList      protectedPaths;
+};
+
 struct SubtitleExtractJob {
   QStringList sourceFiles;
   int64_t     trackId{};
@@ -38,6 +56,7 @@ struct SubtitleExtractJob {
   QStringList protectedPaths;
 };
 
+MuxOutcome runExtraction(ExtractJob const &job, MuxCallbacks const &callbacks = {});
 MuxOutcome runSubtitleExtraction(SubtitleExtractJob const &job, MuxCallbacks const &callbacks = {});
 
 }

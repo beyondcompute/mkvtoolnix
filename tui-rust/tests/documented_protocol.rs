@@ -203,6 +203,15 @@ fn sent() -> Vec<(&'static str, &'static str, Value)> {
         ),
         entry!("Run", wire::Run, wire::Run { overwrite: false, allow_incomplete: true }),
         entry!(
+            "Extract",
+            wire::Extract,
+            wire::Extract {
+                track: "t2".to_owned(),
+                path: "out.srt".to_owned(),
+                overwrite: false,
+            }
+        ),
+        entry!(
             "ExtractSubtitle",
             wire::ExtractSubtitle,
             wire::ExtractSubtitle {

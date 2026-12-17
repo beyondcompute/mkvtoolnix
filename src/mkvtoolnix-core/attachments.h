@@ -126,6 +126,15 @@ std::optional<Viewable> extractEmbeddedAttachment(Merge::Track const &track,
                                                   QString const &namePrefix,
                                                   QString &error);
 
+/// Extracts raw bytes of an embedded Matroska attachment directly to `destPath`
+/// with normal user-writable permissions (without MIME sniffing or rewriting).
+bool extractRawAttachment(QString const &fileName,
+                          uint64_t uid,
+                          uint64_t ordinal,
+                          QString const &destPath,
+                          QString &error,
+                          bool *notFoundInContainer = nullptr);
+
 std::optional<Viewable> viewAttachmentFile(QString const &fileName, QString const &into, QString &error);
 std::optional<Viewable> viewAttachmentData(QByteArray const &bytes, QString const &into, QString &error);
 

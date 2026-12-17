@@ -7284,6 +7284,119 @@ scenario "standalone chapter edits persist across save and queued CWD, unreadabl
   end
 end
 
+scenario "merge.extract extracts embedded attachments, raw binaries, chapters XML (including MP4 bridge), and text subtitles while guarding invalid targets" do |c, tmp_dir|
+  ex2 = File.join(ROOT_DIR, "examples", "example-chapters-2.xml")
+  wav = write_wav(File.join(tmp_dir, "clip.wav"), 48_000)
+  srt = File.join(tmp_dir, "sub.srt")
+  File.write(srt, "1\n00:00:00,000 --> 00:00:01,000\nExtracted line\n\n")
+  img = write_png(File.join(tmp_dir, "cover.png"))
+  raw_bytes = (0..255).to_a.pack("C*") + "\x00\xffBIN\x01\x02\x03".b
+  raw_bin = File.join(tmp_dir, "custom.bin")
+  File.binwrite(raw_bin, raw_bytes)
+
+  src_mkv = File.join(tmp_dir, "bundle.mkv")
+  expect(system(MKVMERGE, "-q", "-o", src_mkv,
+                "--chapters", ex2,
+                "--attach-file", img,
+                "--attachment-mime-type", "application/octet-stream", "--attach-file", raw_bin,
+                wav, srt),
+         "failed to build bundle.mkv")
+
+  hello = c.result("core.hello")
+  expect(hello["capabilities"].include?("extract"), "expected extract capability in core.hello: #{hello.inspect}")
+
+  state = c.result("merge.new", "paths" => [ src_mkv ])
+  audio = state["tracks"].find { |t| t["type"] == "audio" }
+  sub   = state["tracks"].find { |t| t["type"] == "subtitles" }
+  chap  = state["tracks"].find { |t| t["type"] == "chapters" }
+  atts  = state["tracks"].select { |t| t["type"] == "attachment" }
+  img_att = atts.find { |a| a["name"] == "cover.png" }
+  bin_att = atts.find { |a| a["name"] == "custom.bin" }
+  expect(audio && sub && chap && img_att && bin_att, "expected all track types in bundle.mkv: #{state['tracks'].inspect}")
+
+  # 1. Extract embedded raw binary attachment (bypassing preview MIME allowlist) -> byte-identical & writable.
+  out_bin = File.join(tmp_dir, "extracted_custom.bin")
+  c.result("merge.extract", "track" => bin_att["id"], "path" => out_bin)
+  fin_bin = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(fin_bin["status"] == "ok", "attachment binary extraction failed: #{fin_bin.inspect}")
+  expect(File.binread(out_bin) == raw_bytes, "extracted binary bytes differed from input")
+  expect(File.writable?(out_bin), "extracted attachment should be user-writable")
+
+  # Overwrite refusal vs overwrite: true.
+  err_exists = c.call("merge.extract", "track" => img_att["id"], "path" => out_bin)["error"]
+  expect(err_exists && err_exists["code"] == -32602, "expected overwrite refusal: #{err_exists.inspect}")
+  c.result("merge.extract", "track" => img_att["id"], "path" => out_bin, "overwrite" => true)
+  fin_img = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(fin_img["status"] == "ok" && File.binread(out_bin) == File.binread(img), "overwrite PNG extraction mismatch")
+
+  # 2. Extract embedded chapters XML -> lossless editions, nested atoms, ISO-8859-1 Ouvertüre preserved.
+  out_chap = File.join(tmp_dir, "extracted_chapters.xml")
+  c.result("merge.extract", "track" => chap["id"], "path" => out_chap)
+  fin_chap = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(fin_chap["status"] == "ok", "chapters extraction failed: #{fin_chap.inspect}")
+  chap_doc = REXML::Document.new(File.read(out_chap))
+  expect(chap_doc.elements.to_a("//EditionEntry").size == 1 &&
+         chap_doc.elements.to_a("//ChapterAtom").size == 8 &&
+         chap_doc.elements.to_a("//ChapterAtom/ChapterAtom").size == 6,
+         "expected lossless 1/8/6 chapters hierarchy in #{out_chap}")
+  expect(File.read(out_chap).force_encoding("UTF-8").include?("Ouvertüre"), "expected Ouvertüre preserved in extracted XML")
+
+  # 3. Extract text subtitle via merge.extract.
+  out_srt = File.join(tmp_dir, "extracted.srt")
+  c.result("merge.extract", "track" => sub["id"], "path" => out_srt)
+  fin_srt = c.wait_for_notification("merge.extractFinished")["params"]
+  expect(fin_srt["status"] == "ok" && File.read(out_srt).include?("Extracted line"), "subtitle extraction via merge.extract failed")
+
+  # 4. MP4 chapters extraction via mkvmerge bridge (if ffmpeg is available).
+  if system("which ffmpeg > /dev/null 2>&1")
+    meta_txt = File.join(tmp_dir, "ffmeta.txt")
+    mp4_in   = File.join(tmp_dir, "with_chapters.mp4")
+    File.write(meta_txt, ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=MP4 Intro\n")
+    if system("ffmpeg", "-y", "-nostdin", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-i", meta_txt,
+              "-t", "1", "-map_metadata", "1", "-c:a", "aac", mp4_in, out: File::NULL, err: File::NULL)
+      mp4_state = c.result("merge.new", "paths" => [ mp4_in ])
+      mp4_chap = mp4_state["tracks"].find { |t| t["type"] == "chapters" }
+      if mp4_chap
+        out_mp4_xml = File.join(tmp_dir, "mp4_chapters.xml")
+        c.result("merge.extract", "track" => mp4_chap["id"], "path" => out_mp4_xml)
+        fin_mp4 = c.wait_for_notification("merge.extractFinished")["params"]
+        expect(fin_mp4["status"] == "ok" && File.read(out_mp4_xml).include?("MP4 Intro"),
+               "MP4 bridged chapters extraction failed: #{fin_mp4.inspect}")
+      end
+    end
+  end
+
+  # 5. Refusals: audio stream, external attachment, small-cover-*, standalone chapters, source overwrite, extractSubtitle on non-subtitle.
+  c.result("merge.new", "paths" => [ src_mkv, ex2 ])
+  ext_att = File.join(tmp_dir, "ext.txt")
+  File.write(ext_att, "ext")
+  c.result("merge.addAttachments", "paths" => [ ext_att ])
+  cur = c.result("merge.state")
+  ext_att_id = cur["tracks"].find { |t| t["type"] == "attachment" && t["path"] }["id"]
+  small_cover = "cover_small.png"
+  small_att = cur["tracks"].find { |t| t["id"].start_with?("small-cover-") }
+
+  expect(c.call("merge.extract", "track" => cur["tracks"].find { |t| t["type"] == "audio" }["id"], "path" => File.join(tmp_dir, "a.bin"))["error"]["code"] == -32602,
+         "expected audio refusal on merge.extract")
+  expect(c.call("merge.extract", "track" => ext_att_id, "path" => File.join(tmp_dir, "e.txt"))["error"]["code"] == -32602,
+         "expected external attachment refusal on merge.extract")
+  expect(c.call("merge.extract", "track" => "chapters", "path" => File.join(tmp_dir, "c.xml"))["error"]["code"] == -32602,
+         "expected standalone chapters refusal on merge.extract")
+  expect(c.call("merge.extract", "track" => "small-cover-fake", "path" => File.join(tmp_dir, "sc.png"))["error"]["code"] == -32602,
+         "expected small-cover-* refusal on merge.extract")
+  expect(small_att.nil? || c.call("merge.extract", "track" => small_att["id"], "path" => File.join(tmp_dir, "sc2.png"))["error"]["code"] == -32602,
+         "expected small-cover-* refusal")
+
+  emb_chap = cur["tracks"].find { |t| t["type"] == "chapters" && t["file"] }
+  emb_att  = cur["tracks"].find { |t| t["type"] == "attachment" && t["file"] }
+  expect(c.call("merge.extract", "track" => emb_chap["id"], "path" => src_mkv, "overwrite" => true)["error"]["code"] == -32602,
+         "expected source file overwrite protection")
+  expect(c.call("merge.extractSubtitle", "track" => emb_chap["id"], "path" => File.join(tmp_dir, "ch_sub.xml"))["error"]["code"] == -32602,
+         "merge.extractSubtitle must remain subtitle-only")
+  expect(c.call("merge.extractSubtitle", "track" => emb_att["id"], "path" => File.join(tmp_dir, "att_sub.bin"))["error"]["code"] == -32602,
+         "merge.extractSubtitle must reject attachments")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

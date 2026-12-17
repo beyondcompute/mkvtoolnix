@@ -52,7 +52,7 @@ matching packet payloads, timestamps, and resync diagnostics.
 
 Because replacing an incomplete source turns it into a shorter valid file that
 later passes mux-time extent checks, in-place re-encoding (`mkvtui` and
-`merge.installEncodedTrack`), subtitle extraction (`merge.extractSubtitle`), and
+`merge.installEncodedTrack`), extraction (`merge.extract` / `merge.extractSubtitle`), and
 queued runs in both `mkvtoolnix-core` and Qt `MuxJob` refuse `short` and
 `sparse` inputs instead of writing a truncated replacement or partial output.
 

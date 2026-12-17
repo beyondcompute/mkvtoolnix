@@ -1276,7 +1276,7 @@ Server::dispatch(Rpc::Request const &request) {
     // so a partial implementation can declare what it supports and a driver
     // can skip the rest instead of failing it.
     QJsonArray capabilities;
-    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing", "undo", "languages", "encodedTrack", "trackEditBatch", "moveOutcome", "moveCheckpoint", "coverArt", "extractSubtitle" })
+    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing", "undo", "languages", "encodedTrack", "trackEditBatch", "moveOutcome", "moveCheckpoint", "coverArt", "extractSubtitle", "extract" })
       capabilities << Q(name);
     result[Q("capabilities")] = capabilities;
 
@@ -2823,23 +2823,65 @@ Server::dispatch(Rpc::Request const &request) {
     return committedEdit(m_session, result, true);
   }
 
-  if (auto const *command = std::get_if<Rpc::ExtractSubtitle>(&request)) {
-    auto track = m_session.track(command->track);
-    if (!track)
-      return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(command->track));
+  if (std::holds_alternative<Rpc::Extract>(request) || std::holds_alternative<Rpc::ExtractSubtitle>(request)) {
+    bool const subtitleOnly = std::holds_alternative<Rpc::ExtractSubtitle>(request);
+    QString id, rawPath;
+    bool overwrite{};
+    if (auto const *cmd = std::get_if<Rpc::Extract>(&request)) {
+      id        = cmd->track;
+      rawPath   = cmd->path;
+      overwrite = cmd->overwrite;
+    } else if (auto const *cmd = std::get_if<Rpc::ExtractSubtitle>(&request)) {
+      id        = cmd->track;
+      rawPath   = cmd->path;
+      overwrite = cmd->overwrite;
+    }
 
-    QString reason;
-    if (!extractableSubtitleExtension(*track, &reason))
-      return DispatchResult::error(RpcError::InvalidParams, reason);
+    if (!subtitleOnly) {
+      if ((id == Q("chapters")) && hasStandaloneChapters(*m_session.config))
+        return DispatchResult::error(RpcError::InvalidParams, Q("external chapters are already on disk"));
+      if (id.startsWith(Q("small-cover-")))
+        return DispatchResult::error(RpcError::InvalidParams, Q("generated cover thumbnails cannot be extracted"));
+      auto isExternalAttachment = std::any_of(m_session.config->m_attachments.cbegin(),
+                                              m_session.config->m_attachments.cend(),
+                                              [&](auto const &attachment) { return attachmentId(*attachment) == id; });
+      if (isExternalAttachment)
+        return DispatchResult::error(RpcError::InvalidParams, Q("external attachments are already on disk"));
+    }
+
+    auto track = m_session.track(id);
+    if (!track)
+      return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
+
+    ExtractAssetKind kind{ExtractAssetKind::Subtitle};
+    if (subtitleOnly || track->isSubtitles()) {
+      QString reason;
+      if (!extractableSubtitleExtension(*track, &reason))
+        return DispatchResult::error(RpcError::InvalidParams, reason);
+      kind = ExtractAssetKind::Subtitle;
+    } else if (track->isAttachment()) {
+      if (!track->m_file)
+        return DispatchResult::error(RpcError::InvalidParams, Q("that attachment belongs to no source file"));
+      kind = ExtractAssetKind::Attachment;
+    } else if (track->isChapters()) {
+      if (!track->m_file)
+        return DispatchResult::error(RpcError::InvalidParams, Q("that chapters row belongs to no source file"));
+      kind = ExtractAssetKind::Chapters;
+    } else {
+      return DispatchResult::error(RpcError::InvalidParams,
+                                   Q("only text subtitles, embedded attachments, and embedded chapters can be extracted"));
+    }
 
     // Check the source file and any additional parts before overwrite prompts or
-    // worker launch so an incomplete download cannot replace a complete subtitle.
-    auto checkExtent = [](QString const &sourcePath) -> std::optional<QString> {
+    // worker launch so an incomplete download cannot replace a complete asset.
+    auto checkExtent = [kind](QString const &sourcePath) -> std::optional<QString> {
       auto extent = measureExtent(sourcePath);
       if (extent.isIncomplete())
         return describeIncompleteInput(sourcePath, extent)
              + Q(" ")
-             + QY("Wait for the download to finish before extracting subtitles.");
+             + (kind == ExtractAssetKind::Subtitle
+                  ? QY("Wait for the download to finish before extracting subtitles.")
+                  : QY("Wait for the download to finish before extracting."));
       return std::nullopt;
     };
     if (auto incompleteError = checkExtent(track->m_file->m_fileName))
@@ -2848,7 +2890,7 @@ Server::dispatch(Rpc::Request const &request) {
       if (auto incompleteError = checkExtent(part->m_fileName))
         return DispatchResult::error(RpcError::InvalidParams, *incompleteError);
 
-    auto const destRaw = command->path.trimmed();
+    auto const destRaw = rawPath.trimmed();
     if (destRaw.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, Q("path must not be empty"));
 
@@ -2869,24 +2911,29 @@ Server::dispatch(Rpc::Request const &request) {
       return DispatchResult::error(RpcError::InvalidParams, Q("the destination would overwrite a source file: %1").arg(destination));
 
     auto const exists = destInfo.exists() || destInfo.isSymLink();
-    if (exists && !command->overwrite)
+    if (exists && !overwrite)
       return DispatchResult::error(RpcError::InvalidParams, Q("the destination already exists: %1").arg(destination));
 
-    SubtitleExtractJob job;
+    ExtractJob job;
+    job.kind = kind;
     job.sourceFiles << track->m_file->m_fileName;
     for (auto const &part : track->m_file->m_additionalParts)
       job.sourceFiles << part->m_fileName;
-    job.trackId        = track->m_id;
+    job.trackId           = track->m_id;
+    if (kind == ExtractAssetKind::Attachment) {
+      job.attachmentUid     = track->m_properties.value(Q("uid")).toULongLong();
+      job.attachmentOrdinal = static_cast<uint64_t>(std::max<int64_t>(track->m_id, 0));
+    }
     job.destination    = destination;
     job.directMatroska = (track->m_file->m_type == mtx::file_type_e::matroska) && track->m_file->m_additionalParts.isEmpty() && !track->m_file->m_isPlaylist;
-    job.overwrite      = command->overwrite;
+    job.overwrite      = overwrite;
     job.protectedPaths = std::move(protectedPaths);
 
     if (!m_session.beginExtracting())
       return DispatchResult::error(RpcError::InvalidParams,
                                    m_session.muxing()
                                      ? Q("a mux is already running")
-                                     : Q("a subtitle extraction is already running"));
+                                     : Q("an extraction is already running"));
 
     launchWorker(m_session, [this, job = std::move(job)]() {
       MuxCallbacks callbacks;
@@ -2907,7 +2954,7 @@ Server::dispatch(Rpc::Request const &request) {
       params[Q("path")] = job.destination;
 
       try {
-        auto outcome = runSubtitleExtraction(job, callbacks);
+        auto outcome = runExtraction(job, callbacks);
         params[Q("status")]   = describeMuxStatus(outcome.status);
         params[Q("exitCode")] = outcome.exitCode;
         params[Q("warnings")] = static_cast<int>(outcome.warnings);
@@ -2917,7 +2964,7 @@ Server::dispatch(Rpc::Request const &request) {
         params[Q("error")]  = Q(error.what());
       } catch (...) {
         params[Q("status")] = Q("failed");
-        params[Q("error")]  = Q("subtitle extraction failed");
+        params[Q("error")]  = Q("extraction failed");
       }
 
       notify(Q("merge.extractFinished"), params, [this]() { m_session.endExtracting(); });
@@ -2929,7 +2976,7 @@ Server::dispatch(Rpc::Request const &request) {
 
   if (std::holds_alternative<Rpc::AbortExtract>(request)) {
     if (!m_session.extracting())
-      return DispatchResult::error(RpcError::InvalidParams, Q("no subtitle extraction is running"));
+      return DispatchResult::error(RpcError::InvalidParams, Q("no extraction is running"));
 
     m_session.stopExtracting();
     result[Q("stopping")] = true;
