@@ -42,6 +42,11 @@ void applyTitleFromFiles(Merge::MuxConfig &config, QVector<Merge::SourceFilePtr>
 // for -- requesting true on a track whose parent is excluded yields false.
 bool setMuxThis(Merge::Track &track, bool muxThis);
 
+// Shared copy validation and replacement-aware selection rules across RPC and CLI.
+std::optional<QString> validateTrackCopy(Merge::MuxConfig const &config, Merge::Track const &track, bool copy);
+void applyTrackCopy(Merge::MuxConfig &config, Merge::Track &track, bool copy);
+bool effectiveTrackCopy(Merge::MuxConfig const &config, Merge::Track const &track);
+
 // Mirrors Tab::ensureAtLeastOneTrackEnabledMaybe(). For each of video, audio
 // and subtitles, if no track of that type has its "track enabled" flag set, set
 // it on the first one. Appended files are skipped. Returns true if anything

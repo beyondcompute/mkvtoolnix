@@ -189,7 +189,6 @@ public:
   /// that a file waiting to be restored keeps the id it will come back with.
   bool holds(Merge::SourceFile const *file) const;
   bool holds(Merge::Track const *track) const;
-  QStringList metadataPaths() const;
 
   /// What no record can survive. Nothing calls this for adding or removing files
   /// any more; `merge.open` and `merge.new` replace the configuration wholesale,

@@ -8,6 +8,7 @@
 
 #include "common/qt.h"
 #include "mkvtoolnix-core/metadata_files.h"
+#include "mkvtoolnix-gui/merge/mux_output.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/merge/track.h"
 #include "mkvtoolnix-gui/util/process_x.h"
@@ -39,6 +40,87 @@ metadataReplacementPath(Merge::Track const &row) {
   // is part of the ordinary track snapshot and serialization, so deselecting,
   // undoing and saving do not erase the edited file.
   return row.m_tags;
+}
+
+QString *
+metadataReplacementSlot(Merge::MuxConfig &config,
+                        Merge::Track &row) {
+  if (row.isChapters())
+    return &config.m_chapters;
+
+  if (row.isGlobalTags())
+    return &config.m_globalTags;
+
+  if (!row.isTags() || !row.m_file)
+    return nullptr;
+
+  for (auto const &track : row.m_file->m_tracks)
+    if (track->isRegular() && (track->m_id == row.m_id))
+      return &track->m_tags;
+
+  return nullptr;
+}
+
+QString
+metadataReplacementTarget(Merge::MuxConfig const &config,
+                          Merge::Track const &row) {
+  if (row.isChapters())
+    return config.m_chapters;
+
+  if (row.isGlobalTags())
+    return config.m_globalTags;
+
+  if (!row.isTags() || !row.m_file)
+    return {};
+
+  for (auto const &track : row.m_file->m_tracks)
+    if (track->isRegular() && (track->m_id == row.m_id))
+      return track->m_tags;
+
+  return {};
+}
+
+bool
+sameMetadataPath(QString const &a,
+                 QString const &b) {
+  return !a.isEmpty()
+      && !b.isEmpty()
+      && (QDir::fromNativeSeparators(Merge::resolvePathPreservingLeaf(a))
+          == QDir::fromNativeSeparators(Merge::resolvePathPreservingLeaf(b)));
+}
+
+bool
+metadataReplacementActive(Merge::MuxConfig const &config,
+                          Merge::Track const &row) {
+  auto replacement = metadataReplacementPath(row);
+  return !replacement.isEmpty()
+      && !row.m_muxThis
+      && sameMetadataPath(metadataReplacementTarget(config, row), replacement);
+}
+
+bool
+hasActiveChaptersOwner(Merge::MuxConfig const &config) {
+  auto ownsFile = [&config](Merge::SourceFile const &file) {
+    return std::any_of(file.m_tracks.begin(), file.m_tracks.end(), [&config](auto const &track) {
+      return track->isChapters() && metadataReplacementActive(config, *track);
+    });
+  };
+  for (auto const &file : config.m_files) {
+    if (ownsFile(*file))
+      return true;
+    for (auto const &appended : file->m_appendedFiles)
+      if (ownsFile(*appended))
+        return true;
+    for (auto const &part : file->m_additionalParts)
+      if (ownsFile(*part))
+        return true;
+  }
+  return false;
+}
+
+bool
+hasStandaloneChapters(Merge::MuxConfig const &config) {
+  return !config.m_chapters.trimmed().isEmpty() && !hasActiveChaptersOwner(config);
 }
 
 namespace {

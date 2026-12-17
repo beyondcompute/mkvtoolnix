@@ -59,7 +59,7 @@ std::vector<TrackProperty> const &properties() {
 }
 
 // A flag the GUI stores as an unsigned tri-state but presents, and serialises,
-// as yes/no. state.cpp already reports these as booleans; keep both directions
+// as yes/no. merge.state in rpc.cpp reports these as booleans; keep both directions
 // agreeing.
 void
 setUnsignedFlag(unsigned int &flag,

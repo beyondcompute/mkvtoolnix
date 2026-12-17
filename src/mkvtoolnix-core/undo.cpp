@@ -336,45 +336,6 @@ UndoStack::holds(Merge::Track const *track)
   return in(m_done) || in(m_undone);
 }
 
-QStringList
-UndoStack::metadataPaths()
-  const {
-  QStringList paths;
-
-  auto collectFileList = [&paths](QList<Merge::SourceFilePtr> const &list) {
-    for (auto const &file : list)
-      for (auto const &track : file->m_tracks)
-        if (!track->m_tags.isEmpty())
-          paths << track->m_tags;
-  };
-
-  auto collectSnapshot = [&paths, &collectFileList](Snapshot const &snapshot) {
-    for (auto const &prop : snapshot.arrangement.properties)
-      if (!prop.tags.isEmpty())
-        paths << prop.tags;
-
-    for (auto const &key : { Q("chapters"), Q("globalTags") }) {
-      auto value = snapshot.globals.values.value(key).toString();
-      if (!value.isEmpty())
-        paths << value;
-    }
-
-    collectFileList(snapshot.layout.files);
-    for (auto it = snapshot.layout.appended.begin(); it != snapshot.layout.appended.end(); ++it)
-      collectFileList(it.value());
-    for (auto it = snapshot.layout.parts.begin(); it != snapshot.layout.parts.end(); ++it)
-      collectFileList(it.value());
-  };
-
-  for (auto const &steps : { &m_done, &m_undone })
-    for (auto const &step : *steps) {
-      collectSnapshot(step.before);
-      collectSnapshot(step.after);
-    }
-
-  return paths;
-}
-
 bool
 UndoStack::record(QString const &label,
                   Snapshot const &before,

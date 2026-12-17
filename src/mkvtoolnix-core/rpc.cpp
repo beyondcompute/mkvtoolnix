@@ -198,93 +198,6 @@ smallAttachment(QString const &parent, QString const &name, QString const &mime,
           {Q("properties"), QJsonObject{{Q("generatedCover"), true}}}};
 }
 
-// The configuration stores edited metadata in three different places because
-// those are the three mkvmerge options: a chapter file is global, global tags
-// are global, and track tags belong to the regular track they target. A
-// front-end points at none of those; it points at the chapters/tags row it is
-// editing. Resolve that row here, once, so clients do not need a copy of the
-// mapping.
-QString *
-metadataReplacementSlot(Merge::MuxConfig &config,
-                        Merge::Track &row) {
-  if (row.isChapters())
-    return &config.m_chapters;
-
-  if (row.isGlobalTags())
-    return &config.m_globalTags;
-
-  if (!row.isTags() || !row.m_file)
-    return nullptr;
-
-  for (auto const &track : row.m_file->m_tracks)
-    if (track->isRegular() && (track->m_id == row.m_id))
-      return &track->m_tags;
-
-  return nullptr;
-}
-
-QString
-metadataReplacementTarget(Merge::MuxConfig const &config,
-                          Merge::Track const &row) {
-  if (row.isChapters())
-    return config.m_chapters;
-
-  if (row.isGlobalTags())
-    return config.m_globalTags;
-
-  if (!row.isTags() || !row.m_file)
-    return {};
-
-  for (auto const &track : row.m_file->m_tracks)
-    if (track->isRegular() && (track->m_id == row.m_id))
-      return track->m_tags;
-
-  return {};
-}
-
-bool
-sameMetadataPath(QString const &a,
-                 QString const &b) {
-  return !a.isEmpty()
-      && !b.isEmpty()
-      && (QDir::fromNativeSeparators(Merge::resolvePathPreservingLeaf(a))
-          == QDir::fromNativeSeparators(Merge::resolvePathPreservingLeaf(b)));
-}
-
-bool
-metadataReplacementActive(Merge::MuxConfig const &config,
-                          Merge::Track const &row) {
-  auto replacement = metadataReplacementPath(row);
-  return !replacement.isEmpty()
-      && !row.m_muxThis
-      && sameMetadataPath(metadataReplacementTarget(config, row), replacement);
-}
-
-bool
-hasActiveChaptersOwner(Merge::MuxConfig const &config) {
-  auto ownsFile = [&config](Merge::SourceFile const &file) {
-    return std::any_of(file.m_tracks.begin(), file.m_tracks.end(), [&config](auto const &track) {
-      return track->isChapters() && metadataReplacementActive(config, *track);
-    });
-  };
-  for (auto const &file : config.m_files) {
-    if (ownsFile(*file))
-      return true;
-    for (auto const &appended : file->m_appendedFiles)
-      if (ownsFile(*appended))
-        return true;
-    for (auto const &part : file->m_additionalParts)
-      if (ownsFile(*part))
-        return true;
-  }
-  return false;
-}
-
-bool
-hasStandaloneChapters(Merge::MuxConfig const &config) {
-  return !config.m_chapters.trimmed().isEmpty() && !hasActiveChaptersOwner(config);
-}
-
 bool
 hasCompetingChaptersOption(Merge::MuxConfig const &config) {
   for (auto const &token : Merge::activeAdditionalOptionTokens(config))
@@ -832,19 +745,7 @@ applyCopy(Merge::MuxConfig &config,
     return;
   }
 
-  auto &track = *std::get<Merge::Track *>(row);
-  auto slot = metadataReplacementSlot(config, track);
-  if (slot && !track.m_tags.isEmpty()) {
-    // Selecting an edited metadata row activates the replacement and keeps
-    // the embedded row excluded. Deselecting parks the edit for later use.
-    if (copy)
-      *slot = track.m_tags;
-    else if (sameMetadataPath(*slot, track.m_tags))
-      slot->clear();
-    setMuxThis(track, false);
-    return;
-  }
-  setMuxThis(track, copy);
+  applyTrackCopy(config, *std::get<Merge::Track *>(row), copy);
 }
 
 bool
@@ -853,8 +754,7 @@ effectiveCopy(Merge::MuxConfig const &config,
   if (auto index = std::get_if<qsizetype>(&row))
     return config.m_attachments.at(*index)->m_copy;
 
-  auto const &track = *std::get<Merge::Track *>(row);
-  return metadataReplacementPath(track).isEmpty() ? track.m_muxThis : metadataReplacementActive(config, track);
+  return effectiveTrackCopy(config, *std::get<Merge::Track *>(row));
 }
 
 void
@@ -2405,13 +2305,11 @@ Server::dispatch(Rpc::Request const &request) {
       auto row = findEditableRow(m_session, id);
       if (!row)
         return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
-      if (command->copy && webm && isAttachmentRow(*row))
+      if (auto const *track = std::get_if<Merge::Track *>(&*row)) {
+        if (auto err = validateTrackCopy(*m_session.config, **track, command->copy))
+          return DispatchResult::error(RpcError::InvalidParams, *err);
+      } else if (command->copy && webm && isAttachmentRow(*row))
         return DispatchResult::error(RpcError::InvalidParams, Q("WebM does not support attachments"));
-      if (command->copy && standaloneChapters)
-        if (auto const *track = std::get_if<Merge::Track *>(&*row);
-            track && (*track)->isChapters() && !(*track)->m_tags.isEmpty())
-          return DispatchResult::error(RpcError::InvalidParams,
-                                       Q("Remove external chapters first before reactivating edited embedded chapters."));
       tracks << *row;
     }
 
@@ -2648,13 +2546,13 @@ Server::dispatch(Rpc::Request const &request) {
       if (!row)
         return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(edit.track));
 
-      if (auto copy = std::get_if<Rpc::TrackEdit::Copy>(&edit.change); copy && copy->copy && webm && isAttachmentRow(*row))
-        return DispatchResult::error(RpcError::InvalidParams, Q("WebM does not support attachments"));
-      if (auto copy = std::get_if<Rpc::TrackEdit::Copy>(&edit.change); copy && copy->copy && standaloneChapters)
-        if (auto const *track = std::get_if<Merge::Track *>(&*row);
-            track && (*track)->isChapters() && !(*track)->m_tags.isEmpty())
-          return DispatchResult::error(RpcError::InvalidParams,
-                                       Q("Remove external chapters first before reactivating edited embedded chapters."));
+      if (auto copy = std::get_if<Rpc::TrackEdit::Copy>(&edit.change)) {
+        if (auto const *track = std::get_if<Merge::Track *>(&*row)) {
+          if (auto err = validateTrackCopy(config, **track, copy->copy))
+            return DispatchResult::error(RpcError::InvalidParams, *err);
+        } else if (copy->copy && webm && isAttachmentRow(*row))
+          return DispatchResult::error(RpcError::InvalidParams, Q("WebM does not support attachments"));
+      }
 
       rows << *row;
       if (auto property = std::get_if<Rpc::TrackEdit::Property>(&edit.change))

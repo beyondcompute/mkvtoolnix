@@ -10,6 +10,12 @@
 namespace mtx::gui::Core {
 
 QString metadataReplacementPath(Merge::Track const &row);
+QString *metadataReplacementSlot(Merge::MuxConfig &config, Merge::Track &row);
+QString metadataReplacementTarget(Merge::MuxConfig const &config, Merge::Track const &row);
+bool sameMetadataPath(QString const &a, QString const &b);
+bool metadataReplacementActive(Merge::MuxConfig const &config, Merge::Track const &row);
+bool hasActiveChaptersOwner(Merge::MuxConfig const &config);
+bool hasStandaloneChapters(Merge::MuxConfig const &config);
 
 // Copies row-owned edits (or only files under `onlyUnderDir` when non-empty), plus
 // any explicitly tracked standalone chapter edits in `extraManagedPaths`, alongside

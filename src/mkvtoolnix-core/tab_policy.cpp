@@ -3,6 +3,7 @@
 #include "common/list_utils.h"
 #include "common/qt.h"
 #include "mkvtoolnix-core/destination.h"
+#include "mkvtoolnix-core/metadata_files.h"
 #include "mkvtoolnix-core/tab_policy.h"
 #include "mkvtoolnix-gui/util/file.h"
 #include "common/strings/formatting.h"
@@ -263,6 +264,43 @@ setMuxThis(Merge::Track &track,
     appended->m_muxThis = effective && (appended->m_type == track.m_type);
 
   return effective;
+}
+
+std::optional<QString>
+validateTrackCopy(Merge::MuxConfig const &config,
+                  Merge::Track const &track,
+                  bool copy) {
+  if (copy && effectiveWebmMode(config) && track.isAttachment())
+    return Q("WebM does not support attachments");
+
+  if (copy && hasStandaloneChapters(config) && track.isChapters() && !track.m_tags.isEmpty())
+    return Q("Remove external chapters first before reactivating edited embedded chapters.");
+
+  return std::nullopt;
+}
+
+void
+applyTrackCopy(Merge::MuxConfig &config,
+               Merge::Track &track,
+               bool copy) {
+  auto slot = metadataReplacementSlot(config, track);
+  if (slot && !track.m_tags.isEmpty()) {
+    // Selecting an edited metadata row activates the replacement and keeps
+    // the embedded row excluded. Deselecting parks the edit for later use.
+    if (copy)
+      *slot = track.m_tags;
+    else if (sameMetadataPath(*slot, track.m_tags))
+      slot->clear();
+    setMuxThis(track, false);
+    return;
+  }
+  setMuxThis(track, copy);
+}
+
+bool
+effectiveTrackCopy(Merge::MuxConfig const &config,
+                   Merge::Track const &track) {
+  return metadataReplacementPath(track).isEmpty() ? track.m_muxThis : metadataReplacementActive(config, track);
 }
 
 }

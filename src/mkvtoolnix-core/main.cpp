@@ -45,7 +45,6 @@
 #include "mkvtoolnix-core/mux_runner.h"
 #include "mkvtoolnix-core/rpc.h"
 #include "mkvtoolnix-core/session.h"
-#include "mkvtoolnix-core/state.h"
 #include "mkvtoolnix-core/tab_policy.h"
 #include "mkvtoolnix-core/track_mover.h"
 #include "mkvtoolnix-core/file_remover.h"
@@ -242,12 +241,11 @@ main(int argc,
                  "       %s queue-add  <in.mtxcfg> [start]\n"
                  "       %s queue-list <any.mtxcfg>\n"
                  "       %s queue-run  <any.mtxcfg>\n"
-                 "       %s state     <in.mtxcfg>\n"
                  "       %s add       <in.mtxcfg> <out.mtxcfg> <input>...\n"
                  "       %s set       <in.mtxcfg> <out.mtxcfg> <key> <value>\n"
                  "       %s serve\n",
                  argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0],
-                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
+                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
     return 2;
   }
 
@@ -378,11 +376,6 @@ main(int argc,
         std::printf("%s %s\n", to_utf8(Core::describeStatus(job->status)).c_str(), to_utf8(job->description).c_str());
 
       return failed > 0 ? 1 : 0;
-    }
-
-    if (command == Q("state")) {
-      std::printf("%s", to_utf8(Core::describeState(*config)).c_str());
-      return 0;
     }
 
     // "build" always starts from nothing, so without this a front-end cannot
@@ -536,7 +529,14 @@ main(int argc,
         return 1;
       }
 
-      auto applied = Core::setMuxThis(*track, args[5] == Q("yes"));
+      auto const wanted = args[5] == Q("yes");
+      if (auto error = Core::validateTrackCopy(*config, *track, wanted); error) {
+        std::fprintf(stderr, "error: %s\n", to_utf8(*error).c_str());
+        return 1;
+      }
+
+      Core::applyTrackCopy(*config, *track, wanted);
+      auto applied = Core::effectiveTrackCopy(*config, *track);
 
       if (!saveProjectSafely(*config, args[3]))
         return 1;

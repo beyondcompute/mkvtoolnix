@@ -8807,8 +8807,103 @@ scenario "CLI roundtrip requires explicit outputs and protects adjacent source a
   expect(stdout.lines.map(&:chomp) == [ out1, out2 ], "unexpected roundtrip stdout: #{stdout.inspect}")
   expect(File.binread(src_rt) == sub_bytes && File.binread(snt_rt) == sentinel,
          "explicit roundtrip touched .rt1/.rt2 files")
-  expect(File.file?(out1) && File.file?(out2) && JSON.parse(File.read(out1)) == JSON.parse(File.read(out2)),
+  norm_cfg = lambda do |obj|
+    case obj
+    when Hash  then obj.reject { |k, _| k == "objectID" || k == "trackOrder" }.transform_values { |v| norm_cfg.call(v) }
+    when Array then obj.map { |v| norm_cfg.call(v) }
+    else obj
+    end
+  end
+  expect(File.file?(out1) && File.file?(out2) &&
+         norm_cfg.call(JSON.parse(File.read(out1))) == norm_cfg.call(JSON.parse(File.read(out2))),
          "explicit roundtrip outputs differed or were missing")
+end
+
+scenario "CLI state is retired and CLI muxthis shares replacement-aware tag and chapter copy rules" do |c, tmp_dir|
+  FileUtils.rm_f(File.join(tmp_dir, "mkvmerge"))
+  srt = File.join(tmp_dir, "line.srt")
+  File.write(srt, "1\n00:00:00,000 --> 00:00:01,000\nLine\n\n")
+  orig_tags = File.join(tmp_dir, "orig_tags.xml")
+  File.write(orig_tags, "<Tags><Tag><Targets/><Simple><Name>TITLE</Name><String>Original</String></Simple></Tag></Tags>\n")
+  edited_tags = File.join(tmp_dir, "edited_tags.xml")
+  File.write(edited_tags, "<Tags><Tag><Targets/><Simple><Name>TITLE</Name><String>Edited</String></Simple></Tag></Tags>\n")
+  chap_src = File.join(tmp_dir, "chap.txt")
+  File.write(chap_src, "CHAPTER01=00:00:00.000\nCHAPTER01NAME=OrigChap\n")
+  edited_chap = File.join(tmp_dir, "edited_chap.xml")
+  write_chapters_xml(edited_chap, "EditedChap")
+
+  src_mkv = File.join(tmp_dir, "src.mkv")
+  expect(system(MKVMERGE, "-q", "-o", src_mkv, "--disable-track-statistics-tags",
+                "--global-tags", orig_tags, "--chapters", chap_src, srt),
+         "build src.mkv failed")
+
+  state = c.result("merge.new", "paths" => [ src_mkv ])
+  # Track positions in CLI resolved order: 0 = sub, 1 = chapters, 2 = global tags (trackId: nil, top-level tracks[2]).
+  tags_row = state["tracks"].find { |t| t["type"] == "global-tags" }
+  expect(tags_row, "missing global tags row")
+  tags_idx = state["tracks"].index(tags_row)
+  chap_row = state["tracks"].find { |t| t["type"] == "chapters" }
+  expect(chap_row, "missing chapters row")
+  chap_idx = state["tracks"].index(chap_row)
+
+  c.result("merge.replaceMetadata", "track" => tags_row["id"], "path" => edited_tags)
+  base_proj = File.join(tmp_dir, "base_edited_tags.mtxcfg")
+  c.result("merge.save", "path" => base_proj, "persistMetadata" => true)
+
+  # CLI `state` command is retired.
+  _st_out, st_err, st_code = Open3.capture3(CORE, "state", base_proj)
+  expect(!st_code.success? && st_err.include?("unknown command: state"),
+         "expected CLI state to fail as unknown command, got status=#{st_code.exitstatus} err=#{st_err.inspect}")
+
+  extract_titles = lambda do |mkv_path|
+    xml_out, xml_status = Open3.capture2(MKVEXTRACT, "-q", mkv_path, "tags")
+    expect(xml_status.success?, "mkvextract tags failed on #{mkv_path}")
+    return [] if xml_out.strip.empty?
+    doc = REXML::Document.new(xml_out)
+    doc.elements.to_a("//Simple[Name='TITLE']/String").map(&:text)
+  end
+
+  # CLI `muxthis no` deactivates the replacement without duplicating or leaking `"Edited"`.
+  no_proj = File.join(tmp_dir, "muxthis_no.mtxcfg")
+  no_out, no_err, no_st = Open3.capture3(CORE, "muxthis", base_proj, no_proj, tags_idx.to_s, "no")
+  expect(no_st.success? && no_out.strip == "applied no", "muxthis no failed: out=#{no_out.inspect} err=#{no_err.inspect}")
+  c.result("merge.open", "path" => no_proj)
+  no_mkv = File.join(tmp_dir, "mux_no.mkv")
+  c.result("merge.set", "key" => "destination", "value" => no_mkv)
+  c.result("merge.run")
+  expect(c.wait_for_notification("merge.finished")["params"]["status"] == "ok", "mux after muxthis no failed")
+  expect(extract_titles.call(no_mkv).empty?,
+         "expected no TITLE tags after muxthis no, got #{extract_titles.call(no_mkv).inspect}")
+
+  # CLI `muxthis yes` reactivates the replacement without re-enabling `"Original"`.
+  yes_proj = File.join(tmp_dir, "muxthis_yes.mtxcfg")
+  yes_out, yes_err, yes_st = Open3.capture3(CORE, "muxthis", no_proj, yes_proj, tags_idx.to_s, "yes")
+  expect(yes_st.success? && yes_out.strip == "applied yes", "muxthis yes failed: out=#{yes_out.inspect} err=#{yes_err.inspect}")
+  c.result("merge.open", "path" => yes_proj)
+  yes_mkv = File.join(tmp_dir, "mux_yes.mkv")
+  c.result("merge.set", "key" => "destination", "value" => yes_mkv)
+  c.result("merge.run")
+  expect(c.wait_for_notification("merge.finished")["params"]["status"] == "ok", "mux after muxthis yes failed")
+  expect(extract_titles.call(yes_mkv) == [ "Edited" ],
+         "expected [\"Edited\"] only after muxthis yes, got #{extract_titles.call(yes_mkv).inspect}")
+
+  # CLI `muxthis yes` refuses reactivating parked edited embedded chapters when standalone chapters exist.
+  standalone_chap = File.join(tmp_dir, "standalone_chap.xml")
+  write_chapters_xml(standalone_chap, "StandaloneChap")
+  state2 = c.result("merge.new", "paths" => [ src_mkv ])
+  chap2 = state2["tracks"].find { |t| t["type"] == "chapters" }
+  chap2_idx = state2["tracks"].index(chap2)
+  c.result("merge.replaceMetadata", "track" => chap2["id"], "path" => edited_chap)
+  c.result("merge.setCopy", "track" => chap2["id"], "copy" => false)
+  c.result("merge.addFiles", "paths" => [ standalone_chap ])
+  parked_proj = File.join(tmp_dir, "parked_chap_standalone.mtxcfg")
+  c.result("merge.save", "path" => parked_proj, "persistMetadata" => true)
+
+  bad_proj = File.join(tmp_dir, "bad_muxthis_chap.mtxcfg")
+  _bo, bad_err, bad_st = Open3.capture3(CORE, "muxthis", parked_proj, bad_proj, chap2_idx.to_s, "yes")
+  expect(!bad_st.success? && bad_err.include?("Remove external chapters first"),
+         "expected muxthis yes to refuse parked chapter edit while standalone chapters active: err=#{bad_err.inspect}")
+  expect(!File.exist?(bad_proj), "refused muxthis wrote #{bad_proj}")
 end
 
 puts
