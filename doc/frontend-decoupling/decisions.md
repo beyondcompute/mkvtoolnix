@@ -368,3 +368,7 @@ Every path-writing operation (`merge.save`, `merge.run`, `merge.extract`, and th
 ## Matroska track-binding verification and explicit `TrackSelector`
 
 Every use of a previously identified Matroska track — `merge.verifyTrack`, `merge.run` upfront and pre-publish on in-flight file changes, queued execution in `runMux`, `merge.installEncodedTrack`, and `merge.extract` — verifies that the physical container entry at `track_id` still matches the expected `TrackType`, `CodecID`, and `TrackUID` via [`verifyMatroskaTrackBinding`](../../src/mkvtoolnix-core/track_binding.h). `mkvtui` invokes `merge.verifyTrack` before both `encode.source` and `encode.run` (treating `-32601` gracefully for older cores), while [`TrackSelector`](../../encode-protocol/src/lib.rs) replaces positional parameter precedence with an explicit enum matched exhaustively in `mtx-encode`.
+
+## Freezing queued job paths
+
+[`JobQueue::add`](../../src/mkvtoolnix-core/job_queue.cpp) freezes paths in the queued config snapshot using [`Merge::resolvePathParts`](../../src/mkvtoolnix-gui/merge/mux_output.cpp) against the enqueueing working directory instead of Qt's lexical `QDir::cleanPath(absoluteFilePath(trimmed))`. This preserves leading/trailing whitespace on filenames, resolves symlinks before collapsing `..`, and refuses unresolved parent traversals (`!parentResolved`, such as broken symlinks with `..`) upfront with `-32602` without writing a queue entry.

@@ -344,7 +344,11 @@ main(int argc,
       queue.load();
 
       if (command == Q("queue-add")) {
-        queue.add(config, QFileInfo{config->m_destination}.fileName(), (args.size() >= 4) && (args[3] == Q("start")));
+        QString error;
+        if (!queue.add(config, QFileInfo{config->m_destination}.fileName(), (args.size() >= 4) && (args[3] == Q("start")), {}, &error)) {
+          std::fprintf(stderr, "error: %s\n", to_utf8(error).c_str());
+          return 1;
+        }
         std::printf("queued (%d job(s))\n", static_cast<int>(queue.jobs().size()));
         return 0;
       }

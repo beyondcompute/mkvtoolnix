@@ -160,6 +160,30 @@ wd_proj = json.loads(wd_cfg.read_text())
 wd_job, wd_out = enqueue("wd-chapters", cfg=wd_cfg, cfg_data=wd_proj, cwd=dir_a,
                          additionalOptions="--chapters chapters.txt")
 
+# Symlink + '..' traversal and leading-space filenames frozen against dir_a survive HOME=dir_b in Qt GUI.
+real_qt = dir_a / "real_qt"
+sub_qt = real_qt / "sub"
+sub_qt.mkdir(parents=True)
+(dir_a / "link_qt").symlink_to(sub_qt)
+qt_real_mka = real_qt / "tone_qt.mka"
+qt_decoy_mka = dir_a / "tone_qt.mka"
+qt_lead_mka = dir_a / " leading_qt.mka"
+decoy_wav = work / "decoy.wav"
+with wave.open(str(decoy_wav), "wb") as audio:
+    audio.setparams((6, 2, 48_000, 0, "NONE", "uncompressed"))
+    audio.writeframes(b"\0" * (6 * 2 * 24_000))
+lead_wav = work / "lead.wav"
+with wave.open(str(lead_wav), "wb") as audio:
+    audio.setparams((1, 2, 48_000, 0, "NONE", "uncompressed"))
+    audio.writeframes(b"\0" * (2 * 24_000))
+subprocess.check_call([mkvmerge, "-q", "-o", str(qt_real_mka), str(wave_path)])
+subprocess.check_call([mkvmerge, "-q", "-o", str(qt_decoy_mka), str(decoy_wav)])
+subprocess.check_call([mkvmerge, "-q", "-o", str(qt_lead_mka), str(lead_wav)])
+qt_rel_cfg = dir_a / "qt_rel.mtxcfg"
+call("build", qt_rel_cfg, "link_qt/../tone_qt.mka", " leading_qt.mka", cwd=dir_a)
+qt_rel_proj = json.loads(qt_rel_cfg.read_text())
+qt_rel_job, qt_rel_out = enqueue("qt-rel-sym", cfg=qt_rel_cfg, cfg_data=qt_rel_proj, cwd=dir_a)
+
 print("  handing core jobs to the Qt GUI")
 gui_log = work / "gui.log"
 with gui_log.open("w") as log:
@@ -167,7 +191,7 @@ with gui_log.open("w") as log:
 try:
     expected = {ordinary: 3, blocked: 5, approved: 3, replaced: 5, canonical: 3, actual_path: 3,
                 interrupted: 6, split: 5, renamed_completed: 3,
-                short_job: 5, completed_job: 3, wd_job: 3}
+                short_job: 5, completed_job: 3, wd_job: 3, qt_rel_job: 3}
     for _ in range(150):
         if all(json.loads(job.read_text())["status"] == status for job, status in expected.items()):
             break
@@ -178,8 +202,11 @@ try:
         actual = {job.name: json.loads(job.read_text())["status"] for job in expected}
         raise RuntimeError(f"unexpected Qt queue statuses: {actual}\n{gui_log.read_text()}")
 
-    for path in (output, approved_output, renamed_output, completed_out, wd_out):
+    for path in (output, approved_output, renamed_output, completed_out, wd_out, qt_rel_out):
         assert path.read_bytes().startswith(bytes.fromhex("1a45dfa3")), f"{path.name} is not Matroska"
+    qt_rel_info = json.loads(subprocess.check_output([mkvmerge, "-J", str(qt_rel_out)], text=True))
+    qt_rel_ch = [t["properties"]["audio_channels"] for t in qt_rel_info["tracks"]]
+    assert qt_rel_ch == [1, 2], f"Qt resolved wrong symlink/leading-space target: {qt_rel_ch!r}"
     assert not short_out.exists(), "Qt recovered a short input without foreground consent"
     short_errors = json.loads(short_job.read_text())["errors"]
     assert any("shorter" in message or "incomplete" in message.lower() for message in short_errors), short_errors
@@ -202,7 +229,7 @@ try:
     split_errors = json.loads(split.read_text())["errors"]
     assert any(split_collision.name in message for message in split_errors), split_errors
     statuses = sorted(line.split()[1] for line in call("queue-list", config).splitlines())
-    assert statuses == ["aborted", "failed", "failed", "failed", "failed", "ok", "ok", "ok", "ok", "ok", "ok", "ok"], statuses
+    assert statuses == ["aborted", "failed", "failed", "failed", "failed", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok"], statuses
     print("interop: both front ends agree on results and keep unapproved files intact")
 finally:
     if process.poll() is None:

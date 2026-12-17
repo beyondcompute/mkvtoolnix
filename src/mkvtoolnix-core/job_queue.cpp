@@ -11,6 +11,7 @@
 #include "mkvtoolnix-core/metadata_files.h"
 #include "mkvtoolnix-gui/jobs/queue_file.h"
 #include "mkvtoolnix-gui/merge/attachment.h"
+#include "mkvtoolnix-gui/merge/mux_output.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/merge/track.h"
 #include "mkvtoolnix-gui/util/config_file.h"
@@ -236,65 +237,100 @@ JobQueue::load() {
 
 namespace {
 
-void
-absolutizePath(QString &path) {
-  auto trimmed = path.trimmed();
-  if (trimmed.isEmpty())
-    return;
-  QFileInfo info{trimmed};
-  if (info.isRelative())
-    path = QDir::toNativeSeparators(QDir::cleanPath(QDir::current().absoluteFilePath(trimmed)));
+bool
+absolutizePath(QString &path,
+               QString const &baseDir,
+               QString &error) {
+  if (path.isEmpty())
+    return true;
+
+  auto const resolved = Merge::resolvePathParts(path, baseDir);
+  if (!resolved.parentResolved) {
+    error = Q("cannot resolve path with parent traversal: %1").arg(path);
+    return false;
+  }
+
+  path = QDir::toNativeSeparators(resolved.path);
+  return true;
 }
 
-void
-absolutizeSegmentReference(QString &ref) {
-  auto trimmed = ref.trimmed();
-  if (!trimmed.startsWith(QLatin1Char{'='}))
-    return;
-  auto target = trimmed.mid(1);
-  absolutizePath(target);
+bool
+absolutizeSegmentReference(QString &ref,
+                           QString const &baseDir,
+                           QString &error) {
+  auto const trimmedLeading = ref.trimmed();
+  if (!trimmedLeading.startsWith(QLatin1Char{'='}))
+    return true;
+
+  auto const eq = ref.indexOf(QLatin1Char{'='});
+  auto target = ref.mid(eq + 1);
+  if (!absolutizePath(target, baseDir, error))
+    return false;
+
   ref = QLatin1Char{'='} + target;
+  return true;
 }
 
-void
-absolutizeSourceFile(Merge::SourceFile &file) {
-  absolutizePath(file.m_fileName);
+bool
+absolutizeSourceFile(Merge::SourceFile &file,
+                     QString const &baseDir,
+                     QString &error) {
+  if (!absolutizePath(file.m_fileName, baseDir, error))
+    return false;
   for (auto &part : file.m_playlistFiles) {
     auto path = part.filePath();
-    absolutizePath(path);
+    if (!absolutizePath(path, baseDir, error))
+      return false;
     part = QFileInfo{path};
   }
   for (auto const &track : file.m_tracks) {
-    absolutizePath(track->m_tags);
-    absolutizePath(track->m_timestamps);
+    if (!absolutizePath(track->m_tags, baseDir, error)
+        || !absolutizePath(track->m_timestamps, baseDir, error))
+      return false;
   }
-  for (auto const &child : file.m_appendedFiles)
-    absolutizeSourceFile(*child);
-  for (auto const &part : file.m_additionalParts)
-    absolutizeSourceFile(*part);
+  for (auto const &child : file.m_appendedFiles) {
+    if (!absolutizeSourceFile(*child, baseDir, error))
+      return false;
+  }
+  for (auto const &part : file.m_additionalParts) {
+    if (!absolutizeSourceFile(*part, baseDir, error))
+      return false;
+  }
+  return true;
 }
 
-void
-absolutizeConfigPaths(Merge::MuxConfig &config) {
-  absolutizePath(config.m_destination);
-  absolutizePath(config.m_destinationAuto);
-  absolutizePath(config.m_firstInputFileName);
-  absolutizePath(config.m_configFileName);
-  absolutizePath(config.m_chapters);
-  absolutizePath(config.m_globalTags);
-  absolutizePath(config.m_segmentInfo);
-  absolutizeSegmentReference(config.m_previousSegmentUID);
-  absolutizeSegmentReference(config.m_nextSegmentUID);
+bool
+absolutizeConfigPaths(Merge::MuxConfig &config,
+                      QString const &baseDir,
+                      QString &error) {
+  if (!absolutizePath(config.m_destination, baseDir, error)
+      || !absolutizePath(config.m_destinationAuto, baseDir, error)
+      || !absolutizePath(config.m_firstInputFileName, baseDir, error)
+      || !absolutizePath(config.m_configFileName, baseDir, error)
+      || !absolutizePath(config.m_chapters, baseDir, error)
+      || !absolutizePath(config.m_globalTags, baseDir, error)
+      || !absolutizePath(config.m_segmentInfo, baseDir, error)
+      || !absolutizeSegmentReference(config.m_previousSegmentUID, baseDir, error)
+      || !absolutizeSegmentReference(config.m_nextSegmentUID, baseDir, error))
+    return false;
+
   if (!config.m_segmentUIDs.trimmed().isEmpty()) {
     auto refs = config.m_segmentUIDs.split(QLatin1Char{','});
-    for (auto &ref : refs)
-      absolutizeSegmentReference(ref);
+    for (auto &ref : refs) {
+      if (!absolutizeSegmentReference(ref, baseDir, error))
+        return false;
+    }
     config.m_segmentUIDs = refs.join(QLatin1Char{','});
   }
-  for (auto const &attachment : config.m_attachments)
-    absolutizePath(attachment->m_fileName);
-  for (auto const &file : config.m_files)
-    absolutizeSourceFile(*file);
+  for (auto const &attachment : config.m_attachments) {
+    if (!absolutizePath(attachment->m_fileName, baseDir, error))
+      return false;
+  }
+  for (auto const &file : config.m_files) {
+    if (!absolutizeSourceFile(*file, baseDir, error))
+      return false;
+  }
+  return true;
 }
 
 } // namespace
@@ -303,7 +339,8 @@ QueuedJobPtr
 JobQueue::add(Merge::MuxConfigPtr const &config,
               QString const &description,
               bool startNow,
-              QSet<QString> const &extraManagedPaths) {
+              QSet<QString> const &extraManagedPaths,
+              QString *error) {
   auto job         = std::make_shared<QueuedJob>();
   job->uuid        = QUuid::createUuid();
   job->status      = startNow ? QueuedJob::Status::PendingAuto : QueuedJob::Status::PendingManual;
@@ -315,7 +352,12 @@ JobQueue::add(Merge::MuxConfigPtr const &config,
   // Freeze relative paths at enqueue time so a runner started from another
   // working directory never reads or writes files in the wrong directory.
   auto frozen = std::make_shared<Merge::MuxConfig>(*config);
-  absolutizeConfigPaths(*frozen);
+  QString resolveError;
+  if (!absolutizeConfigPaths(*frozen, job->workingDirectory, resolveError)) {
+    if (error)
+      *error = resolveError;
+    return {};
+  }
 
   saveWithMetadata(frozen, job->queueFiles.first(), [&job](auto const &snapshot) {
     job->config = snapshot;

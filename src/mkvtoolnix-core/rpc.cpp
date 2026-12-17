@@ -3050,10 +3050,15 @@ Server::dispatch(Rpc::Request const &request) {
       return DispatchResult::error(RpcError::QueueUnavailable, QY("The job queue could not be locked for writing."));
     queue.load();
 
+    QString error;
     auto job = queue.add(m_session.config,
                          command->description,
                          command->startNow,
-                         m_session.standaloneChaptersEdits());
+                         m_session.standaloneChaptersEdits(),
+                         &error);
+    if (!job)
+      return DispatchResult::error(RpcError::InvalidParams,
+                                   error.isEmpty() ? Q("invalid path in queued job") : error);
     return DispatchResult::ok(describeJob(*job));
   }
 

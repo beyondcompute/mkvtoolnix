@@ -8195,6 +8195,88 @@ scenario "Matroska track-binding verification refuses swapped tracks across veri
   expect(e440 > e880 * 10.0, "expected 440 Hz dominant tone in #{ok_out}, got e440=#{e440} e880=#{e880}")
 end
 
+scenario "jobs.add resolves symlink parent traversals and spaced paths cleanly across runner CWD changes and rejects broken traversal" do |_c, tmp_dir|
+  state_dir = File.join(tmp_dir, "state")
+  dir_a = File.join(tmp_dir, "dir_a")
+  dir_b = File.join(tmp_dir, "dir_b")
+  real_dir = File.join(dir_a, "real")
+  sub_dir = File.join(real_dir, "sub")
+  FileUtils.mkdir_p([state_dir, sub_dir, dir_b])
+
+  prefs = File.join(state_dir, "prefs.ini")
+  env = { "MKVTOOLNIX_GUI_STATE_DIR" => state_dir, "MKVTOOLNIX_GUI_CONFIG_FILE" => prefs }
+
+  sine_wav = lambda do |path, freq_hz, rate: 48_000, frames: 9_600|
+    pcm = (0...frames).map do |i|
+      sample = (Math.sin(2.0 * Math::PI * freq_hz * i / rate) * 16_000).round
+      [sample, sample]
+    end.flatten.pack("s<*")
+    write_wav(path, pcm, channels: 2, rate: rate)
+  end
+  tone_energy = lambda do |pcm_bytes, freq_hz, rate: 48_000|
+    samples = pcm_bytes[44..].to_s.unpack("s<*")
+    frames = samples.length / 2
+    omega = 2.0 * Math::PI * freq_hz / rate
+    cos_sum = 0.0
+    sin_sum = 0.0
+    frames.times do |i|
+      mono = (samples[2 * i] + samples[2 * i + 1]) * 0.5
+      cos_sum += mono * Math.cos(omega * i)
+      sin_sum += mono * Math.sin(omega * i)
+    end
+    Math.hypot(cos_sum, sin_sum)
+  end
+
+  w440 = sine_wav.call(File.join(tmp_dir, "w440.wav"), 440.0)
+  w880 = sine_wav.call(File.join(tmp_dir, "w880.wav"), 880.0)
+  real_tone = File.join(real_dir, "tone.mka")
+  decoy_tone = File.join(dir_a, "tone.mka")
+  lead_mka = File.join(dir_a, " leading.mka")
+  expect(system(MKVMERGE, "-q", "-o", real_tone, w440), "build real/tone.mka")
+  expect(system(MKVMERGE, "-q", "-o", decoy_tone, w880), "build decoy tone.mka")
+  expect(system(MKVMERGE, "-q", "-o", lead_mka, w880), "build leading.mka")
+
+  File.symlink(sub_dir, File.join(dir_a, "link"))
+  File.symlink(File.join(dir_a, "nonexistent", "sub"), File.join(dir_a, "broken_link"))
+
+  c_a = Client.new([CORE, "serve"], dir_a, env)
+  job = nil
+  begin
+    c_a.result("core.hello", {})
+    c_a.result("merge.new", "paths" => [ "link/../tone.mka" ])
+    c_a.result("merge.addFiles", "paths" => [ " leading.mka" ])
+    c_a.result("merge.set", "key" => "destination", "value" => " queued out.mka")
+    job = c_a.result("jobs.add", "description" => "Symlink + leading space", "startNow" => true)
+
+    # Broken symlink traversal in destination must be refused upfront without enqueueing a job.
+    before_count = c_a.result("jobs.list")["jobs"].size
+    c_a.result("merge.set", "key" => "destination", "value" => "broken_link/../bad.mka")
+    bad = c_a.call("jobs.add", "description" => "Broken traversal", "startNow" => true)["error"]
+    expect(bad && bad["code"] == -32602, "expected -32602 for broken traversal on jobs.add, got #{bad.inspect}")
+    expect(c_a.result("jobs.list")["jobs"].size == before_count, "broken jobs.add mutated queue")
+  ensure
+    c_a.close
+  end
+
+  c_b = Client.new([CORE, "serve"], dir_b, env)
+  begin
+    c_b.result("core.hello", {})
+    expect(c_b.result("jobs.runPending")["ran"] == 1, "expected 1 queued job to run from dir_b")
+    ran = c_b.result("jobs.list")["jobs"].find { |j| j["uuid"] == job["uuid"] }
+    expect(ran && ran["status"] == "ok", "expected queued job from dir_b to succeed, got #{ran.inspect}")
+  ensure
+    c_b.close
+  end
+
+  out_mka = File.join(dir_a, " queued out.mka")
+  expect(File.exist?(out_mka), "expected queued output #{out_mka}")
+  extracted0 = File.join(tmp_dir, "t0.wav")
+  expect(system(MKVEXTRACT, "-q", out_mka, "tracks", "0:#{extracted0}"), "mkvextract track 0 failed")
+  e440 = tone_energy.call(File.binread(extracted0), 440.0)
+  e880 = tone_energy.call(File.binread(extracted0), 880.0)
+  expect(e440 > e880 * 10.0, "queued symlink job picked decoy 880 Hz instead of 440 Hz! e440=#{e440} e880=#{e880}")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)
