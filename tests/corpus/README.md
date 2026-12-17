@@ -50,7 +50,7 @@ Corpus suites drive a core binary through these commands and compare stdout
 |---|---|---|
 | `argv <cfg>` | print `mkvmerge` options, one per line, unquoted | seam A |
 | `build <out> <input>…` | identify inputs, apply defaults, write configuration | seams B, D; differential |
-| `roundtrip <cfg>` | load → save → load → save; print both paths | seam A′ |
+| `roundtrip <in> <out1> <out2>` | load → save to out1 → load → save to out2; print both paths | seam A′ |
 | `remove <in> <out> <file>…` | remove files, cascading to appended children | seam C; differential |
 | `move <in> <out> up\|down <file>…` | reorder files or tracks | differential |
 | `candrop <cfg> <target> <track>…` | print `allowed` / `denied` for a proposed move | differential |

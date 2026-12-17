@@ -7,7 +7,8 @@
    Usage:
      mkvtoolnix-core build   <out.mtxcfg> <input>...   identify + defaults + save
      mkvtoolnix-core argv    <file.mtxcfg>             print the mkvmerge command line
-     mkvtoolnix-core roundtrip <file.mtxcfg>           load -> save -> load -> save
+     mkvtoolnix-core roundtrip <in.mtxcfg> <out1.mtxcfg> <out2.mtxcfg>
+                                                      load -> save -> load -> save
      mkvtoolnix-core remove  <in.mtxcfg> <out.mtxcfg> <index>...
                                                       remove top-level files by index
      mkvtoolnix-core serve                            JSON-RPC over stdin/stdout
@@ -228,7 +229,7 @@ main(int argc,
     std::fprintf(stderr,
                  "usage: %s build     <out.mtxcfg> <input>...\n"
                  "       %s argv      <file.mtxcfg>\n"
-                 "       %s roundtrip <file.mtxcfg>\n"
+                 "       %s roundtrip <in.mtxcfg> <out1.mtxcfg> <out2.mtxcfg>\n"
                  "       %s remove    <in.mtxcfg> <out.mtxcfg> <index>...\n"
                  "       %s move      <in.mtxcfg> <out.mtxcfg> up|down <index>...\n"
                  "       %s movetracks <in.mtxcfg> <out.mtxcfg> up|down <index>...\n"
@@ -690,12 +691,17 @@ main(int argc,
     }
 
     if (command == Q("roundtrip")) {
-      auto first = args[2] + Q(".rt1");
-      config->save(first);
-      auto reloaded = Merge::MuxConfig::loadSettings(first);
-      auto second   = args[2] + Q(".rt2");
-      reloaded->save(second);
-      std::printf("%s\n%s\n", to_utf8(first).c_str(), to_utf8(second).c_str());
+      if (args.size() < 5) {
+        std::fprintf(stderr, "error: roundtrip needs an input file and two output paths\n");
+        return 2;
+      }
+
+      if (!saveProjectSafely(*config, args[3]))
+        return 1;
+      auto reloaded = Merge::MuxConfig::loadSettings(args[3]);
+      if (!saveProjectSafely(*reloaded, args[4]))
+        return 1;
+      std::printf("%s\n%s\n", to_utf8(args[3]).c_str(), to_utf8(args[4]).c_str());
       return 0;
     }
 

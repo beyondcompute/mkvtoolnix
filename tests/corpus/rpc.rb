@@ -8773,6 +8773,44 @@ scenario "split-mux restore failure preserves backup path, INDEX=0 rolls back, a
   end
 end
 
+scenario "CLI roundtrip requires explicit outputs and protects adjacent source and sentinel files" do |_c, tmp_dir|
+  proj   = File.join(tmp_dir, "x.mtxcfg")
+  src_rt = File.join(tmp_dir, "x.mtxcfg.rt1")
+  snt_rt = File.join(tmp_dir, "x.mtxcfg.rt2")
+  sub_bytes = "1\n00:00:00,000 --> 00:00:01,000\nKeep adjacent subtitle\n\n"
+  sentinel  = "UNRELATED SENTINEL BYTES\n"
+  File.binwrite(src_rt, sub_bytes)
+  File.binwrite(snt_rt, sentinel)
+
+  _out, err_build, st_build = Open3.capture3(CORE, "build", proj, src_rt)
+  expect(st_build.success?, "build x.mtxcfg failed: #{err_build}")
+
+  # Old 1-arg invocation must refuse with exit code 2 and leave both .rt1/.rt2 untouched.
+  _out, err_old, st_old = Open3.capture3(CORE, "roundtrip", proj)
+  expect(st_old.exitstatus == 2 && err_old.include?("two output paths"),
+         "expected exit 2 for 1-arg roundtrip, got status=#{st_old.exitstatus} err=#{err_old.inspect}")
+  expect(File.binread(src_rt) == sub_bytes && File.binread(snt_rt) == sentinel,
+         "1-arg roundtrip modified .rt1/.rt2 files")
+
+  # Refuses overwriting a source file passed explicitly as out1.
+  out2 = File.join(tmp_dir, "explicit2.mtxcfg")
+  _out, err_src, st_src = Open3.capture3(CORE, "roundtrip", proj, src_rt, out2)
+  expect(!st_src.success? && err_src.include?("overwrite a source file"),
+         "expected overwrite refusal when out1 is source file: status=#{st_src.exitstatus} err=#{err_src.inspect}")
+  expect(File.binread(src_rt) == sub_bytes && !File.exist?(out2),
+         "refused roundtrip touched source or wrote out2")
+
+  # Explicit safe scratch outputs succeed and produce identical serialized configs.
+  out1 = File.join(tmp_dir, "explicit1.mtxcfg")
+  stdout, err_ok, st_ok = Open3.capture3(CORE, "roundtrip", proj, out1, out2)
+  expect(st_ok.success?, "explicit roundtrip failed: #{err_ok}")
+  expect(stdout.lines.map(&:chomp) == [ out1, out2 ], "unexpected roundtrip stdout: #{stdout.inspect}")
+  expect(File.binread(src_rt) == sub_bytes && File.binread(snt_rt) == sentinel,
+         "explicit roundtrip touched .rt1/.rt2 files")
+  expect(File.file?(out1) && File.file?(out2) && JSON.parse(File.read(out1)) == JSON.parse(File.read(out2)),
+         "explicit roundtrip outputs differed or were missing")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

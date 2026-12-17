@@ -154,7 +154,9 @@ def run_roundtrip(kase, bin, tmp_dir, opts)
   config = File.join(tmp_dir, "input.mtxcfg")
   File.write(config, expand(File.read(File.join(kase.dir, "input.mtxcfg")), kase.dir, tmp_dir))
 
-  [ base_env(kase, tmp_dir), [ bin, "roundtrip", config ] ]
+  first  = File.join(tmp_dir, "roundtrip.1.mtxcfg")
+  second = File.join(tmp_dir, "roundtrip.2.mtxcfg")
+  [ base_env(kase, tmp_dir), [ bin, "roundtrip", config, first, second ] ]
 end
 
 # Seam C: structure operations. These cannot be characterisation tests -- there
