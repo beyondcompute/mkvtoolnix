@@ -1021,7 +1021,11 @@ fn split_track_path(token: &str) -> (&str, &str) {
 
 /// Compares `buildOptions` tokens between live session and reloaded `.mtxcfg`.
 ///
-/// With `persist_metadata == false`, every token must match literally.
+/// With `persist_metadata == false`, every token must match literally, except
+/// for a `--tags <tid>:<path>` entry whose live path is a core-generated
+/// scratch tag file recorded from `merge.installEncodedTrack` — `merge.save`
+/// persists scratch-owned metadata into a managed `mkvtoolnix-metadata-*`
+/// directory beside the project so reopening after core shutdown stays valid.
 /// With `persist_metadata == true`, any token whose path moved into the sibling
 /// persisted-metadata directory under `work_dir` must preserve its `<tid>:` prefix
 /// and reference a file with identical contents.
@@ -1030,6 +1034,7 @@ fn assert_argv_roundtrip_eq(
     reload: &[Value],
     persist_metadata: bool,
     work_dir: &Path,
+    encoded_scratch_tags: &HashSet<String>,
     ctx: &str,
 ) -> Result<(), TestCaseError> {
     prop_assert_eq!(
@@ -1046,14 +1051,54 @@ fn assert_argv_roundtrip_eq(
         if a == b {
             continue;
         }
-        prop_assert!(
-            persist_metadata,
-            "{ctx}: save/open (persistMetadata=false) differed at token {i}: orig={a:?}, reload={b:?}\norig:   {orig:?}\nreload: {reload:?}"
-        );
         let a_str = a.as_str().unwrap_or("");
         let b_str = b.as_str().unwrap_or("");
         let (a_pref, a_path) = split_track_path(a_str);
         let (b_pref, b_path) = split_track_path(b_str);
+
+        if !persist_metadata {
+            let is_tags_arg = i > 0
+                && orig[i - 1].as_str() == Some("--tags")
+                && reload[i - 1].as_str() == Some("--tags");
+            let reload_p = Path::new(b_path);
+            let orig_p = Path::new(a_path);
+            let reload_meta_dir = reload_p.parent();
+            let reload_meta_name = reload_meta_dir
+                .and_then(|d| d.file_name())
+                .and_then(|n| n.to_str())
+                .unwrap_or("");
+            let reload_parent = reload_meta_dir
+                .and_then(|d| d.parent())
+                .and_then(|p| std::fs::canonicalize(p).ok());
+            let expected_parent = std::fs::canonicalize(work_dir).ok();
+            let in_managed_dir = reload_meta_name.starts_with("mkvtoolnix-metadata-")
+                && reload_parent.is_some()
+                && reload_parent == expected_parent;
+
+            prop_assert!(
+                is_tags_arg
+                    && !a_pref.is_empty()
+                    && a_pref == b_pref
+                    && encoded_scratch_tags.contains(a_path)
+                    && in_managed_dir
+                    && orig_p.is_file()
+                    && reload_p.is_file(),
+                "{ctx}: save/open (persistMetadata=false) differed at token {i}: orig={a:?}, reload={b:?}\norig:   {orig:?}\nreload: {reload:?}"
+            );
+            let orig_bytes = std::fs::read(orig_p).expect("read original scratch tag file");
+            let reload_bytes = std::fs::read(reload_p).expect("read saved managed tag file");
+            prop_assert_eq!(
+                orig_bytes,
+                reload_bytes,
+                "{}: saved encoded scratch tag bytes differed at token {} ({} vs {})",
+                ctx,
+                i,
+                a_path,
+                b_path
+            );
+            continue;
+        }
+
         prop_assert_eq!(
             a_pref,
             b_pref,
@@ -1082,6 +1127,90 @@ fn assert_argv_roundtrip_eq(
         );
     }
     Ok(())
+}
+
+#[test]
+fn assert_argv_roundtrip_encoded_scratch_tag_rules() {
+    let dir = tempfile::tempdir().expect("roundtrip tag rules tempdir");
+    let save_dir = dir.path().join("save_1");
+    let scratch_dir = dir.path().join("scratch");
+    let meta_dir = save_dir.join("mkvtoolnix-metadata-test");
+    std::fs::create_dir_all(&scratch_dir).unwrap();
+    std::fs::create_dir_all(&meta_dir).unwrap();
+
+    let scratch_xml = scratch_dir.join("encoded-tags-t0-1.xml");
+    let saved_xml = meta_dir.join("1.xml");
+    let user_xml = dir.path().join("encoded-tags-user.xml");
+    let xml = b"<Tags><Tag><Simple><Name>COMMENT</Name><String>ok</String></Simple></Tag></Tags>";
+    std::fs::write(&scratch_xml, xml).unwrap();
+    std::fs::write(&saved_xml, xml).unwrap();
+    std::fs::write(&user_xml, xml).unwrap();
+
+    let mut recorded = HashSet::new();
+    recorded.insert(scratch_xml.to_string_lossy().into_owned());
+
+    let orig = vec![
+        json!("--tags"),
+        json!(format!("0:{}", scratch_xml.display())),
+    ];
+    let reload_ok = vec![
+        json!("--tags"),
+        json!(format!("0:{}", saved_xml.display())),
+    ];
+    assert_argv_roundtrip_eq(&orig, &reload_ok, false, &save_dir, &recorded, "ok").unwrap();
+
+    let wrong_prefix = vec![
+        json!("--tags"),
+        json!(format!("1:{}", saved_xml.display())),
+    ];
+    assert!(
+        assert_argv_roundtrip_eq(&orig, &wrong_prefix, false, &save_dir, &recorded, "prefix")
+            .is_err()
+    );
+
+    let mut altered = xml.to_vec();
+    altered[0] = b' ';
+    std::fs::write(&saved_xml, altered).unwrap();
+    assert!(
+        assert_argv_roundtrip_eq(&orig, &reload_ok, false, &save_dir, &recorded, "bytes").is_err()
+    );
+    std::fs::write(&saved_xml, xml).unwrap();
+
+    let unrecorded_orig = vec![
+        json!("--tags"),
+        json!(format!("0:{}", user_xml.display())),
+    ];
+    assert!(
+        assert_argv_roundtrip_eq(
+            &unrecorded_orig,
+            &reload_ok,
+            false,
+            &save_dir,
+            &recorded,
+            "unrecorded"
+        )
+        .is_err()
+    );
+
+    let wrong_flag_orig = vec![
+        json!("--chapters"),
+        json!(format!("0:{}", scratch_xml.display())),
+    ];
+    let wrong_flag_reload = vec![
+        json!("--chapters"),
+        json!(format!("0:{}", saved_xml.display())),
+    ];
+    assert!(
+        assert_argv_roundtrip_eq(
+            &wrong_flag_orig,
+            &wrong_flag_reload,
+            false,
+            &save_dir,
+            &recorded,
+            "non-tags-flag"
+        )
+        .is_err()
+    );
 }
 
 /// Upstream `findNthOrLastTrackOfType` attaches overflow same-type tracks
@@ -1500,6 +1629,7 @@ fn apply_action(
     action: &CoreAction,
     fixtures: &Fixtures,
     seq: &mut usize,
+    encoded_scratch_tags: &mut HashSet<String>,
     stats: &mut Stats,
 ) -> Result<EditOutcome, TestCaseError> {
     use CoreAction::*;
@@ -2161,6 +2291,7 @@ fn apply_action(
             }
             let (_, track) = audio[*i % audio.len()];
             let orig_id = track["id"].as_str().unwrap().to_owned();
+            let orig_tags = track["tags"].as_str().unwrap_or("").to_owned();
             let has_appended_children = tracks
                 .iter()
                 .any(|cand| cand["appendedTo"].as_str() == Some(orig_id.as_str()));
@@ -2181,6 +2312,19 @@ fn apply_action(
                 .as_str()
                 .ok_or_else(|| TestCaseError::fail(format!("missing track id in installEncodedTrack reply: {reply:?}")))?
                 .to_owned();
+            if orig_tags.is_empty()
+                && let Some(repl_tags) = reply["state"]["tracks"]
+                    .as_array()
+                    .and_then(|arr| arr.iter().find(|t| t["id"].as_str() == Some(new_id.as_str())))
+                    .and_then(|t| t["tags"].as_str())
+                && !repl_tags.is_empty()
+                && Path::new(repl_tags)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("encoded-tags-"))
+            {
+                encoded_scratch_tags.insert(repl_tags.to_owned());
+            }
             Ok(EditOutcome::Committed {
                 is_drag_move: false,
                 post: AppliedPost::InstallEncoded {
@@ -2268,6 +2412,7 @@ fn apply_action(
                 reload_opts,
                 *persist_metadata,
                 &save_dir,
+                encoded_scratch_tags,
                 "SaveAndVerify",
             )?;
 
@@ -2445,6 +2590,7 @@ fn core_stateful_invariant_fuzzer() {
 
         let mut history = vec![initial];
         let mut at = 0usize;
+        let mut encoded_scratch_tags: HashSet<String> = HashSet::new();
 
         for (step, action) in actions
             .iter()
@@ -2491,7 +2637,16 @@ fn core_stateful_invariant_fuzzer() {
                 }
                 _ => (
                     false,
-                    apply_action(client, verifier, &history[at], &action, &fixtures, seq, stats)?,
+                    apply_action(
+                        client,
+                        verifier,
+                        &history[at],
+                        &action,
+                        &fixtures,
+                        seq,
+                        &mut encoded_scratch_tags,
+                        stats,
+                    )?,
                 ),
             };
 
@@ -2859,6 +3014,544 @@ fn void_ebml_track_uid(bytes: &[u8], uid_decimal: &str) -> Result<Vec<u8>, Strin
     Ok(patched)
 }
 
+fn wait_merge_finished(c: &mut Client, ctx: &str) -> Result<Value, TestCaseError> {
+    let mut finished = None;
+    for _ in 0..400 {
+        for note in c.take_notifications() {
+            if note.method == "merge.finished" {
+                finished = Some(note.params);
+            }
+        }
+        if finished.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    finished.ok_or_else(|| TestCaseError::fail(format!("{ctx}: merge.finished timeout")))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_muxed_audio_output(
+    mkvmerge: &Path,
+    mkvextract: &Path,
+    out_mka: &Path,
+    enabled_uids: &[String],
+    uid_to_spec: &HashMap<String, (f64, usize)>,
+    case_dir: &Path,
+    step_idx: usize,
+    ctx: &str,
+) -> Result<(), TestCaseError> {
+    let probe = Command::new(mkvmerge)
+        .args(["-J", out_mka.to_str().unwrap()])
+        .output()
+        .expect("probe mux output");
+    prop_assert!(
+        probe.status.success(),
+        "{}: mkvmerge -J on {} failed",
+        ctx,
+        out_mka.display()
+    );
+    let probe_json: Value = serde_json::from_slice(&probe.stdout)
+        .map_err(|e| TestCaseError::fail(format!("{ctx}: parse mux output -J: {e}")))?;
+    let probe_tracks = probe_json["tracks"]
+        .as_array()
+        .ok_or_else(|| TestCaseError::fail(format!("{ctx}: missing tracks array in -J output")))?;
+    prop_assert_eq!(
+        probe_tracks.len(),
+        enabled_uids.len(),
+        "{}: output track count mismatch (got {}, expected {})",
+        ctx,
+        probe_tracks.len(),
+        enabled_uids.len()
+    );
+
+    for (out_idx, uid) in enabled_uids.iter().enumerate() {
+        let ext_wav = case_dir.join(format!("ext_{step_idx}_{out_idx}.wav"));
+        let ok = Command::new(mkvextract)
+            .arg("-q")
+            .arg(out_mka)
+            .arg("tracks")
+            .arg(format!("{out_idx}:{}", ext_wav.display()))
+            .status()
+            .is_ok_and(|s| s.success());
+        prop_assert!(ok, "{}: mkvextract failed on track {out_idx}", ctx);
+        let wav_bytes = std::fs::read(&ext_wav).expect("read extracted wav");
+        let (ch, rate, samples) = parse_pcm_wav_f32(&wav_bytes)
+            .map_err(|e| TestCaseError::fail(format!("{ctx}: {e}")))?;
+        let (wanted, expected_frames) = uid_to_spec[uid];
+        prop_assert_eq!(
+            samples.len() / ch,
+            expected_frames,
+            "{}: PCM frame count mismatch on track {} (uid={})",
+            ctx,
+            out_idx,
+            uid
+        );
+        let other = if wanted == 440.0 { 880.0 } else { 440.0 };
+        check_dominant_tone_windows(
+            &samples,
+            ch,
+            rate,
+            wanted,
+            other,
+            4_800,
+            &format!("{ctx} track {out_idx} uid={uid}"),
+        )
+        .map_err(TestCaseError::fail)?;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug)]
+enum SwapStep {
+    ToggleTrack(usize),
+    MoveRow(bool),
+    VerifyTrack(usize),
+    Save,
+    FlipSource(u8),
+    SetDisk(SourceDiskState),
+    Reopen,
+    Mux,
+}
+
+impl From<&SwapAction> for SwapStep {
+    fn from(action: &SwapAction) -> Self {
+        match *action {
+            SwapAction::ToggleTrack(idx) => Self::ToggleTrack(idx),
+            SwapAction::MoveRow(up) => Self::MoveRow(up),
+            SwapAction::VerifyTrack(idx) => Self::VerifyTrack(idx),
+            SwapAction::Save => Self::Save,
+            SwapAction::FlipSource(sel) => Self::FlipSource(sel),
+            SwapAction::Reopen => Self::Reopen,
+            SwapAction::Mux => Self::Mux,
+        }
+    }
+}
+
+#[derive(Default)]
+struct SwapStats {
+    toggle: usize,
+    move_row: usize,
+    verify_ok: usize,
+    verify_refused: usize,
+    save: usize,
+    flip_source: usize,
+    reopen: usize,
+    mux_clean: usize,
+    mux_zero_tracks: usize,
+    mux_swap_refused: usize,
+    mux_void_refused: usize,
+    mux_void_unchecked_ok: usize,
+    restore_recovery: usize,
+    reopen_mux: usize,
+}
+
+struct SwapEnv<'a> {
+    mkvmerge: &'a Path,
+    mkvextract: &'a Path,
+    orig_bytes: &'a [u8],
+    swapped_bytes: &'a [u8],
+    voided_bytes: &'a [u8],
+    uid0: &'a str,
+    uid1: &'a str,
+    uid_to_spec: &'a HashMap<String, (f64, usize)>,
+}
+
+fn run_swap_sequence(
+    label: &str,
+    c: &mut Client,
+    scratch_dir: &Path,
+    env: &SwapEnv<'_>,
+    steps: &[SwapStep],
+    stats: &mut SwapStats,
+) -> Result<(), TestCaseError> {
+    let case_dir = tempfile::tempdir_in(scratch_dir).expect("per-case swap dir");
+    let source_mkv = case_dir.path().join("source.mkv");
+    std::fs::write(&source_mkv, env.orig_bytes).expect("write initial source.mkv");
+
+    let initial = c
+        .call(
+            "merge.new",
+            json!({ "paths": [source_mkv.to_string_lossy()] }),
+        )
+        .map_err(|e| TestCaseError::fail(format!("{label} merge.new: {e}")))?;
+
+    let init_tracks = initial["tracks"]
+        .as_array()
+        .ok_or_else(|| TestCaseError::fail("initial tracks missing"))?;
+    prop_assert_eq!(
+        init_tracks[0]["properties"]["uid"].as_str(),
+        Some(env.uid0),
+        "initial track 0 uid mismatch"
+    );
+    prop_assert_eq!(
+        init_tracks[1]["properties"]["uid"].as_str(),
+        Some(env.uid1),
+        "initial track 1 uid mismatch"
+    );
+
+    let mut disk_state = SourceDiskState::Original;
+    let mut saw_refusal = false;
+    let mut saved_cfg: Option<PathBuf> = None;
+    let mut reopened_for_mux = false;
+
+    for (step_idx, step) in steps.iter().enumerate() {
+        let ctx = format!("{label} step {step_idx} ({step:?})");
+        match step {
+            SwapStep::ToggleTrack(idx) => {
+                stats.toggle += 1;
+                let state = c
+                    .call("merge.state", json!({}))
+                    .map_err(|e| TestCaseError::fail(format!("{ctx}: state: {e}")))?;
+                let tracks = state["tracks"].as_array().unwrap();
+                let track = &tracks[idx % tracks.len()];
+                let tid = track["id"].as_str().unwrap().to_owned();
+                let current_copy = track["copy"].as_bool().unwrap_or(true);
+                c.call("merge.setCopy", json!({ "tracks": [tid], "copy": !current_copy }))
+                    .map_err(|e| TestCaseError::fail(format!("{ctx}: setCopy: {e}")))?;
+            }
+            SwapStep::MoveRow(up) => {
+                stats.move_row += 1;
+                let state = c
+                    .call("merge.state", json!({}))
+                    .map_err(|e| TestCaseError::fail(format!("{ctx}: state: {e}")))?;
+                let tracks = state["tracks"].as_array().unwrap();
+                prop_assert_eq!(tracks.len(), 2, "{}: expected 2 tracks", ctx);
+                let id0 = tracks[0]["id"].as_str().unwrap().to_owned();
+                let id1 = tracks[1]["id"].as_str().unwrap().to_owned();
+                let (tid, dir) = if *up {
+                    (id1.clone(), "up")
+                } else {
+                    (id0.clone(), "down")
+                };
+                let moved = c
+                    .call(
+                        "merge.moveTracks",
+                        json!({ "tracks": [tid], "direction": dir }),
+                    )
+                    .map_err(|e| TestCaseError::fail(format!("{ctx}: moveTracks: {e}")))?;
+                prop_assert_eq!(
+                    moved["moved"].as_bool(),
+                    Some(true),
+                    "{}: moveTracks returned moved != true",
+                    ctx
+                );
+                let after = c
+                    .call("merge.state", json!({}))
+                    .map_err(|e| TestCaseError::fail(format!("{ctx}: state after move: {e}")))?;
+                let after_ids: Vec<&str> = after["tracks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|t| t["id"].as_str().unwrap())
+                    .collect();
+                prop_assert_eq!(
+                    after_ids,
+                    vec![id1.as_str(), id0.as_str()],
+                    "{}: moveTracks did not reverse 2-track order",
+                    ctx
+                );
+            }
+            SwapStep::VerifyTrack(idx) => {
+                let state = c
+                    .call("merge.state", json!({}))
+                    .map_err(|e| TestCaseError::fail(format!("{ctx}: state: {e}")))?;
+                let tracks = state["tracks"].as_array().unwrap();
+                let track = &tracks[idx % tracks.len()];
+                let tid = track["id"].as_str().unwrap().to_owned();
+                let track_uid = track["properties"]["uid"]
+                    .as_str()
+                    .ok_or_else(|| TestCaseError::fail(format!("{ctx}: missing uid")))?
+                    .to_owned();
+                let res = c.call("merge.verifyTrack", json!({ "track": tid }));
+                match (disk_state, track_uid.as_str() == env.uid0) {
+                    (SourceDiskState::Original, _)
+                    | (SourceDiskState::VoidedTrack0Uid, false) => {
+                        let val = res.map_err(|e| {
+                            TestCaseError::fail(format!("{ctx}: expected verifyTrack ok, got {e}"))
+                        })?;
+                        prop_assert_eq!(
+                            val["ok"].as_bool(),
+                            Some(true),
+                            "{}: verifyTrack ok != true: {}",
+                            ctx,
+                            val
+                        );
+                        stats.verify_ok += 1;
+                    }
+                    (SourceDiskState::Swapped, _) => {
+                        let err = match res {
+                            Err(CallError::Rpc(e)) => e,
+                            other => {
+                                return Err(TestCaseError::fail(format!(
+                                    "{ctx}: expected RPC error on Swapped verifyTrack, got {other:?}"
+                                )));
+                            }
+                        };
+                        prop_assert!(
+                            err.code == -32602 && err.message.contains("UID mismatch"),
+                            "{}: expected -32602 UID mismatch, got {}",
+                            ctx,
+                            err
+                        );
+                        stats.verify_refused += 1;
+                    }
+                    (SourceDiskState::VoidedTrack0Uid, true) => {
+                        let err = match res {
+                            Err(CallError::Rpc(e)) => e,
+                            other => {
+                                return Err(TestCaseError::fail(format!(
+                                    "{ctx}: expected RPC error on VoidedTrack0Uid verifyTrack, got {other:?}"
+                                )));
+                            }
+                        };
+                        prop_assert!(
+                            err.code == -32602
+                                && err.message.contains("no longer has a track UID"),
+                            "{}: expected -32602 voided-UID message, got {}",
+                            ctx,
+                            err
+                        );
+                        stats.verify_refused += 1;
+                    }
+                }
+            }
+            SwapStep::Save => {
+                stats.save += 1;
+                let cfg_path = case_dir.path().join(format!("saved_{step_idx}.mtxcfg"));
+                c.call(
+                    "merge.save",
+                    json!({ "path": cfg_path.to_string_lossy() }),
+                )
+                .map_err(|e| TestCaseError::fail(format!("{ctx}: merge.save: {e}")))?;
+                saved_cfg = Some(cfg_path);
+            }
+            SwapStep::FlipSource(selector) => {
+                let next = disk_state.next_distinct(*selector);
+                let bytes = match next {
+                    SourceDiskState::Original => env.orig_bytes,
+                    SourceDiskState::Swapped => env.swapped_bytes,
+                    SourceDiskState::VoidedTrack0Uid => env.voided_bytes,
+                };
+                std::fs::write(&source_mkv, bytes).expect("overwrite source.mkv");
+                disk_state = next;
+                stats.flip_source += 1;
+            }
+            SwapStep::SetDisk(target) => {
+                let bytes = match target {
+                    SourceDiskState::Original => env.orig_bytes,
+                    SourceDiskState::Swapped => env.swapped_bytes,
+                    SourceDiskState::VoidedTrack0Uid => env.voided_bytes,
+                };
+                std::fs::write(&source_mkv, bytes).expect("overwrite source.mkv");
+                disk_state = *target;
+                stats.flip_source += 1;
+            }
+            SwapStep::Reopen => {
+                if let Some(cfg_path) = &saved_cfg {
+                    stats.reopen += 1;
+                    c.call(
+                        "merge.open",
+                        json!({ "path": cfg_path.to_string_lossy() }),
+                    )
+                    .map_err(|e| TestCaseError::fail(format!("{ctx}: merge.open: {e}")))?;
+                    reopened_for_mux = true;
+                }
+            }
+            SwapStep::Mux => {
+                let before = c
+                    .call("merge.state", json!({}))
+                    .map_err(|e| TestCaseError::fail(format!("{ctx}: state before mux: {e}")))?;
+                let enabled_uids: Vec<String> = before["tracks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|t| t["copy"].as_bool() == Some(true) && t["type"] == "audio")
+                    .map(|t| {
+                        t["properties"]["uid"]
+                            .as_str()
+                            .expect("track UID string")
+                            .to_owned()
+                    })
+                    .collect();
+
+                let out_mka = case_dir.path().join(format!("out_{step_idx}.mka"));
+                c.call(
+                    "merge.set",
+                    json!({ "key": "destination", "value": out_mka.to_string_lossy() }),
+                )
+                .map_err(|e| TestCaseError::fail(format!("{ctx}: set destination: {e}")))?;
+
+                let before_after_dest = c
+                    .call("merge.state", json!({}))
+                    .map_err(|e| TestCaseError::fail(format!("{ctx}: state after dest: {e}")))?;
+
+                let track0_enabled = enabled_uids.iter().any(|u| u == env.uid0);
+                let refusal_needle = match disk_state {
+                    SourceDiskState::Swapped => Some("UID mismatch"),
+                    SourceDiskState::VoidedTrack0Uid if track0_enabled => {
+                        Some("no longer has a track UID")
+                    }
+                    _ => None,
+                };
+
+                if enabled_uids.is_empty() {
+                    let _ = c.take_notifications();
+                    let run_res = c.call("merge.run", json!({}));
+                    match run_res {
+                        Err(CallError::Rpc(e)) => {
+                            prop_assert_eq!(
+                                e.code,
+                                -32602,
+                                "{}: unexpected zero-track mux error: {}",
+                                ctx,
+                                e
+                            );
+                            prop_assert!(!out_mka.exists(), "{}: empty mux wrote output", ctx);
+                            let after = c
+                                .call("merge.state", json!({}))
+                                .map_err(|e| TestCaseError::fail(format!("{ctx}: state after empty refusal: {e}")))?;
+                            prop_assert_eq!(after, before_after_dest, "{}: zero-track refusal mutated state", ctx);
+                        }
+                        Ok(started) => {
+                            prop_assert_eq!(started["started"].as_bool(), Some(true), "{}: started != true", ctx);
+                            let fin = wait_merge_finished(c, &ctx)?;
+                            let after = c
+                                .call("merge.state", json!({}))
+                                .map_err(|e| TestCaseError::fail(format!("{ctx}: state after zero-track mux: {e}")))?;
+                            prop_assert_eq!(after["muxing"].as_bool(), Some(false));
+                            if matches!(fin["status"].as_str(), Some("ok" | "warnings")) {
+                                prop_assert!(out_mka.is_file(), "{}: zero-track ok mux missing output", ctx);
+                                verify_muxed_audio_output(
+                                    env.mkvmerge,
+                                    env.mkvextract,
+                                    &out_mka,
+                                    &[],
+                                    env.uid_to_spec,
+                                    case_dir.path(),
+                                    step_idx,
+                                    &ctx,
+                                )?;
+                            } else {
+                                prop_assert_eq!(fin["status"].as_str(), Some("failed"), "{}: unexpected status {}", ctx, fin);
+                                prop_assert!(!out_mka.exists(), "{}: failed zero-track mux wrote output", ctx);
+                            }
+                        }
+                        Err(other) => {
+                            return Err(TestCaseError::fail(format!("{ctx}: zero-track mux transport error: {other}")));
+                        }
+                    }
+                    stats.mux_zero_tracks += 1;
+                } else if let Some(expected_msg) = refusal_needle {
+                    let _ = c.take_notifications();
+                    match c.call("merge.run", json!({})) {
+                        Err(CallError::Rpc(e)) => {
+                            prop_assert!(
+                                e.code == -32602 && e.message.contains(expected_msg),
+                                "{}: expected -32602 containing {:?}, got {}",
+                                ctx,
+                                expected_msg,
+                                e
+                            );
+                        }
+                        other => {
+                            return Err(TestCaseError::fail(format!(
+                                "{ctx}: expected pre-launch -32602 refusal containing {expected_msg:?}, got {other:?}"
+                            )));
+                        }
+                    }
+                    prop_assert!(!out_mka.exists(), "{}: refused mux wrote {}", ctx, out_mka.display());
+                    let after = c
+                        .call("merge.state", json!({}))
+                        .map_err(|e| TestCaseError::fail(format!("{ctx}: state after refusal: {e}")))?;
+                    for key in ["global", "files", "tracks", "undo", "redo"] {
+                        prop_assert_eq!(
+                            &after[key],
+                            &before_after_dest[key],
+                            "{}: refusal mutated {}",
+                            ctx,
+                            key
+                        );
+                    }
+                    prop_assert_eq!(after["muxing"].as_bool(), Some(false));
+                    match disk_state {
+                        SourceDiskState::Swapped => stats.mux_swap_refused += 1,
+                        SourceDiskState::VoidedTrack0Uid => stats.mux_void_refused += 1,
+                        SourceDiskState::Original => unreachable!(),
+                    }
+                    saw_refusal = true;
+                } else {
+                    let _ = c.take_notifications();
+                    let started = c
+                        .call("merge.run", json!({}))
+                        .map_err(|e| TestCaseError::fail(format!("{ctx}: merge.run: {e}")))?;
+                    prop_assert_eq!(started["started"].as_bool(), Some(true), "{}: started != true", ctx);
+
+                    let fin = wait_merge_finished(c, &ctx)?;
+                    match disk_state {
+                        SourceDiskState::Original => {
+                            prop_assert_eq!(
+                                fin["status"].as_str(),
+                                Some("ok"),
+                                "{}: clean mux failed: {}",
+                                ctx,
+                                fin
+                            );
+                        }
+                        SourceDiskState::VoidedTrack0Uid => {
+                            prop_assert!(
+                                matches!(fin["status"].as_str(), Some("ok" | "warnings")),
+                                "{}: unchecked voided mux failed: {}",
+                                ctx,
+                                fin
+                            );
+                            prop_assert_eq!(
+                                fin["errors"].as_u64().unwrap_or(0),
+                                0,
+                                "{}: unchecked voided mux reported errors: {}",
+                                ctx,
+                                fin
+                            );
+                        }
+                        SourceDiskState::Swapped => unreachable!(),
+                    }
+                    prop_assert!(out_mka.is_file(), "{}: mux output missing", ctx);
+
+                    verify_muxed_audio_output(
+                        env.mkvmerge,
+                        env.mkvextract,
+                        &out_mka,
+                        &enabled_uids,
+                        env.uid_to_spec,
+                        case_dir.path(),
+                        step_idx,
+                        &ctx,
+                    )?;
+                    match disk_state {
+                        SourceDiskState::Original => {
+                            stats.mux_clean += 1;
+                            if saw_refusal {
+                                stats.restore_recovery += 1;
+                                saw_refusal = false;
+                            }
+                        }
+                        SourceDiskState::VoidedTrack0Uid => {
+                            stats.mux_void_unchecked_ok += 1;
+                        }
+                        SourceDiskState::Swapped => unreachable!(),
+                    }
+                    if reopened_for_mux {
+                        stats.reopen_mux += 1;
+                        reopened_for_mux = false;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
 #[test]
 #[ignore = "slow core underlying-file swap fuzzer; run via `just test-fuzz` or `cargo test -- --ignored`"]
 fn core_underlying_file_swap_fuzzer() {
@@ -2933,13 +3626,68 @@ fn core_underlying_file_swap_fuzzer() {
         "voided fixture track 1 UID altered"
     );
 
-    let mut uid_to_freq: HashMap<String, f64> = HashMap::new();
-    uid_to_freq.insert(uid0.clone(), 440.0);
-    uid_to_freq.insert(uid1.clone(), 880.0);
+    let mut uid_to_spec: HashMap<String, (f64, usize)> = HashMap::new();
+    uid_to_spec.insert(uid0.clone(), (440.0, 9_600));
+    uid_to_spec.insert(uid1.clone(), (880.0, 14_400));
 
-    let Some(client) = common::connect_core(scratch.path()) else {
+    let Some(mut client) = common::connect_core(scratch.path()) else {
         return;
     };
+
+    let env = SwapEnv {
+        mkvmerge: &mkvmerge,
+        mkvextract: &mkvextract,
+        orig_bytes: &orig_bytes,
+        swapped_bytes: &swapped_bytes,
+        voided_bytes: &voided_bytes,
+        uid0: &uid0,
+        uid1: &uid1,
+        uid_to_spec: &uid_to_spec,
+    };
+
+    let mut fixed_a_stats = SwapStats::default();
+    run_swap_sequence(
+        "fixed scenario A",
+        &mut client,
+        scratch.path(),
+        &env,
+        &[
+            SwapStep::Save,
+            SwapStep::SetDisk(SourceDiskState::Swapped),
+            SwapStep::Reopen,
+            SwapStep::Mux,
+            SwapStep::SetDisk(SourceDiskState::Original),
+            SwapStep::Mux,
+        ],
+        &mut fixed_a_stats,
+    )
+    .expect("fixed scenario A (swap -> reopen -> refuse -> restore -> mux) failed");
+    assert_eq!(fixed_a_stats.mux_swap_refused, 1);
+    assert_eq!(fixed_a_stats.mux_clean, 1);
+    assert_eq!(fixed_a_stats.restore_recovery, 1);
+    assert_eq!(fixed_a_stats.reopen_mux, 1);
+
+    let mut fixed_b_stats = SwapStats::default();
+    run_swap_sequence(
+        "fixed scenario B",
+        &mut client,
+        scratch.path(),
+        &env,
+        &[
+            SwapStep::SetDisk(SourceDiskState::VoidedTrack0Uid),
+            SwapStep::VerifyTrack(0),
+            SwapStep::VerifyTrack(1),
+            SwapStep::Mux,
+            SwapStep::ToggleTrack(0),
+            SwapStep::Mux,
+        ],
+        &mut fixed_b_stats,
+    )
+    .expect("fixed scenario B (voided UID verify/refuse/unchecked mux) failed");
+    assert_eq!(fixed_b_stats.verify_refused, 1);
+    assert_eq!(fixed_b_stats.verify_ok, 1);
+    assert_eq!(fixed_b_stats.mux_void_refused, 1);
+    assert_eq!(fixed_b_stats.mux_void_unchecked_ok, 1);
 
     let (config, seed) = common::fuzz_config(
         file!(),
@@ -2951,24 +3699,6 @@ fn core_underlying_file_swap_fuzzer() {
     let mut runner = TestRunner::new(config);
     let strategy = proptest::collection::vec(swap_action_strategy(), 14..=24);
 
-    #[derive(Default)]
-    struct SwapStats {
-        toggle: usize,
-        move_row: usize,
-        verify_ok: usize,
-        verify_refused: usize,
-        save: usize,
-        flip_source: usize,
-        reopen: usize,
-        mux_clean: usize,
-        mux_zero_tracks: usize,
-        mux_swap_refused: usize,
-        mux_void_refused: usize,
-        mux_void_unchecked_ok: usize,
-        restore_recovery: usize,
-        reopen_mux: usize,
-    }
-
     let client_cell = std::cell::RefCell::new(client);
     let stats_cell = std::cell::RefCell::new(SwapStats::default());
     let case_counter = std::cell::Cell::new(0usize);
@@ -2976,449 +3706,17 @@ fn core_underlying_file_swap_fuzzer() {
     let result = runner.run(&strategy, |actions| {
         let case_id = case_counter.get();
         case_counter.set(case_id + 1);
-        let case_dir = tempfile::tempdir_in(scratch.path()).expect("per-case swap dir");
-        let source_mkv = case_dir.path().join("source.mkv");
-        std::fs::write(&source_mkv, &orig_bytes).expect("write initial source.mkv");
-
+        let steps: Vec<SwapStep> = actions.iter().map(SwapStep::from).collect();
         let mut c = client_cell.borrow_mut();
-        let initial = c
-            .call(
-                "merge.new",
-                json!({ "paths": [source_mkv.to_string_lossy()] }),
-            )
-            .map_err(|e| TestCaseError::fail(format!("case {case_id} merge.new: {e}")))?;
-
-        let init_tracks = initial["tracks"]
-            .as_array()
-            .ok_or_else(|| TestCaseError::fail("initial tracks missing"))?;
-        prop_assert_eq!(
-            init_tracks[0]["properties"]["uid"].as_str(),
-            Some(uid0.as_str()),
-            "initial track 0 uid mismatch"
-        );
-        prop_assert_eq!(
-            init_tracks[1]["properties"]["uid"].as_str(),
-            Some(uid1.as_str()),
-            "initial track 1 uid mismatch"
-        );
-
-        let mut disk_state = SourceDiskState::Original;
-        let mut saw_refusal = false;
-        let mut saved_cfg: Option<PathBuf> = None;
-        let mut reopened_for_mux = false;
         let mut stats = stats_cell.borrow_mut();
-
-        for (step_idx, action) in actions.iter().enumerate() {
-            let ctx = format!("case {case_id} step {step_idx} ({action:?})");
-            match action {
-                SwapAction::ToggleTrack(idx) => {
-                    stats.toggle += 1;
-                    let state = c
-                        .call("merge.state", json!({}))
-                        .map_err(|e| TestCaseError::fail(format!("{ctx}: state: {e}")))?;
-                    let tracks = state["tracks"].as_array().unwrap();
-                    let track = &tracks[idx % tracks.len()];
-                    let tid = track["id"].as_str().unwrap().to_owned();
-                    let current_copy = track["copy"].as_bool().unwrap_or(true);
-                    c.call("merge.setCopy", json!({ "tracks": [tid], "copy": !current_copy }))
-                        .map_err(|e| TestCaseError::fail(format!("{ctx}: setCopy: {e}")))?;
-                }
-                SwapAction::MoveRow(up) => {
-                    stats.move_row += 1;
-                    let state = c
-                        .call("merge.state", json!({}))
-                        .map_err(|e| TestCaseError::fail(format!("{ctx}: state: {e}")))?;
-                    let tracks = state["tracks"].as_array().unwrap();
-                    prop_assert_eq!(tracks.len(), 2, "{}: expected 2 tracks", ctx);
-                    let id0 = tracks[0]["id"].as_str().unwrap().to_owned();
-                    let id1 = tracks[1]["id"].as_str().unwrap().to_owned();
-                    let (tid, dir) = if *up {
-                        (id1.clone(), "up")
-                    } else {
-                        (id0.clone(), "down")
-                    };
-                    let moved = c
-                        .call(
-                            "merge.moveTracks",
-                            json!({ "tracks": [tid], "direction": dir }),
-                        )
-                        .map_err(|e| TestCaseError::fail(format!("{ctx}: moveTracks: {e}")))?;
-                    prop_assert_eq!(
-                        moved["moved"].as_bool(),
-                        Some(true),
-                        "{}: moveTracks returned moved != true",
-                        ctx
-                    );
-                    let after = c
-                        .call("merge.state", json!({}))
-                        .map_err(|e| TestCaseError::fail(format!("{ctx}: state after move: {e}")))?;
-                    let after_ids: Vec<&str> = after["tracks"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|t| t["id"].as_str().unwrap())
-                        .collect();
-                    prop_assert_eq!(
-                        after_ids,
-                        vec![id1.as_str(), id0.as_str()],
-                        "{}: moveTracks did not reverse 2-track order",
-                        ctx
-                    );
-                }
-                SwapAction::VerifyTrack(idx) => {
-                    let state = c
-                        .call("merge.state", json!({}))
-                        .map_err(|e| TestCaseError::fail(format!("{ctx}: state: {e}")))?;
-                    let tracks = state["tracks"].as_array().unwrap();
-                    let track = &tracks[idx % tracks.len()];
-                    let tid = track["id"].as_str().unwrap().to_owned();
-                    let track_uid = track["properties"]["uid"]
-                        .as_str()
-                        .ok_or_else(|| TestCaseError::fail(format!("{ctx}: missing uid")))?
-                        .to_owned();
-                    let res = c.call("merge.verifyTrack", json!({ "track": tid }));
-                    match (disk_state, track_uid.as_str() == uid0) {
-                        (SourceDiskState::Original, _)
-                        | (SourceDiskState::VoidedTrack0Uid, false) => {
-                            let val = res.map_err(|e| {
-                                TestCaseError::fail(format!("{ctx}: expected verifyTrack ok, got {e}"))
-                            })?;
-                            prop_assert_eq!(
-                                val["ok"].as_bool(),
-                                Some(true),
-                                "{}: verifyTrack ok != true: {}",
-                                ctx,
-                                val
-                            );
-                            stats.verify_ok += 1;
-                        }
-                        (SourceDiskState::Swapped, _) => {
-                            let err = match res {
-                                Err(CallError::Rpc(e)) => e,
-                                other => {
-                                    return Err(TestCaseError::fail(format!(
-                                        "{ctx}: expected RPC error on Swapped verifyTrack, got {other:?}"
-                                    )));
-                                }
-                            };
-                            prop_assert!(
-                                err.code == -32602 && err.message.contains("UID mismatch"),
-                                "{}: expected -32602 UID mismatch, got {}",
-                                ctx,
-                                err
-                            );
-                            stats.verify_refused += 1;
-                        }
-                        (SourceDiskState::VoidedTrack0Uid, true) => {
-                            let err = match res {
-                                Err(CallError::Rpc(e)) => e,
-                                other => {
-                                    return Err(TestCaseError::fail(format!(
-                                        "{ctx}: expected RPC error on VoidedTrack0Uid verifyTrack, got {other:?}"
-                                    )));
-                                }
-                            };
-                            prop_assert!(
-                                err.code == -32602
-                                    && err.message.contains("no longer has a track UID"),
-                                "{}: expected -32602 voided-UID message, got {}",
-                                ctx,
-                                err
-                            );
-                            stats.verify_refused += 1;
-                        }
-                    }
-                }
-                SwapAction::Save => {
-                    stats.save += 1;
-                    let cfg_path = case_dir.path().join(format!("saved_{step_idx}.mtxcfg"));
-                    c.call(
-                        "merge.save",
-                        json!({ "path": cfg_path.to_string_lossy() }),
-                    )
-                    .map_err(|e| TestCaseError::fail(format!("{ctx}: merge.save: {e}")))?;
-                    saved_cfg = Some(cfg_path);
-                }
-                SwapAction::FlipSource(selector) => {
-                    let next = disk_state.next_distinct(*selector);
-                    let bytes = match next {
-                        SourceDiskState::Original => &orig_bytes,
-                        SourceDiskState::Swapped => &swapped_bytes,
-                        SourceDiskState::VoidedTrack0Uid => &voided_bytes,
-                    };
-                    std::fs::write(&source_mkv, bytes).expect("overwrite source.mkv");
-                    disk_state = next;
-                    stats.flip_source += 1;
-                }
-                SwapAction::Reopen => {
-                    if let Some(cfg_path) = &saved_cfg {
-                        stats.reopen += 1;
-                        c.call(
-                            "merge.open",
-                            json!({ "path": cfg_path.to_string_lossy() }),
-                        )
-                        .map_err(|e| TestCaseError::fail(format!("{ctx}: merge.open: {e}")))?;
-                        reopened_for_mux = true;
-                    }
-                }
-                SwapAction::Mux => {
-                    let before = c
-                        .call("merge.state", json!({}))
-                        .map_err(|e| TestCaseError::fail(format!("{ctx}: state before mux: {e}")))?;
-                    let enabled_uids: Vec<String> = before["tracks"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .filter(|t| t["copy"].as_bool() == Some(true) && t["type"] == "audio")
-                        .map(|t| {
-                            t["properties"]["uid"]
-                                .as_str()
-                                .expect("track UID string")
-                                .to_owned()
-                        })
-                        .collect();
-
-                    let out_mka = case_dir.path().join(format!("out_{step_idx}.mka"));
-                    c.call(
-                        "merge.set",
-                        json!({ "key": "destination", "value": out_mka.to_string_lossy() }),
-                    )
-                    .map_err(|e| TestCaseError::fail(format!("{ctx}: set destination: {e}")))?;
-
-                    let before_after_dest = c
-                        .call("merge.state", json!({}))
-                        .map_err(|e| TestCaseError::fail(format!("{ctx}: state after dest: {e}")))?;
-
-                    let track0_enabled = enabled_uids.iter().any(|u| u == &uid0);
-                    let refusal_needle = match disk_state {
-                        SourceDiskState::Swapped => Some("UID mismatch"),
-                        SourceDiskState::VoidedTrack0Uid if track0_enabled => {
-                            Some("no longer has a track UID")
-                        }
-                        _ => None,
-                    };
-
-                    if enabled_uids.is_empty() {
-                        let _ = c.take_notifications();
-                        let run_res = c.call("merge.run", json!({}));
-                        match run_res {
-                            Err(CallError::Rpc(e)) => {
-                                prop_assert_eq!(
-                                    e.code,
-                                    -32602,
-                                    "{}: unexpected zero-track mux error: {}",
-                                    ctx,
-                                    e
-                                );
-                                prop_assert!(!out_mka.exists(), "{}: empty mux wrote output", ctx);
-                                let after = c
-                                    .call("merge.state", json!({}))
-                                    .map_err(|e| TestCaseError::fail(format!("{ctx}: state after empty refusal: {e}")))?;
-                                prop_assert_eq!(after, before_after_dest, "{}: zero-track refusal mutated state", ctx);
-                            }
-                            Ok(started) => {
-                                prop_assert_eq!(started["started"].as_bool(), Some(true), "{}: started != true", ctx);
-                                let mut finished = None;
-                                for _ in 0..400 {
-                                    for note in c.take_notifications() {
-                                        if note.method == "merge.finished" {
-                                            finished = Some(note.params);
-                                        }
-                                    }
-                                    if finished.is_some() {
-                                        break;
-                                    }
-                                    std::thread::sleep(std::time::Duration::from_millis(10));
-                                }
-                                let fin = finished.ok_or_else(|| {
-                                    TestCaseError::fail(format!("{ctx}: zero-track merge.finished timeout"))
-                                })?;
-                                let after = c
-                                    .call("merge.state", json!({}))
-                                    .map_err(|e| TestCaseError::fail(format!("{ctx}: state after zero-track mux: {e}")))?;
-                                prop_assert_eq!(after["muxing"].as_bool(), Some(false));
-                                if matches!(fin["status"].as_str(), Some("ok" | "warnings")) {
-                                    prop_assert!(out_mka.is_file(), "{}: zero-track ok mux missing output", ctx);
-                                    let probe = Command::new(&mkvmerge)
-                                        .args(["-J", out_mka.to_str().unwrap()])
-                                        .output()
-                                        .expect("probe zero-track output");
-                                    prop_assert!(probe.status.success(), "{}: mkvmerge -J on zero-track output failed", ctx);
-                                    let probe_json: Value = serde_json::from_slice(&probe.stdout)
-                                        .map_err(|e| TestCaseError::fail(format!("{ctx}: parse zero-track -J: {e}")))?;
-                                    prop_assert_eq!(
-                                        probe_json["tracks"].as_array().map(|a| a.len()),
-                                        Some(0),
-                                        "{}: zero-track mux leaked tracks",
-                                        ctx
-                                    );
-                                } else {
-                                    prop_assert_eq!(fin["status"].as_str(), Some("failed"), "{}: unexpected status {}", ctx, fin);
-                                    prop_assert!(!out_mka.exists(), "{}: failed zero-track mux wrote output", ctx);
-                                }
-                            }
-                            Err(other) => {
-                                return Err(TestCaseError::fail(format!("{ctx}: zero-track mux transport error: {other}")));
-                            }
-                        }
-                        stats.mux_zero_tracks += 1;
-                    } else if let Some(expected_msg) = refusal_needle {
-                        let _ = c.take_notifications();
-                        let run_res = c.call("merge.run", json!({}));
-                        match run_res {
-                            Err(CallError::Rpc(e)) => {
-                                prop_assert!(
-                                    e.code == -32602 && e.message.contains(expected_msg),
-                                    "{}: expected -32602 containing {:?}, got {}",
-                                    ctx,
-                                    expected_msg,
-                                    e
-                                );
-                            }
-                            Ok(_) => {
-                                let mut finished = None;
-                                for _ in 0..400 {
-                                    for note in c.take_notifications() {
-                                        if note.method == "merge.finished" {
-                                            finished = Some(note.params);
-                                        }
-                                    }
-                                    if finished.is_some() {
-                                        break;
-                                    }
-                                    std::thread::sleep(std::time::Duration::from_millis(10));
-                                }
-                                let fin = finished.ok_or_else(|| {
-                                    TestCaseError::fail(format!("{ctx}: merge.finished timeout"))
-                                })?;
-                                prop_assert_eq!(fin["status"].as_str(), Some("failed"), "{}: expected failed status", ctx);
-                            }
-                            Err(other) => {
-                                return Err(TestCaseError::fail(format!("{ctx}: refusal mux transport error: {other}")));
-                            }
-                        }
-                        prop_assert!(!out_mka.exists(), "{}: refused mux wrote {}", ctx, out_mka.display());
-                        let after = c
-                            .call("merge.state", json!({}))
-                            .map_err(|e| TestCaseError::fail(format!("{ctx}: state after refusal: {e}")))?;
-                        for key in ["global", "files", "tracks", "undo", "redo"] {
-                            prop_assert_eq!(
-                                &after[key],
-                                &before_after_dest[key],
-                                "{}: refusal mutated {}",
-                                ctx,
-                                key
-                            );
-                        }
-                        prop_assert_eq!(after["muxing"].as_bool(), Some(false));
-                        match disk_state {
-                            SourceDiskState::Swapped => stats.mux_swap_refused += 1,
-                            SourceDiskState::VoidedTrack0Uid => stats.mux_void_refused += 1,
-                            SourceDiskState::Original => unreachable!(),
-                        }
-                        saw_refusal = true;
-                    } else {
-                        let _ = c.take_notifications();
-                        let started = c
-                            .call("merge.run", json!({}))
-                            .map_err(|e| TestCaseError::fail(format!("{ctx}: merge.run: {e}")))?;
-                        prop_assert_eq!(started["started"].as_bool(), Some(true), "{}: started != true", ctx);
-
-                        let mut finished = None;
-                        for _ in 0..400 {
-                            for note in c.take_notifications() {
-                                if note.method == "merge.finished" {
-                                    finished = Some(note.params);
-                                }
-                            }
-                            if finished.is_some() {
-                                break;
-                            }
-                            std::thread::sleep(std::time::Duration::from_millis(10));
-                        }
-                        let fin = finished.ok_or_else(|| {
-                            TestCaseError::fail(format!("{ctx}: merge.finished timeout"))
-                        })?;
-                        match disk_state {
-                            SourceDiskState::Original => {
-                                prop_assert_eq!(
-                                    fin["status"].as_str(),
-                                    Some("ok"),
-                                    "{}: clean mux failed: {}",
-                                    ctx,
-                                    fin
-                                );
-                            }
-                            SourceDiskState::VoidedTrack0Uid => {
-                                prop_assert!(
-                                    matches!(fin["status"].as_str(), Some("ok" | "warnings")),
-                                    "{}: unchecked voided mux failed: {}",
-                                    ctx,
-                                    fin
-                                );
-                                prop_assert_eq!(
-                                    fin["errors"].as_u64().unwrap_or(0),
-                                    0,
-                                    "{}: unchecked voided mux reported errors: {}",
-                                    ctx,
-                                    fin
-                                );
-                            }
-                            SourceDiskState::Swapped => unreachable!(),
-                        }
-                        prop_assert!(out_mka.is_file(), "{}: mux output missing", ctx);
-
-                        for (out_idx, uid) in enabled_uids.iter().enumerate() {
-                            let ext_wav = case_dir
-                                .path()
-                                .join(format!("ext_{step_idx}_{out_idx}.wav"));
-                            let ok = Command::new(&mkvextract)
-                                .arg("-q")
-                                .arg(&out_mka)
-                                .arg("tracks")
-                                .arg(format!("{out_idx}:{}", ext_wav.display()))
-                                .status()
-                                .is_ok_and(|s| s.success());
-                            prop_assert!(ok, "{}: mkvextract failed on track {out_idx}", ctx);
-                            let wav_bytes = std::fs::read(&ext_wav).expect("read extracted wav");
-                            let (ch, rate, samples) = parse_pcm_wav_f32(&wav_bytes)
-                                .map_err(|e| TestCaseError::fail(format!("{ctx}: {e}")))?;
-                            let wanted = uid_to_freq[uid];
-                            let other = if wanted == 440.0 { 880.0 } else { 440.0 };
-                            check_dominant_tone_windows(
-                                &samples,
-                                ch,
-                                rate,
-                                wanted,
-                                other,
-                                4_800,
-                                &format!("{ctx} track {out_idx} uid={uid}"),
-                            )
-                            .map_err(TestCaseError::fail)?;
-                        }
-                        match disk_state {
-                            SourceDiskState::Original => {
-                                stats.mux_clean += 1;
-                                if saw_refusal {
-                                    stats.restore_recovery += 1;
-                                    saw_refusal = false;
-                                }
-                            }
-                            SourceDiskState::VoidedTrack0Uid => {
-                                stats.mux_void_unchecked_ok += 1;
-                            }
-                            SourceDiskState::Swapped => unreachable!(),
-                        }
-                        if reopened_for_mux {
-                            stats.reopen_mux += 1;
-                            reopened_for_mux = false;
-                        }
-                    }
-                }
-            }
-        }
-
-        Ok(())
+        run_swap_sequence(
+            &format!("case {case_id}"),
+            &mut c,
+            scratch.path(),
+            &env,
+            &steps,
+            &mut stats,
+        )
     });
 
     client_cell.into_inner().shutdown();
@@ -3426,7 +3724,7 @@ fn core_underlying_file_swap_fuzzer() {
     let elapsed_secs = started_at.elapsed().as_secs_f64();
     let s = stats_cell.into_inner();
     eprintln!(
-        "core_underlying_file_swap_fuzzer ({cases} cases, {elapsed_secs:.2}s, seed={seed}): toggle={}, move_row={}, verify_ok={}, verify_refused={}, save={}, flip_source={}, reopen={}, mux_clean={}, mux_zero_tracks={}, mux_swap_refused={}, mux_void_refused={}, mux_void_unchecked_ok={}, restore_recovery={}, reopen_mux={}",
+        "core_underlying_file_swap_fuzzer ({cases} random cases + 2 fixed, {elapsed_secs:.2}s, seed={seed}): toggle={}, move_row={}, verify_ok={}, verify_refused={}, save={}, flip_source={}, reopen={}, mux_clean={}, mux_zero_tracks={}, mux_swap_refused={}, mux_void_refused={}, mux_void_unchecked_ok={}, restore_recovery={}, reopen_mux={}",
         s.toggle,
         s.move_row,
         s.verify_ok,
@@ -3447,21 +3745,5 @@ fn core_underlying_file_swap_fuzzer() {
         panic!(
             "core_underlying_file_swap_fuzzer failed (reproduce with PROPTEST_RNG_SEED={seed} PROPTEST_CASES={cases}):\n{err}"
         );
-    }
-
-    if cases >= 16 {
-        assert!(s.toggle > 0, "starved ToggleTrack");
-        assert!(s.move_row > 0, "starved MoveRow");
-        assert!(s.verify_ok > 0, "starved VerifyTrack ok");
-        assert!(s.verify_refused > 0, "starved VerifyTrack refused");
-        assert!(s.save > 0, "starved Save");
-        assert!(s.flip_source > 0, "starved FlipSource");
-        assert!(s.reopen > 0, "starved Reopen");
-        assert!(s.mux_clean > 0, "starved clean Mux");
-        assert!(s.mux_swap_refused > 0, "starved swap-refused Mux");
-        assert!(s.mux_void_refused > 0, "starved void-refused Mux");
-        assert!(s.mux_void_unchecked_ok > 0, "starved void-unchecked-t0 Mux");
-        assert!(s.restore_recovery > 0, "starved restore-after-refusal recovery Mux");
-        assert!(s.reopen_mux > 0, "starved Save->Reopen->Mux");
     }
 }
