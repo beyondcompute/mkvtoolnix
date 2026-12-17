@@ -2633,3 +2633,526 @@ fn core_stateful_invariant_fuzzer() {
         }
     }
 }
+
+fn swap_mkvextract_binary() -> Option<PathBuf> {
+    if let Some(overridden) = std::env::var_os("MKVEXTRACT_BIN")
+        && !overridden.is_empty()
+    {
+        let p = PathBuf::from(overridden);
+        assert!(
+            p.is_file(),
+            "MKVEXTRACT_BIN points to missing mkvextract: {}",
+            p.display()
+        );
+        return Some(p);
+    }
+    let p = common::repo_root().join("src/mkvextract");
+    if p.is_file() {
+        Some(p)
+    } else {
+        common::skip_or_fail(&format!("mkvextract binary not found at {}", p.display()));
+        None
+    }
+}
+
+fn write_sine_wav_pcm(path: &Path, freq_hz: f64, frames: usize, sample_rate: u32) {
+    let mut pcm = Vec::with_capacity(frames * 4);
+    for i in 0..frames {
+        let s = (2.0 * std::f64::consts::PI * freq_hz * (i as f64) / f64::from(sample_rate)).sin()
+            * 16_000.0;
+        let sample = s.round() as i16;
+        pcm.extend_from_slice(&sample.to_le_bytes());
+        pcm.extend_from_slice(&sample.to_le_bytes());
+    }
+    let mut wav = Vec::with_capacity(44 + pcm.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&((36 + pcm.len()) as u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&sample_rate.to_le_bytes());
+    wav.extend_from_slice(&(sample_rate * 4).to_le_bytes());
+    wav.extend_from_slice(&4u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(&pcm);
+    std::fs::write(path, wav).expect("write sine wav");
+}
+
+fn parse_pcm_wav_f32(wav: &[u8]) -> Result<(usize, f64, Vec<f32>), String> {
+    if wav.len() < 44 || &wav[..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return Err("not a RIFF/WAVE file".to_owned());
+    }
+    let mut pos = 12usize;
+    let mut channels = 0usize;
+    let mut rate = 0u32;
+    let mut bits = 0u16;
+    let mut data: Option<&[u8]> = None;
+    while pos + 8 <= wav.len() {
+        let id = &wav[pos..pos + 4];
+        let size = u32::from_le_bytes(wav[pos + 4..pos + 8].try_into().unwrap()) as usize;
+        pos += 8;
+        if pos + size > wav.len() {
+            return Err("truncated WAV chunk".to_owned());
+        }
+        if id == b"fmt " && size >= 16 {
+            channels = u16::from_le_bytes(wav[pos + 2..pos + 4].try_into().unwrap()) as usize;
+            rate = u32::from_le_bytes(wav[pos + 4..pos + 8].try_into().unwrap());
+            bits = u16::from_le_bytes(wav[pos + 14..pos + 16].try_into().unwrap());
+        } else if id == b"data" {
+            data = Some(&wav[pos..pos + size]);
+            break;
+        }
+        pos += size + (size & 1);
+    }
+    let raw = data.ok_or_else(|| "missing WAV data chunk".to_owned())?;
+    if channels == 0 || rate == 0 || bits != 16 {
+        return Err(format!(
+            "unsupported WAV format channels={channels} rate={rate} bits={bits}"
+        ));
+    }
+    let samples = raw
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| f32::from(i16::from_le_bytes(*b)) / 32_768.0)
+        .collect();
+    Ok((channels, f64::from(rate), samples))
+}
+
+fn wav_tone_energy(samples: &[f32], channels: usize, sample_rate: f64, freq_hz: f64) -> f64 {
+    let frames = samples.len() / channels;
+    let omega = 2.0 * std::f64::consts::PI * freq_hz / sample_rate;
+    let (mut cos_sum, mut sin_sum) = (0.0_f64, 0.0_f64);
+    for frame in 0..frames {
+        let mut mono = 0.0_f64;
+        for ch in 0..channels {
+            mono += f64::from(samples[frame * channels + ch]);
+        }
+        mono /= channels as f64;
+        let phase = omega * (frame as f64);
+        cos_sum += mono * phase.cos();
+        sin_sum += mono * phase.sin();
+    }
+    (cos_sum * cos_sum + sin_sum * sin_sum).sqrt()
+}
+
+fn check_dominant_tone_windows(
+    samples: &[f32],
+    channels: usize,
+    sample_rate: f64,
+    wanted_hz: f64,
+    other_hz: f64,
+    min_frames: usize,
+    label: &str,
+) -> Result<(), String> {
+    if channels == 0 {
+        return Err(format!("{label}: zero channels"));
+    }
+    let frames = samples.len() / channels;
+    if frames < min_frames {
+        return Err(format!("{label}: expected >= {min_frames} frames, got {frames}"));
+    }
+    let mid = frames / 2;
+    for (name, slice) in [
+        ("early", &samples[..mid * channels]),
+        ("late", &samples[mid * channels..frames * channels]),
+    ] {
+        let rms = (slice
+            .iter()
+            .map(|&s| f64::from(s) * f64::from(s))
+            .sum::<f64>()
+            / slice.len() as f64)
+            .sqrt();
+        if rms <= 1e-3 {
+            return Err(format!("{label} ({name}): unexpectedly silent (rms={rms})"));
+        }
+        let wanted = wav_tone_energy(slice, channels, sample_rate, wanted_hz);
+        let other = wav_tone_energy(slice, channels, sample_rate, other_hz);
+        if wanted <= other * 10.0 {
+            return Err(format!(
+                "{label} ({name}): {wanted_hz} Hz ({wanted}) did not exceed {other_hz} Hz ({other}) by 10x"
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug)]
+enum SwapAction {
+    SelectTrack(usize, bool),
+    MoveRow(bool),
+    Save,
+    SwapSource(bool),
+    Reopen,
+    Mux,
+}
+
+fn swap_action_strategy() -> impl Strategy<Value = SwapAction> {
+    let copy_bias = prop_oneof![3 => Just(true), 1 => Just(false)];
+    prop_oneof![
+        2 => (0usize..2, copy_bias).prop_map(|(i, c)| SwapAction::SelectTrack(i, c)),
+        2 => any::<bool>().prop_map(SwapAction::MoveRow),
+        2 => Just(SwapAction::Save),
+        2 => any::<bool>().prop_map(SwapAction::SwapSource),
+        2 => Just(SwapAction::Reopen),
+        3 => Just(SwapAction::Mux),
+    ]
+}
+
+#[test]
+#[ignore = "slow core underlying-file swap fuzzer; run via `just test-fuzz` or `cargo test -- --ignored`"]
+fn core_underlying_file_swap_fuzzer() {
+    let Some(mkvmerge) = common::mkvmerge_binary() else {
+        return;
+    };
+    let Some(mkvextract) = swap_mkvextract_binary() else {
+        return;
+    };
+    let scratch = tempfile::tempdir().expect("swap fuzzer scratch");
+    let Some(client) = common::connect_core(scratch.path()) else {
+        return;
+    };
+
+    let (config, seed) = common::fuzz_config(
+        file!(),
+        "core_underlying_file_swap_fuzzer",
+        24,
+        128,
+    );
+    let cases = config.cases;
+    let mut runner = TestRunner::new(config);
+    let strategy = proptest::collection::vec(swap_action_strategy(), 10..=20);
+
+    #[derive(Default)]
+    struct SwapStats {
+        select: usize,
+        move_row: usize,
+        save: usize,
+        swap_source: usize,
+        reopen: usize,
+        mux_clean: usize,
+        mux_swap_refused: usize,
+        restore_recovery: usize,
+        reopen_mux: usize,
+    }
+
+    let client_cell = std::cell::RefCell::new(client);
+    let stats_cell = std::cell::RefCell::new(SwapStats::default());
+    let case_counter = std::cell::Cell::new(0usize);
+
+    let result = runner.run(&strategy, |actions| {
+        let case_id = case_counter.get();
+        case_counter.set(case_id + 1);
+        let case_dir = tempfile::tempdir_in(scratch.path()).expect("per-case swap dir");
+        let wav_440 = case_dir.path().join("t440.wav");
+        let wav_880 = case_dir.path().join("t880.wav");
+        write_sine_wav_pcm(&wav_440, 440.0, 9_600, 48_000);
+        write_sine_wav_pcm(&wav_880, 880.0, 14_400, 48_000);
+
+        let source_mkv = case_dir.path().join("source.mkv");
+        let swapped_mkv = case_dir.path().join("swapped.mkv");
+        common::run_mkvmerge(
+            &mkvmerge,
+            &source_mkv,
+            &[wav_440.to_str().unwrap(), wav_880.to_str().unwrap()],
+        );
+        common::run_mkvmerge(
+            &mkvmerge,
+            &swapped_mkv,
+            &[wav_880.to_str().unwrap(), wav_440.to_str().unwrap()],
+        );
+        let orig_bytes = std::fs::read(&source_mkv).expect("read orig source.mkv");
+
+        let mut c = client_cell.borrow_mut();
+        let initial = c
+            .call(
+                "merge.new",
+                json!({ "paths": [source_mkv.to_string_lossy()] }),
+            )
+            .map_err(|e| TestCaseError::fail(format!("case {case_id} merge.new: {e}")))?;
+
+        let init_tracks = initial["tracks"]
+            .as_array()
+            .ok_or_else(|| TestCaseError::fail("initial tracks missing"))?;
+        let uid0 = init_tracks[0]["properties"]["uid"]
+            .as_str()
+            .ok_or_else(|| TestCaseError::fail("missing uid on track 0"))?
+            .to_owned();
+        let uid1 = init_tracks[1]["properties"]["uid"]
+            .as_str()
+            .ok_or_else(|| TestCaseError::fail("missing uid on track 1"))?
+            .to_owned();
+        prop_assert_ne!(&uid0, &uid1, "source tracks must have distinct TrackUIDs");
+        let mut uid_to_freq: HashMap<String, f64> = HashMap::new();
+        uid_to_freq.insert(uid0, 440.0);
+        uid_to_freq.insert(uid1, 880.0);
+
+        let mut is_swapped = false;
+        let mut saw_swap_refusal = false;
+        let mut saved_cfg: Option<PathBuf> = None;
+        let mut reopened_for_mux = false;
+        let mut stats = stats_cell.borrow_mut();
+
+        for (step_idx, action) in actions.iter().enumerate() {
+            let ctx = format!("case {case_id} step {step_idx} ({action:?})");
+            match action {
+                SwapAction::SelectTrack(idx, copy) => {
+                    stats.select += 1;
+                    let state = c
+                        .call("merge.state", json!({}))
+                        .map_err(|e| TestCaseError::fail(format!("{ctx}: state: {e}")))?;
+                    let tracks = state["tracks"].as_array().unwrap();
+                    let tid = tracks[idx % tracks.len()]["id"].as_str().unwrap().to_owned();
+                    c.call("merge.setCopy", json!({ "track": tid, "copy": copy }))
+                        .map_err(|e| TestCaseError::fail(format!("{ctx}: setCopy: {e}")))?;
+                }
+                SwapAction::MoveRow(up) => {
+                    stats.move_row += 1;
+                    let state = c
+                        .call("merge.state", json!({}))
+                        .map_err(|e| TestCaseError::fail(format!("{ctx}: state: {e}")))?;
+                    let tracks = state["tracks"].as_array().unwrap();
+                    let pick = if *up { 1 } else { 0 }.min(tracks.len().saturating_sub(1));
+                    let tid = tracks[pick]["id"].as_str().unwrap().to_owned();
+                    let res = c.call("merge.moveTracks", json!({ "tracks": [tid], "up": up }));
+                    if let Err(CallError::Rpc(rpc_err)) = &res {
+                        prop_assert_eq!(
+                            rpc_err.code,
+                            -32602,
+                            "{}: unexpected moveTracks error: {}",
+                            ctx,
+                            rpc_err
+                        );
+                    } else if let Err(e) = res {
+                        return Err(TestCaseError::fail(format!("{ctx}: moveTracks: {e}")));
+                    }
+                }
+                SwapAction::Save => {
+                    stats.save += 1;
+                    let cfg_path = case_dir.path().join(format!("saved_{step_idx}.mtxcfg"));
+                    c.call(
+                        "merge.save",
+                        json!({ "path": cfg_path.to_string_lossy() }),
+                    )
+                    .map_err(|e| TestCaseError::fail(format!("{ctx}: merge.save: {e}")))?;
+                    saved_cfg = Some(cfg_path);
+                }
+                SwapAction::SwapSource(to_swapped) => {
+                    stats.swap_source += 1;
+                    if *to_swapped {
+                        std::fs::copy(&swapped_mkv, &source_mkv).expect("overwrite swapped.mkv");
+                    } else {
+                        std::fs::write(&source_mkv, &orig_bytes).expect("restore orig_bytes");
+                    }
+                    is_swapped = *to_swapped;
+                }
+                SwapAction::Reopen => {
+                    stats.reopen += 1;
+                    if let Some(cfg_path) = &saved_cfg {
+                        c.call(
+                            "merge.open",
+                            json!({ "path": cfg_path.to_string_lossy() }),
+                        )
+                        .map_err(|e| TestCaseError::fail(format!("{ctx}: merge.open: {e}")))?;
+                        reopened_for_mux = true;
+                    }
+                }
+                SwapAction::Mux => {
+                    let before = c
+                        .call("merge.state", json!({}))
+                        .map_err(|e| TestCaseError::fail(format!("{ctx}: state before mux: {e}")))?;
+                    let enabled_uids: Vec<String> = before["tracks"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|t| t["copy"].as_bool() == Some(true) && t["type"] == "audio")
+                        .map(|t| {
+                            t["properties"]["uid"]
+                                .as_str()
+                                .expect("track UID string")
+                                .to_owned()
+                        })
+                        .collect();
+
+                    let out_mka = case_dir.path().join(format!("out_{step_idx}.mka"));
+                    c.call(
+                        "merge.set",
+                        json!({ "key": "destination", "value": out_mka.to_string_lossy() }),
+                    )
+                    .map_err(|e| TestCaseError::fail(format!("{ctx}: set destination: {e}")))?;
+
+                    let before_after_dest = c
+                        .call("merge.state", json!({}))
+                        .map_err(|e| TestCaseError::fail(format!("{ctx}: state after dest: {e}")))?;
+
+                    if enabled_uids.is_empty() {
+                        let err = c
+                            .call("merge.run", json!({}))
+                            .expect_err("mux with zero copied tracks must refuse");
+                        prop_assert!(
+                            matches!(&err, CallError::Rpc(e) if e.code == -32602),
+                            "{}: unexpected zero-track mux error: {:?}",
+                            ctx,
+                            err
+                        );
+                        prop_assert!(!out_mka.exists(), "{}: empty mux wrote output", ctx);
+                        let after = c
+                            .call("merge.state", json!({}))
+                            .map_err(|e| TestCaseError::fail(format!("{ctx}: state after empty refusal: {e}")))?;
+                        prop_assert_eq!(after, before_after_dest, "{}: zero-track refusal mutated state", ctx);
+                    } else if is_swapped {
+                        let _ = c.take_notifications();
+                        let run_res = c.call("merge.run", json!({}));
+                        match run_res {
+                            Err(CallError::Rpc(e)) => {
+                                prop_assert!(
+                                    e.code == -32602 && e.message.contains("UID mismatch"),
+                                    "{}: expected -32602 UID mismatch, got {}",
+                                    ctx,
+                                    e
+                                );
+                            }
+                            Ok(_) => {
+                                let mut finished = None;
+                                for _ in 0..400 {
+                                    for note in c.take_notifications() {
+                                        if note.method == "merge.finished" {
+                                            finished = Some(note.params);
+                                        }
+                                    }
+                                    if finished.is_some() {
+                                        break;
+                                    }
+                                    std::thread::sleep(std::time::Duration::from_millis(10));
+                                }
+                                let fin = finished.ok_or_else(|| {
+                                    TestCaseError::fail(format!("{ctx}: merge.finished timeout"))
+                                })?;
+                                prop_assert_eq!(fin["status"].as_str(), Some("failed"), "{}: expected failed status", ctx);
+                            }
+                            Err(other) => {
+                                return Err(TestCaseError::fail(format!("{ctx}: swap mux transport error: {other}")));
+                            }
+                        }
+                        prop_assert!(!out_mka.exists(), "{}: swapped mux wrote {}", ctx, out_mka.display());
+                        let after = c
+                            .call("merge.state", json!({}))
+                            .map_err(|e| TestCaseError::fail(format!("{ctx}: state after swap refusal: {e}")))?;
+                        for key in ["global", "files", "tracks", "undo", "redo"] {
+                            prop_assert_eq!(
+                                &after[key],
+                                &before_after_dest[key],
+                                "{}: swap refusal mutated {}",
+                                ctx,
+                                key
+                            );
+                        }
+                        prop_assert_eq!(after["muxing"].as_bool(), Some(false));
+                        stats.mux_swap_refused += 1;
+                        saw_swap_refusal = true;
+                    } else {
+                        let _ = c.take_notifications();
+                        let started = c
+                            .call("merge.run", json!({}))
+                            .map_err(|e| TestCaseError::fail(format!("{ctx}: merge.run: {e}")))?;
+                        prop_assert_eq!(started["started"].as_bool(), Some(true), "{}: started != true", ctx);
+
+                        let mut finished = None;
+                        for _ in 0..400 {
+                            for note in c.take_notifications() {
+                                if note.method == "merge.finished" {
+                                    finished = Some(note.params);
+                                }
+                            }
+                            if finished.is_some() {
+                                break;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
+                        let fin = finished.ok_or_else(|| {
+                            TestCaseError::fail(format!("{ctx}: merge.finished timeout"))
+                        })?;
+                        prop_assert_eq!(fin["status"].as_str(), Some("ok"), "{}: clean mux failed: {}", ctx, fin);
+                        prop_assert!(out_mka.is_file(), "{}: mux output missing", ctx);
+
+                        for (out_idx, uid) in enabled_uids.iter().enumerate() {
+                            let ext_wav = case_dir
+                                .path()
+                                .join(format!("ext_{step_idx}_{out_idx}.wav"));
+                            let ok = Command::new(&mkvextract)
+                                .arg("-q")
+                                .arg(&out_mka)
+                                .arg("tracks")
+                                .arg(format!("{out_idx}:{}", ext_wav.display()))
+                                .status()
+                                .is_ok_and(|s| s.success());
+                            prop_assert!(ok, "{}: mkvextract failed on track {out_idx}", ctx);
+                            let wav_bytes = std::fs::read(&ext_wav).expect("read extracted wav");
+                            let (ch, rate, samples) = parse_pcm_wav_f32(&wav_bytes)
+                                .map_err(|e| TestCaseError::fail(format!("{ctx}: {e}")))?;
+                            let wanted = uid_to_freq[uid];
+                            let other = if wanted == 440.0 { 880.0 } else { 440.0 };
+                            check_dominant_tone_windows(
+                                &samples,
+                                ch,
+                                rate,
+                                wanted,
+                                other,
+                                4_800,
+                                &format!("{ctx} track {out_idx} uid={uid}"),
+                            )
+                            .map_err(TestCaseError::fail)?;
+                        }
+                        stats.mux_clean += 1;
+                        if saw_swap_refusal {
+                            stats.restore_recovery += 1;
+                        }
+                        if reopened_for_mux {
+                            stats.reopen_mux += 1;
+                            reopened_for_mux = false;
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(())
+    });
+
+    client_cell.into_inner().shutdown();
+
+    let s = stats_cell.into_inner();
+    eprintln!(
+        "core_underlying_file_swap_fuzzer ({cases} cases, seed={seed}): select={}, move_row={}, save={}, swap_source={}, reopen={}, mux_clean={}, mux_swap_refused={}, restore_recovery={}, reopen_mux={}",
+        s.select,
+        s.move_row,
+        s.save,
+        s.swap_source,
+        s.reopen,
+        s.mux_clean,
+        s.mux_swap_refused,
+        s.restore_recovery,
+        s.reopen_mux
+    );
+
+    if let Err(err) = result {
+        panic!(
+            "core_underlying_file_swap_fuzzer failed (reproduce with PROPTEST_RNG_SEED={seed} PROPTEST_CASES={cases}):\n{err}"
+        );
+    }
+
+    if cases >= 16 {
+        assert!(s.select > 0, "starved SelectTrack");
+        assert!(s.move_row > 0, "starved MoveRow");
+        assert!(s.save > 0, "starved Save");
+        assert!(s.swap_source > 0, "starved SwapSource");
+        assert!(s.reopen > 0, "starved Reopen");
+        assert!(s.mux_clean > 0, "starved clean Mux");
+        assert!(s.mux_swap_refused > 0, "starved swap-refused Mux");
+        assert!(s.restore_recovery > 0, "starved restore-after-swap recovery Mux");
+        assert!(s.reopen_mux > 0, "starved Save->Reopen->Mux");
+    }
+}

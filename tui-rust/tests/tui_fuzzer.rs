@@ -150,6 +150,8 @@ fn rich_json_doc(dir: &Path) -> Value {
     let f1 = dir.join("Show.part2.mkv");
     let f2 = dir.join("commentary.eng.ac3");
     let dest = dir.join("Show.out.mkv");
+    let mut sub = stream_track_json("t5", "subtitles", "SubRip/SRT", "eng", "English", true, false, None, 3, "f0", json!({}));
+    sub["extractableExtension"] = json!("srt");
     json!({
         "global": {
             "destination": dest.to_string_lossy(),
@@ -171,7 +173,7 @@ fn rich_json_doc(dir: &Path) -> Value {
             stream_track_json("t2", "audio", "AC-3", "eng", "Main Audio", true, true, None, 1, "f0", json!({ "audio_channels": 6, "audio_sampling_frequency": 48000 })),
             stream_track_json("t3", "audio", "AC-3", "eng", "Alt Stereo", false, false, None, 2, "f0", json!({ "audio_channels": 2, "audio_sampling_frequency": 48000 })),
             stream_track_json("t4", "audio", "AC-3", "deu", "Commentary", true, false, None, 0, "f2", json!({ "audio_channels": 2, "audio_sampling_frequency": 48000 })),
-            stream_track_json("t5", "subtitles", "SubRip/SRT", "eng", "English", true, false, None, 3, "f0", json!({})),
+            sub,
             stream_track_json("t6", "buttons", "Buttons", "und", "", true, false, None, 4, "f0", json!({})),
             { "id": "t7", "type": "chapters", "codec": "", "language": "", "name": "", "copy": true, "enabled": true, "default": false, "forced": false, "appended": false, "file": "f0", "entries": 4, "properties": {} },
             { "id": "t8", "type": "tags", "codec": "", "language": "", "name": "", "copy": true, "enabled": true, "default": false, "forced": false, "appended": false, "file": "f0", "trackId": 1, "entries": 2, "properties": {} },
@@ -185,6 +187,8 @@ fn flat_json_doc(dir: &Path) -> Value {
     let f0 = dir.join("FlatA.mkv");
     let f1 = dir.join("FlatB.wav");
     let dest = dir.join("FlatOut.mkv");
+    let mut sub = stream_track_json("fl_t3", "subtitles", "ASS", "deu", "Subs", true, false, None, 2, "fl_f0", json!({}));
+    sub["extractableExtension"] = json!("ass");
     json!({
         "global": { "destination": dest.to_string_lossy(), "title": "日本語タイトル", "webm": false, "splitting": false, "chapters": "" },
         "undo": { "can": false, "label": "" },
@@ -197,7 +201,7 @@ fn flat_json_doc(dir: &Path) -> Value {
             stream_track_json("fl_t0", "video", "HEVC", "eng", "日本語Video", true, true, None, 0, "fl_f0", json!({})),
             stream_track_json("fl_t1", "audio", "AAC", "jpn", "Audio 日本語", true, true, None, 1, "fl_f0", json!({ "audio_channels": 2, "audio_sampling_frequency": 48000 })),
             stream_track_json("fl_t2", "audio", "PCM", "eng", "WAV Track", false, false, None, 0, "fl_f1", json!({ "audio_channels": 2, "audio_sampling_frequency": 48000 })),
-            stream_track_json("fl_t3", "subtitles", "ASS", "deu", "Subs", true, false, None, 2, "fl_f0", json!({})),
+            sub,
             { "id": "fl_t4", "type": "attachment", "codec": "image/jpeg", "language": "", "name": "Cover.JPG", "copy": true, "file": "fl_f0", "bytes": 99, "properties": {} }
         ]
     })
@@ -247,6 +251,9 @@ enum StubAsync {
     MuxProgress(u8),
     MuxFinishedOk,
     MuxFinishedFailed,
+    ExtractProgress(Option<u8>),
+    ExtractFinishedOk,
+    ExtractFinishedFailed,
 }
 
 struct StubHost {
@@ -517,6 +524,15 @@ impl Host for StubHost {
             Request::AbortEncode => {
                 application.finish_encode();
             }
+            Request::Extract { path, after, .. } => {
+                application.start_extract(path, after);
+                self.pending_async.push_back(StubAsync::ExtractProgress(Some(35)));
+                self.pending_async.push_back(StubAsync::ExtractFinishedOk);
+            }
+            Request::AbortExtract => {
+                application.finish_extract();
+                application.set_notice("extraction stopped".to_owned());
+            }
             Request::OpenCoverArt { track } => {
                 let catalog = self.cover_catalog();
                 if application.start_cover_art(catalog, &track) {
@@ -665,6 +681,20 @@ impl Host for StubHost {
                     application.set_error(msg);
                     self.adopt_doc(application);
                     adopted = true;
+                }
+                StubAsync::ExtractProgress(pct) => {
+                    application.note_extract_progress(pct);
+                }
+                StubAsync::ExtractFinishedOk => {
+                    if let Some((path, after)) = application.finish_extract() {
+                        application.set_notice(format!("extracted {path} ({after:?})"));
+                    }
+                }
+                StubAsync::ExtractFinishedFailed => {
+                    application.finish_extract();
+                    let msg = "extraction failed: simulated error".to_owned();
+                    application.post(app::Severity::Failed, &msg, 1);
+                    application.set_error(msg);
                 }
             }
         }
@@ -1224,9 +1254,9 @@ fn any_step() -> impl Strategy<Value = FuzzStep> {
         1 => (0u8..4, 0usize..4).prop_map(|(k, i)| FuzzStep::HitBar(k, i)),
         3 => (any::<bool>(), 0u8..3, 0usize..16)
             .prop_map(|(border, pane, row)| FuzzStep::HitPaneRow { border, pane, row }),
-        3 => (0u8..7).prop_map(FuzzStep::SurfaceFlow),
+        4 => (0u8..9).prop_map(FuzzStep::SurfaceFlow),
         1 => Just(FuzzStep::StepTick),
-        2 => (0u8..8).prop_map(FuzzStep::InjectAsync),
+        2 => (0u8..11).prop_map(FuzzStep::InjectAsync),
     ]
 }
 
@@ -1332,7 +1362,9 @@ struct StubCoverage {
     entering: usize,
     confirming: usize,
     opening: usize,
-    saving: usize,
+    saving_destination: usize,
+    saving_save: usize,
+    saving_extract: usize,
     encoding: usize,
     cover_art: usize,
     helping: usize,
@@ -1341,6 +1373,8 @@ struct StubCoverage {
     hint_clicks: usize,
     bar_drags: usize,
     async_encoded: usize,
+    extract_started: usize,
+    extract_finished: usize,
     ticks: usize,
 }
 
@@ -1369,6 +1403,7 @@ fn tui_stage_stub_host_invariants() {
     let strategy = (
         0u8..4,
         0u8..3,
+        0u8..3,
         12u16..140,
         6u16..38,
         proptest::collection::vec(any_step(), 15..=50),
@@ -1376,7 +1411,7 @@ fn tui_stage_stub_host_invariants() {
 
     let cov = std::cell::RefCell::new(StubCoverage::default());
     let start = Instant::now();
-    let result = runner.run(&strategy, |(doc_kind, theme_kind, init_w, init_h, steps)| {
+    let result = runner.run(&strategy, |(doc_kind, theme_kind, caps_kind, init_w, init_h, steps)| {
         let mut c = cov.borrow_mut();
         c.cases += 1;
 
@@ -1389,6 +1424,13 @@ fn tui_stage_stub_host_invariants() {
         app.learn_encoders(default_encoders());
         app.learn_cover_art(true);
         app.learn_desktop(true);
+        let (can_extract, can_sub) = match caps_kind % 3 {
+            0 => (true, true),
+            1 => (false, true),
+            _ => (false, false),
+        };
+        app.learn_extract(can_extract);
+        app.learn_extract_subtitle(can_sub);
 
         let theme = match theme_kind % 3 {
             0 => Theme::dark(),
@@ -1493,7 +1535,7 @@ fn tui_stage_stub_host_invariants() {
                         continue;
                     }
 
-                    match flow % 7 {
+                    match flow % 9 {
                         0 => {
                             // Mode::Choosing
                             press_key(KeyCode::Char('t'), &mut stage, &mut host, &mut last_event)?;
@@ -1574,7 +1616,7 @@ fn tui_stage_stub_host_invariants() {
                                 press_key(KeyCode::Char('c'), &mut stage, &mut host, &mut last_event)?;
                             }
                         }
-                        _ => {
+                        6 => {
                             // Log::Viewer
                             if stage.app.messages().is_empty() {
                                 host.pending_async.push_back(StubAsync::MuxFinishedFailed);
@@ -1584,10 +1626,37 @@ fn tui_stage_stub_host_invariants() {
                             press_key(KeyCode::Up, &mut stage, &mut host, &mut last_event)?;
                             press_key(KeyCode::Down, &mut stage, &mut host, &mut last_event)?;
                         }
+                        7 => {
+                            // Mode::Saving(Extract) via `e` -> optional Enter to run extraction
+                            press_key(KeyCode::Char('t'), &mut stage, &mut host, &mut last_event)?;
+                            let rows_len = stage.app.rows().len();
+                            for row_idx in 0..rows_len {
+                                move_to_row(row_idx, &mut stage, &mut host, &mut last_event)?;
+                                if stage.app.extractable().is_some() {
+                                    press_key(KeyCode::Char('e'), &mut stage, &mut host, &mut last_event)?;
+                                    if matches!(stage.app.mode(), Mode::Saving(s) if s.is_extract()) {
+                                        c.saving_extract += 1;
+                                        if c.steps.is_multiple_of(2) {
+                                            press_key(KeyCode::Enter, &mut stage, &mut host, &mut last_event)?;
+                                        }
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                        _ => {
+                            // Mode::Saving(Destination via `d` + `Enter`, or Save via `s`)
+                            if c.saving_destination <= c.saving_save {
+                                press_key(KeyCode::Char('d'), &mut stage, &mut host, &mut last_event)?;
+                                press_key(KeyCode::Enter, &mut stage, &mut host, &mut last_event)?;
+                            } else {
+                                press_key(KeyCode::Char('s'), &mut stage, &mut host, &mut last_event)?;
+                            }
+                        }
                     }
                 }
                 FuzzStep::InjectAsync(code) => {
-                    let item = match code % 8 {
+                    let item = match code % 11 {
                         0..=1 => StubAsync::AdoptVariant(code.wrapping_add(1)),
                         2 => StubAsync::EncodeProgress(Some(75)),
                         3 => {
@@ -1597,7 +1666,16 @@ fn tui_stage_stub_host_invariants() {
                         4 => StubAsync::EncodeFinishFailed,
                         5 => StubAsync::MuxProgress(88),
                         6 => StubAsync::MuxFinishedOk,
-                        _ => StubAsync::MuxFinishedFailed,
+                        7 => StubAsync::MuxFinishedFailed,
+                        8 => StubAsync::ExtractProgress(Some(60)),
+                        9 => {
+                            c.extract_finished += 1;
+                            StubAsync::ExtractFinishedOk
+                        }
+                        _ => {
+                            c.extract_finished += 1;
+                            StubAsync::ExtractFinishedFailed
+                        }
                     };
                     host.pending_async.push_back(item);
                     let _ = stage.step_tick(&mut host);
@@ -1624,11 +1702,22 @@ fn tui_stage_stub_host_invariants() {
                 Mode::Entering(_) => c.entering += 1,
                 Mode::Confirming(_) => c.confirming += 1,
                 Mode::Opening(_) => c.opening += 1,
-                Mode::Saving(_) => c.saving += 1,
+                Mode::Saving(saving) => {
+                    if saving.is_destination() {
+                        c.saving_destination += 1;
+                    } else if saving.is_extract() {
+                        c.saving_extract += 1;
+                    } else {
+                        c.saving_save += 1;
+                    }
+                }
                 Mode::Encoding(_) => c.encoding += 1,
                 Mode::CoverArt(_) => c.cover_art += 1,
                 Mode::Help(_) => c.helping += 1,
                 Mode::Browsing => {}
+            }
+            if matches!(stage.app.activity(), app::Activity::Extracting) {
+                c.extract_started += 1;
             }
             if matches!(stage.app.log(), app::Log::Viewer { .. }) {
                 c.log_viewer += 1;
@@ -1649,8 +1738,8 @@ fn tui_stage_stub_host_invariants() {
     let c = cov.into_inner();
     eprintln!(
         "tui_fuzzer(stub): cases={} seed={} elapsed={:.2}s steps={} \
-         modes(choose={}, enter={}, confirm={}, open={}, save={}, encode={}, cover={}, help={}, log={}) \
-         events(plain={}, hints={}, bars={}, async_enc={}, ticks={})",
+         modes(choose={}, enter={}, confirm={}, open={}, save_dest={}, save_cfg={}, save_ext={}, encode={}, cover={}, help={}, log={}) \
+         events(plain={}, hints={}, bars={}, async_enc={}, ext_run={}, ext_fin={}, ticks={})",
         c.cases,
         seed,
         start.elapsed().as_secs_f64(),
@@ -1659,7 +1748,9 @@ fn tui_stage_stub_host_invariants() {
         c.entering,
         c.confirming,
         c.opening,
-        c.saving,
+        c.saving_destination,
+        c.saving_save,
+        c.saving_extract,
         c.encoding,
         c.cover_art,
         c.helping,
@@ -1668,6 +1759,8 @@ fn tui_stage_stub_host_invariants() {
         c.hint_clicks,
         c.bar_drags,
         c.async_encoded,
+        c.extract_started,
+        c.extract_finished,
         c.ticks,
     );
 
@@ -1677,12 +1770,19 @@ fn tui_stage_stub_host_invariants() {
         );
     }
 
+    if cases >= 16 {
+        assert!(c.saving_destination > 0, "expected Mode::Saving(Destination) coverage");
+        assert!(c.saving_save > 0, "expected Mode::Saving(Save) coverage");
+        assert!(c.saving_extract > 0, "expected Mode::Saving(Extract) coverage");
+        assert!(c.extract_started > 0, "expected active extraction coverage");
+        assert!(c.extract_finished > 0, "expected finished extraction coverage");
+    }
+
     if cases >= 24 {
         assert!(c.choosing > 0, "expected Choosing coverage");
         assert!(c.entering > 0, "expected Entering coverage");
         assert!(c.confirming > 0, "expected Confirming coverage");
         assert!(c.opening > 0, "expected Opening coverage");
-        assert!(c.saving > 0, "expected Saving coverage");
         assert!(c.encoding > 0, "expected Encoding coverage");
         assert!(c.cover_art > 0, "expected CoverArt coverage");
         assert!(c.helping > 0, "expected Help coverage");
@@ -1714,11 +1814,41 @@ fn build_live_fixtures() -> Option<(tempfile::TempDir, Vec<String>)> {
 
     let video = common::repo_root().join("tests/corpus/fixtures/bitdepth-avc-8.h264");
     let va = wav_for("multi-audio.wav");
+    let live_sub = dir.path().join("live_sub.srt");
+    common::write_srt(&live_sub);
+    let cover_png = dir.path().join("cover.png");
+    std::fs::write(
+        &cover_png,
+        [
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, b'I', b'H',
+            b'D', b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, b'I', b'D', b'A', b'T', 0x08,
+            0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d,
+            0xb0, 0x00, 0x00, 0x00, 0x00, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+        ],
+    )
+    .expect("write live cover.png");
+    let chapters = dir.path().join("live_chapters.txt");
+    std::fs::write(
+        &chapters,
+        "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Intro\n",
+    )
+    .expect("write live chapters");
     let mkv = dir.path().join("Multi.mkv");
     common::run_mkvmerge(
         &mkvmerge,
         &mkv,
-        &[video.to_str().unwrap(), va.to_str().unwrap()],
+        &[
+            "--attachment-name",
+            "cover.png",
+            "--attach-file",
+            cover_png.to_str().unwrap(),
+            "--chapters",
+            chapters.to_str().unwrap(),
+            video.to_str().unwrap(),
+            va.to_str().unwrap(),
+            live_sub.to_str().unwrap(),
+        ],
     );
 
     let paths = vec![
@@ -1779,6 +1909,9 @@ fn live_step_strategy() -> impl Strategy<Value = LiveStep> {
         Just((KeyCode::Char(' '), KeyModifiers::NONE)),
         Just((KeyCode::Char('e'), KeyModifiers::NONE)),
         Just((KeyCode::Char('r'), KeyModifiers::NONE)),
+        Just((KeyCode::Char('x'), KeyModifiers::NONE)),
+        Just((KeyCode::Char('s'), KeyModifiers::NONE)),
+        Just((KeyCode::Char('d'), KeyModifiers::NONE)),
         Just((KeyCode::Enter, KeyModifiers::NONE)),
         Just((KeyCode::Esc, KeyModifiers::NONE)),
         Just((KeyCode::Char('u'), KeyModifiers::NONE)),
@@ -1882,6 +2015,8 @@ fn tui_stage_live_core_invariants() {
         app.knows_media(media_exts.clone());
         app.learn_cover_art(true);
         app.learn_encoders(default_encoders());
+        app.learn_extract(true);
+        app.learn_extract_subtitle(true);
 
         let mut stage = Stage::new(app, Theme::dark());
         let (mut w, mut h) = (100u16, 28u16);
@@ -2037,5 +2172,148 @@ fn tui_stage_live_core_invariants() {
         panic!(
             "tui_stage_live_core_invariants failed (reproduce with PROPTEST_RNG_SEED={seed} PROPTEST_CASES={cases}):\n{err}"
         );
+    }
+}
+
+#[test]
+fn tui_fuzzer_deterministic_saving_and_extract_purposes() {
+    use mkvtui::app::{Action, Activity};
+
+    let tmp = tempfile::tempdir().expect("deterministic saving tempdir");
+    let dir = tmp.path().to_path_buf();
+    let doc = rich_json_doc(&dir);
+
+    let make_stage = |can_extract: bool, can_sub: bool| {
+        let mut app = App::starting_from(
+            state_from_doc(&doc),
+            Some(dir.to_string_lossy().into_owned()),
+        );
+        app.learn_schema(test_schema());
+        app.learn_encoders(default_encoders());
+        app.learn_cover_art(true);
+        app.learn_desktop(true);
+        app.learn_extract(can_extract);
+        app.learn_extract_subtitle(can_sub);
+        let stage = Stage::new(app, Theme::dark());
+        let host = StubHost::new(dir.clone(), doc.clone());
+        (stage, host)
+    };
+
+    let move_to_track_id = |target_id: &str, stage: &mut Stage, host: &mut StubHost| {
+        if let Some(req) = stage.app.act(Action::Focus(mkvtui::app::Pane::Tracks)) {
+            host.apply(&mut stage.app, req, &mut stage.reordering);
+        }
+        let target_row = stage
+            .app
+            .rows()
+            .iter()
+            .position(|r| {
+                r.track()
+                    .and_then(|i| stage.app.state.track(i))
+                    .is_some_and(|t| t.id == target_id)
+            })
+            .expect("target row present");
+        for _ in 0..(stage.app.rows().len() + 2) {
+            let cur = stage.app.tracks.cursor();
+            if cur == target_row {
+                break;
+            }
+            let dir_mv = if cur < target_row {
+                app::Direction::Down
+            } else {
+                app::Direction::Up
+            };
+            if let Some(req) = stage.app.act(Action::MoveCursor(dir_mv)) {
+                host.apply(&mut stage.app, req, &mut stage.reordering);
+            }
+        }
+        assert_eq!(stage.app.tracks.cursor(), target_row);
+    };
+
+    // 1. General extract + subtitle enabled: Destination ('d'), Save ('s'), and Extract ('x')
+    //    on subtitle (t5), attachment (t9), and chapters (t7) open their respective Saving dialogs.
+    {
+        let (mut stage, mut host) = make_stage(true, true);
+        let mut terminal = Terminal::new(TestBackend::new(100, 28)).expect("backend");
+
+        assert!(stage.app.act(Action::EditDestination).is_none());
+        match stage.app.mode() {
+            Mode::Saving(s) => assert!(s.is_destination() && !s.is_extract()),
+            other => panic!("expected Destination saving dialog, got {:?}", std::mem::discriminant(other)),
+        }
+        stage.step_event(Event::Key(KeyEvent::from(KeyCode::Esc)), &mut host);
+        assert!(matches!(stage.app.mode(), Mode::Browsing));
+
+        assert!(stage.app.act(Action::Save).is_none());
+        match stage.app.mode() {
+            Mode::Saving(s) => assert!(!s.is_destination() && !s.is_extract()),
+            other => panic!("expected Save config dialog, got {:?}", std::mem::discriminant(other)),
+        }
+        stage.step_event(Event::Key(KeyEvent::from(KeyCode::Esc)), &mut host);
+        assert!(matches!(stage.app.mode(), Mode::Browsing));
+
+        for (track_id, expect_extract_and_add) in [("t5", true), ("t7", true), ("t9", false)] {
+            move_to_track_id(track_id, &mut stage, &mut host);
+            assert!(stage.app.act(Action::Extract).is_none());
+            match stage.app.mode() {
+                Mode::Saving(s) => {
+                    assert!(s.is_extract(), "expected extract mode on {track_id}");
+                    assert!(!s.is_destination());
+                    assert_eq!(s.has_extract_and_add(), expect_extract_and_add);
+                }
+                other => panic!("expected Extract saving dialog on {track_id}, got {:?}", std::mem::discriminant(other)),
+            }
+            // Confirming starts async extraction; progress & finish return to Idle cleanly.
+            stage.step_event(Event::Key(KeyEvent::from(KeyCode::Enter)), &mut host);
+            assert_eq!(stage.app.activity(), Activity::Extracting);
+            stage.step_tick(&mut host);
+            assert_eq!(stage.app.activity(), Activity::Idle);
+            stage.render(&mut terminal).expect("render after extract");
+        }
+
+        // Abort while extracting clears active extraction cleanly.
+        move_to_track_id("t5", &mut stage, &mut host);
+        assert!(stage.app.act(Action::Extract).is_none());
+        stage.step_event(Event::Key(KeyEvent::from(KeyCode::Enter)), &mut host);
+        assert_eq!(stage.app.activity(), Activity::Extracting);
+        if let Some(req) = stage.app.act(Action::Extract) {
+            assert!(matches!(req, Request::AbortExtract));
+            host.apply(&mut stage.app, req, &mut stage.reordering);
+        } else {
+            panic!("Action::Extract while Extracting must emit Request::AbortExtract");
+        }
+        assert_eq!(stage.app.activity(), Activity::Idle);
+    }
+
+    // 2. Subtitle-only capability: subtitle (t5) opens Saving(Extract); attachment (t9) and
+    //    chapters (t7) refuse without entering Saving.
+    {
+        let (mut stage, mut host) = make_stage(false, true);
+        move_to_track_id("t5", &mut stage, &mut host);
+        assert!(stage.app.act(Action::Extract).is_none());
+        assert!(matches!(stage.app.mode(), Mode::Saving(s) if s.is_extract()));
+        stage.step_event(Event::Key(KeyEvent::from(KeyCode::Esc)), &mut host);
+
+        for denied in ["t7", "t9"] {
+            move_to_track_id(denied, &mut stage, &mut host);
+            assert!(stage.app.act(Action::Extract).is_none());
+            assert!(
+                matches!(stage.app.mode(), Mode::Browsing),
+                "{denied} should stay in Browsing without general extract capability"
+            );
+        }
+    }
+
+    // 3. Disabled capabilities: subtitle, chapters, and attachment all decline cleanly.
+    {
+        let (mut stage, mut host) = make_stage(false, false);
+        for denied in ["t5", "t7", "t9"] {
+            move_to_track_id(denied, &mut stage, &mut host);
+            assert!(stage.app.act(Action::Extract).is_none());
+            assert!(
+                matches!(stage.app.mode(), Mode::Browsing),
+                "{denied} should not open Saving when extraction capabilities are false"
+            );
+        }
     }
 }

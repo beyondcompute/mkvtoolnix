@@ -14,11 +14,15 @@ for the full list and underlying `rake` targets):
 - **Fast Rust suites (`just test-tui`, `just test-rust`):** Runs Clippy and
   non-ignored unit, snapshot, protocol, and property tests (keeping slow
   fuzzers `#[ignore]`d).
-- **Fuzzers & lifecycle stress (`just test-fuzz`):** Runs the `#[ignore]`d
-  stateful fuzzers (`tui_fuzzer`, `core_fuzzer`, `qt_differential_fuzzer`) plus
+- **Stateful fuzzers & stress suites (`just test-fuzz`):** Runs the `#[ignore]`d
+  stateful fuzzers (`tui_fuzzer`, `core_fuzzer` including
+  `core_underlying_file_swap_fuzzer`, `qt_differential_fuzzer`) plus
   property and worker-lifecycle suites under `MTX_STRICT_TESTS=1`. Re-run any
   printed seed with `PROPTEST_RNG_SEED`, adjust cases with `PROPTEST_CASES`, or
   disable regression-file writes with `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1`.
+  `MuxOutput::publish` also supports `MTXCORE_TEST_MODE`-gated fault injection
+  via `MTXCORE_TEST_FAIL_PUBLISH_INDEX` and `MTXCORE_TEST_FAIL_RESTORE_INDEX`
+  for split-output rollback testing in `rpc.rb`.
 - **GUI job handoff (`just test-interop`):** Exercises real Qt GUI queue
   execution; requires an offscreen-capable GUI build (check for an
   already-running GUI instance intercepting single-instance handoff if launches
