@@ -73,10 +73,12 @@ void unappendFiles(Merge::MuxConfig &config, QList<Merge::SourceFile *> const &f
 // being in the output would be a track that is half there.
 void appendOpenFiles(Merge::MuxConfig &config, Merge::SourceFile *appendTo, QList<Merge::SourceFile *> const &files);
 
-// Adds identified files to the configuration the way the GUI would.
+// Adds identified files to the configuration, preserving caller order for
+// unrelated inputs while grouping unambiguous same-directory sequences at their
+// earliest member's slot when sequence reconstruction is enabled.
 //
 // Honours Settings::m_mergeSortFilesTracksByTypeWhenAdding, which is on by
-// default and reorders both the file list and the track list by type.
+// default and orders inserted top-level files and tracks by type.
 void addFilesAndTracks(Merge::MuxConfig &config, QVector<Merge::SourceFilePtr> const &files);
 
 }

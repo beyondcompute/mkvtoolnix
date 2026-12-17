@@ -9132,6 +9132,192 @@ scenario "moveCheckpoint drag returning to origin preserves previous edit bounda
   expect(fu2["global"]["title"] == "", "second file undo must remove PREVIOUS title: #{fu2['global'].inspect}")
 end
 
+def write_timed_srt(path, line)
+  FileUtils.mkdir_p(File.dirname(path))
+  File.write(path, "1\n00:00:00,000 --> 00:00:01,000\n#{line}\n\n")
+  path
+end
+
+def with_isolated_profile(tmp_dir, subdir, ini_body)
+  scratch = File.join(tmp_dir, subdir)
+  FileUtils.mkdir_p(scratch)
+  prefs = File.join(scratch, "prefs.ini")
+  File.write(prefs, ini_body)
+  client = Client.new(
+    [ CORE, "serve" ],
+    scratch,
+    {
+      "MKVTOOLNIX_GUI_CONFIG_FILE" => prefs,
+      "MKVTOOLNIX_GUI_STATE_DIR"   => scratch,
+      "MTXCORE_TEST_MODE"          => "1",
+      "PATH"                       => "#{tmp_dir}#{File::PATH_SEPARATOR}#{ENV['PATH']}",
+    }
+  )
+  yield client
+ensure
+  client&.close
+end
+
+def run_mux_and_verify(client, dest)
+  client.result("merge.set", "key" => "destination", "value" => dest)
+  client.result("merge.run", "overwrite" => true)
+  finished = client.wait_for_notification("merge.finished")
+  status = finished.fetch("params").fetch("status")
+  expect(status == "ok", "mux failed: #{finished.inspect}")
+  out, st = Open3.capture2(MKVMERGE, "-J", dest)
+  expect(st.success?, "mkvmerge -J failed on #{dest}")
+  JSON.parse(out)
+end
+
+scenario "add preserves caller order for unrelated inputs even with sequence reconstruction enabled" do |c, tmp_dir|
+  z = write_timed_srt(File.join(tmp_dir, "z.srt"), "line-z")
+  a = write_timed_srt(File.join(tmp_dir, "a.srt"), "line-a")
+  m = write_timed_srt(File.join(tmp_dir, "m.srt"), "line-m")
+
+  state = c.result("merge.new", "paths" => [ z, a, m ])
+  expect(state["files"].map { |f| File.basename(f["fileName"]) } == %w[ z.srt a.srt m.srt ],
+         "unrelated inputs were reordered: #{state['files'].inspect}")
+  expect(state["files"].none? { |f| f["appended"] }, "unrelated files unexpectedly appended")
+  expect(state["global"]["destination"].end_with?("/z.mks"),
+         "expected destination z.mks from caller first input, got #{state['global']['destination'].inspect}")
+
+  dest = File.join(tmp_dir, "unrelated.mks")
+  identified = run_mux_and_verify(c, dest)
+  expect(identified["tracks"].size == 3, "expected 3 muxed subtitle tracks, got #{identified['tracks'].size}")
+
+  extracted = [0, 1, 2].map do |tid|
+    p = File.join(tmp_dir, "t#{tid}.srt")
+    expect(system(MKVEXTRACT, dest, "tracks", "#{tid}:#{p}", out: File::NULL, err: File::NULL), "mkvextract #{tid}")
+    File.read(p)
+  end
+  expect(extracted[0].include?("line-z") && extracted[1].include?("line-a") && extracted[2].include?("line-m"),
+         "muxed track order did not follow caller order z, a, m: #{extracted.inspect}")
+end
+
+scenario "sequence group is ordered naturally and placed at earliest member slot" do |c, tmp_dir|
+  p10   = write_timed_srt(File.join(tmp_dir, "part.10.srt"), "part-ten")
+  notes = write_timed_srt(File.join(tmp_dir, "notes.srt"),   "just-notes")
+  p9    = write_timed_srt(File.join(tmp_dir, "part.9.srt"),  "part-nine")
+
+  s1 = c.result("merge.new", "paths" => [ p10, notes, p9 ])
+  files1 = s1["files"]
+  expect(files1.size == 3, "expected 3 file entries, got #{files1.size}")
+  expect(File.basename(files1[0]["fileName"]) == "part.9.srt" && !files1[0]["appended"],
+         "expected part.9.srt top-level at slot 0: #{files1.inspect}")
+  expect(File.basename(files1[1]["fileName"]) == "part.10.srt" && files1[1]["appended"] && files1[1]["appendedTo"] == files1[0]["id"],
+         "expected part.10.srt appended to part.9.srt: #{files1.inspect}")
+  expect(File.basename(files1[2]["fileName"]) == "notes.srt" && !files1[2]["appended"],
+         "expected notes.srt after the sequence group: #{files1.inspect}")
+  expect(s1["global"]["destination"].end_with?("/part.9.mks"),
+         "expected part.9.mks destination, got #{s1['global']['destination'].inspect}")
+
+  dest = File.join(tmp_dir, "seq_first.mks")
+  identified = run_mux_and_verify(c, dest)
+  expect(identified["tracks"].size == 2, "expected 2 muxed tracks (joined seq + notes), got #{identified['tracks'].size}")
+  t0_srt = File.join(tmp_dir, "seq0.srt")
+  t1_srt = File.join(tmp_dir, "seq1.srt")
+  expect(system(MKVEXTRACT, dest, "tracks", "0:#{t0_srt}", "1:#{t1_srt}", out: File::NULL, err: File::NULL), "mkvextract seq")
+  t0_text = File.read(t0_srt)
+  expect(t0_text.index("part-nine") && t0_text.index("part-ten") && t0_text.index("part-nine") < t0_text.index("part-ten"),
+         "expected part-nine before part-ten in concatenated track 0: #{t0_text.inspect}")
+  expect(File.read(t1_srt).include?("just-notes"), "expected track 1 to carry notes.srt")
+
+  s2 = c.result("merge.new", "paths" => [ notes, p10, p9 ])
+  files2 = s2["files"]
+  expect(File.basename(files2[0]["fileName"]) == "notes.srt" && !files2[0]["appended"],
+         "expected notes.srt first when opened before all sequence members: #{files2.inspect}")
+  expect(File.basename(files2[1]["fileName"]) == "part.9.srt" && !files2[1]["appended"],
+         "expected part.9.srt second: #{files2.inspect}")
+  expect(File.basename(files2[2]["fileName"]) == "part.10.srt" && files2[2]["appended"] && files2[2]["appendedTo"] == files2[1]["id"],
+         "expected part.10.srt appended to part.9.srt: #{files2.inspect}")
+  expect(s2["global"]["destination"].end_with?("/notes.mks"),
+         "expected notes.mks destination when notes.srt is earliest, got #{s2['global']['destination'].inspect}")
+end
+
+scenario "sequence reconstruction off, mixed dirs, ambiguous duplicates, and sort-by-type orthogonality" do |_c, tmp_dir|
+  p10   = write_timed_srt(File.join(tmp_dir, "flat", "part.10.srt"), "ten")
+  notes = write_timed_srt(File.join(tmp_dir, "flat", "notes.srt"),   "notes")
+  p9    = write_timed_srt(File.join(tmp_dir, "flat", "part.9.srt"),  "nine")
+
+  # 1. mergeReconstructSequencesWhenAdding=false preserves exact caller order with zero appends.
+  with_isolated_profile(tmp_dir, "no_reconstruct", "[settings]\nmergeReconstructSequencesWhenAdding=false\n") do |client|
+    state = client.result("merge.new", "paths" => [ p10, notes, p9 ])
+    expect(state["files"].map { |f| File.basename(f["fileName"]) } == %w[ part.10.srt notes.srt part.9.srt ],
+           "reconstruction=false should keep caller order: #{state['files'].inspect}")
+    expect(state["files"].none? { |f| f["appended"] }, "reconstruction=false must not append")
+    expect(state["global"]["destination"].end_with?("/part.10.mks"),
+           "expected part.10.mks with reconstruction=false, got #{state['global']['destination'].inspect}")
+  end
+
+  # 2. Cross-directory files never auto-append, while same-directory pairs group independently and explicit append still works.
+  dir_a = File.join(tmp_dir, "dir_a")
+  dir_b = File.join(tmp_dir, "dir_b")
+  a9  = write_timed_srt(File.join(dir_a, "part.9.srt"),  "a9")
+  a10 = write_timed_srt(File.join(dir_a, "part.10.srt"), "a10")
+  b9  = write_timed_srt(File.join(dir_b, "part.9.srt"),  "b9")
+  b10 = write_timed_srt(File.join(dir_b, "part.10.srt"), "b10")
+
+  with_isolated_profile(tmp_dir, "mixed_dirs", "[settings]\n") do |client|
+    cross = client.result("merge.new", "paths" => [ a9, b10 ])
+    expect(cross["files"].size == 2 && cross["files"].none? { |f| f["appended"] },
+           "cross-directory files must not auto-join: #{cross['files'].inspect}")
+    expect(cross["global"]["destination"] == File.join(dir_a, "part.9.mks"),
+           "expected destination in dir_a/part.9.mks, got #{cross['global']['destination'].inspect}")
+
+    # Explicit append across directories still joins cleanly.
+    appended = client.result("merge.appendFiles", "target" => cross["files"][0]["id"], "paths" => [ b10 ])
+    expect(appended["files"].any? { |f| f["fileName"] == b10 && f["appended"] && f["appendedTo"] == cross["files"][0]["id"] },
+           "explicit cross-directory append failed: #{appended['files'].inspect}")
+
+    both = client.result("merge.new", "paths" => [ a10, b9, a9, b10 ])
+    expect(both["files"][0]["fileName"] == a9 && !both["files"][0]["appended"], "expected a9 first: #{both['files'].inspect}")
+    expect(both["files"][1]["fileName"] == a10 && both["files"][1]["appended"] && both["files"][1]["appendedTo"] == both["files"][0]["id"],
+           "expected a10 appended to a9: #{both['files'].inspect}")
+    expect(both["files"][2]["fileName"] == b9 && !both["files"][2]["appended"], "expected b9 third: #{both['files'].inspect}")
+    expect(both["files"][3]["fileName"] == b10 && both["files"][3]["appended"] && both["files"][3]["appendedTo"] == both["files"][2]["id"],
+           "expected b10 appended to b9: #{both['files'].inspect}")
+
+    # 3. Ambiguous padded/unpadded duplicate numbers and non-consecutive numbers stay separate in caller order.
+    amb01 = write_timed_srt(File.join(tmp_dir, "amb", "part.01.srt"), "z1")
+    amb1  = write_timed_srt(File.join(tmp_dir, "amb", "part.1.srt"),  "p1")
+    amb02 = write_timed_srt(File.join(tmp_dir, "amb", "part.02.srt"), "z2")
+    amb_state = client.result("merge.new", "paths" => [ amb01, amb1, amb02 ])
+    expect(amb_state["files"].map { |f| File.basename(f["fileName"]) } == %w[ part.01.srt part.1.srt part.02.srt ],
+           "ambiguous run altered caller order: #{amb_state['files'].inspect}")
+    expect(amb_state["files"].none? { |f| f["appended"] }, "ambiguous duplicate number must not auto-append")
+
+    ep9 = write_timed_srt(File.join(tmp_dir, "nonconsec", "ep9.srt"), "e9")
+    ep1 = write_timed_srt(File.join(tmp_dir, "nonconsec", "ep1.srt"), "e1")
+    ep5 = write_timed_srt(File.join(tmp_dir, "nonconsec", "ep5.srt"), "e5")
+    nonconsec_state = client.result("merge.new", "paths" => [ ep9, ep1, ep5 ])
+    expect(nonconsec_state["files"].map { |f| File.basename(f["fileName"]) } == %w[ ep9.srt ep1.srt ep5.srt ],
+           "non-consecutive files were reordered: #{nonconsec_state['files'].inspect}")
+    expect(nonconsec_state["files"].none? { |f| f["appended"] }, "non-consecutive numbers must not append")
+
+    # 4. With sortByType=true (default), audio precedes subtitle sequence group at top level -> sound.mka.
+    sound = write_wav(File.join(tmp_dir, "flat", "sound.wav"))
+    sorted_state = client.result("merge.new", "paths" => [ p10, sound, p9 ])
+    expect(sorted_state["files"].map { |f| File.basename(f["fileName"]) } == %w[ sound.wav part.9.srt part.10.srt ],
+           "sortByType=true expected sound.wav before part.9+part.10: #{sorted_state['files'].inspect}")
+    expect(sorted_state["files"][2]["appended"] && sorted_state["files"][2]["appendedTo"] == sorted_state["files"][1]["id"],
+           "expected part.10.srt appended to part.9.srt: #{sorted_state['files'].inspect}")
+    expect(sorted_state["global"]["destination"].end_with?("/sound.mka"),
+           "expected sound.mka when audio sorts first, got #{sorted_state['global']['destination'].inspect}")
+  end
+
+  # 5. With sortByType=false, subtitle sequence group stays before sound.wav -> part.9.mka.
+  with_isolated_profile(tmp_dir, "no_sort_by_type", "[settings]\nmergeSortFilesTracksByTypeWhenAdding=false\n") do |client|
+    sound = File.join(tmp_dir, "flat", "sound.wav")
+    unsorted_state = client.result("merge.new", "paths" => [ p10, sound, p9 ])
+    expect(unsorted_state["files"].map { |f| File.basename(f["fileName"]) } == %w[ part.9.srt part.10.srt sound.wav ],
+           "sortByType=false expected part.9+part.10 before sound.wav: #{unsorted_state['files'].inspect}")
+    expect(unsorted_state["files"][1]["appended"] && unsorted_state["files"][1]["appendedTo"] == unsorted_state["files"][0]["id"],
+           "expected part.10.srt appended to part.9.srt: #{unsorted_state['files'].inspect}")
+    expect(unsorted_state["global"]["destination"].end_with?("/part.9.mka"),
+           "expected part.9.mka when part.9 stays first, got #{unsorted_state['global']['destination'].inspect}")
+  end
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

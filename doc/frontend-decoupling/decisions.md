@@ -233,8 +233,9 @@ previously blocked an abort during encoder silence; see the
 Lockstep differential fuzzing (`tui-rust/tests/qt_differential_fuzzer.rs`)
 against upstream Qt models (`model-harness session`) surfaced four bugs in
 upstream Qt's item models that `mkvtoolnix-core` intentionally does not copy,
-because upstream GUI files under `src/mkvtoolnix-gui/` are kept untouched for
-cheap rebases:
+and `mkvtoolnix-core` adds one intentional product divergence around caller
+input ordering, while keeping upstream GUI files under `src/mkvtoolnix-gui/`
+untouched for cheap rebases:
 
 1. **Blocked cross-parent migration propagates blockage**
    ([`track_mover.cpp`](../../src/mkvtoolnix-core/track_mover.cpp#L148-L149) vs
@@ -278,11 +279,27 @@ cheap rebases:
    `RemoveFiles(["1"])` leaves `harness` pointing `appendedTo` at the freed
    subtitle track (`5075173912`), while `mkvtoolnix-core` removes tracks
    before redistributing and re-attaches cleanly to a surviving track.
+5. **Caller-order preservation and same-directory sequence reconstruction**
+   ([`file_adder.cpp`](../../src/mkvtoolnix-core/file_adder.cpp) vs
+   [`source_file_model.cpp`](../../src/mkvtoolnix-gui/merge/source_file_model.cpp#L343-L370)):
+   Upstream Qt's `addFilesAndTracks` naturally sorts the entire batch by full
+   pathname before checking `SequencedFileNameData::follows()` on consecutive
+   entries, which silently reorders unrelated files (`z.srt, a.srt, m.srt` ->
+   `a, m, z`) and joins similarly named files across directories (`a/part.9.srt`
+   + `b/part.10.srt`). `mkvtoolnix-core` instead preserves caller selection order
+   for unrelated inputs (matching `mkvtui`'s numbered Open marks and deriving
+   automatic destinations from the earliest selected item of each type), scopes
+   automatic sequence grouping to a single directory (`directoryKey`), places
+   each unambiguous consecutive sequence (`len >= 2` with unique sequence numbers)
+   in natural number order at its earliest member's caller slot, falls back to
+   preserving caller order on duplicate/ambiguous sequence numbers (`part.01` +
+   `part.1` + `part.02`), and leaves explicit `merge.appendFiles` for
+   cross-directory joins. Verified positively in [`tests/corpus/rpc.rb`](../../tests/corpus/rpc.rb).
 
 [`qt_differential_fuzzer.rs`](../../tui-rust/tests/qt_differential_fuzzer.rs)
-filters out only `MoveTracks` and `RemoveFiles` inputs that trigger these four
-documented upstream Qt bugs, while asserting exact equivalence with
-`model-harness` across all other operations.
+filters out only `MoveTracks`, `RemoveFiles`, and `AddBatch` inputs that
+trigger these five documented divergences, while asserting exact equivalence
+with `model-harness` across all other operations.
 
 ## Synchronous client and event loop
 

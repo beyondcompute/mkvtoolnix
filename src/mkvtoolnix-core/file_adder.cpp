@@ -1,9 +1,15 @@
 #include "common/common_pch.h"
 
+#include <QDir>
+#include <QFileInfo>
+
+#include <algorithm>
+#include <limits>
+#include <map>
 #include <numeric>
+#include <tuple>
 
 #include "common/sequenced_file_names.h"
-#include "common/sorting.h"
 #include "mkvtoolnix-core/file_adder.h"
 #include "mkvtoolnix-core/file_remover.h"
 #include "mkvtoolnix-gui/merge/track.h"
@@ -151,45 +157,133 @@ appendFilesTo(Merge::MuxConfig &config,
     appendFile(config, appendTo, file);
 }
 
+namespace {
+
+QString
+directoryKey(QString const &fileName) {
+  auto dir       = QFileInfo{fileName}.absoluteDir();
+  auto canonical = dir.canonicalPath();
+  auto key       = QDir::cleanPath(canonical.isEmpty() ? dir.absolutePath() : canonical);
+#if defined(SYS_APPLE)
+  return key.normalized(QString::NormalizationForm_D).toLower();
+#elif defined(SYS_WINDOWS)
+  return key.toLower();
+#else
+  return key;
+#endif
+}
+
+struct SequenceBucketKey {
+  QString dirKey;
+  int mode{};
+  QString prefix;
+  QString suffix;
+
+  bool operator<(SequenceBucketKey const &other) const {
+    return std::tie(dirKey, mode, prefix, suffix)
+         < std::tie(other.dirKey, other.mode, other.prefix, other.suffix);
+  }
+};
+
+struct InputGroup {
+  int slot{};
+  QVector<int> memberIndices;
+};
+
+}
+
 void
 addFilesAndTracks(Merge::MuxConfig &config,
                   QVector<Merge::SourceFilePtr> const &files) {
   auto &cfg                 = Util::Settings::get();
   auto sortByType           = cfg.m_mergeSortFilesTracksByTypeWhenAdding;
   auto reconstructSequences = cfg.m_mergeReconstructSequencesWhenAdding;
-  auto filesToProcess       = files;
 
-  // Sequence detection compares each file with the one before it, so the batch
-  // has to be in natural order first: "file.9" must precede "file.10".
-  if (reconstructSequences)
-    mtx::sort::by(filesToProcess.begin(), filesToProcess.end(),
-                  [](Merge::SourceFilePtr const &file) { return mtx::sort::natural_string_c<QString>{file->m_fileName}; });
+  if (!reconstructSequences) {
+    for (auto const &file : files)
+      addFile(config, file, sortByType);
 
-  std::optional<mtx::sequenced_file_names::SequencedFileNameData> previousSequenceData;
-  Merge::SourceFile *previouslyAdded{};
+  } else {
+    std::map<SequenceBucketKey, std::map<unsigned int, QVector<int>>> buckets;
+    QVector<InputGroup> groups;
 
-  for (auto const &file : filesToProcess) {
-    auto sequenceData = mtx::sequenced_file_names::analyzeFileNameForSequenceData(file->m_fileName);
+    for (int idx = 0, count = files.size(); idx < count; ++idx) {
+      auto const &file  = files[idx];
+      auto sequenceData = mtx::sequenced_file_names::analyzeFileNameForSequenceData(file->m_fileName);
+      if (!sequenceData) {
+        groups.push_back({ idx, { idx } });
+        continue;
+      }
 
-    auto hasRegularTrack = std::any_of(config.m_tracks.begin(), config.m_tracks.end(),
-                                       [](auto const *track) { return track->isRegular(); });
-
-    if (   reconstructSequences
-        && hasRegularTrack
-        && previousSequenceData
-        && previouslyAdded
-        && sequenceData
-        && sequenceData->follows(*previousSequenceData)) {
-      appendFile(config, previouslyAdded, file);
-      previousSequenceData = sequenceData;
-
-      continue;
+      SequenceBucketKey key{
+        directoryKey(file->m_fileName),
+        static_cast<int>(sequenceData->mode),
+        sequenceData->prefix,
+        sequenceData->suffix,
+      };
+      buckets[key][sequenceData->number].push_back(idx);
     }
 
-    addFile(config, file, sortByType);
+    auto flushRun = [&](QVector<QPair<unsigned int, QVector<int>>> const &run) {
+      auto unambiguous = (run.size() >= 2)
+        && std::all_of(run.begin(), run.end(), [](auto const &entry) { return entry.second.size() == 1; });
 
-    previouslyAdded      = file.get();
-    previousSequenceData = sequenceData;
+      if (unambiguous) {
+        InputGroup grouped;
+        grouped.slot = std::numeric_limits<int>::max();
+        for (auto const &entry : run) {
+          auto memberIdx = entry.second.first();
+          grouped.slot = std::min(grouped.slot, memberIdx);
+          grouped.memberIndices.push_back(memberIdx);
+        }
+        groups.push_back(std::move(grouped));
+        return;
+      }
+
+      for (auto const &entry : run)
+        for (auto memberIdx : entry.second)
+          groups.push_back({ memberIdx, { memberIdx } });
+    };
+
+    for (auto const &[key, byNumber] : buckets) {
+      Q_UNUSED(key);
+      QVector<QPair<unsigned int, QVector<int>>> run;
+
+      for (auto const &[number, indices] : byNumber) {
+        if (   !run.isEmpty()
+            && (   (run.back().first == std::numeric_limits<unsigned int>::max())
+                || (number != (run.back().first + 1)))) {
+          flushRun(run);
+          run.clear();
+        }
+        run.push_back({ number, indices });
+      }
+
+      if (!run.isEmpty())
+        flushRun(run);
+    }
+
+    std::sort(groups.begin(), groups.end(), [](InputGroup const &a, InputGroup const &b) {
+      return a.slot < b.slot;
+    });
+
+    for (auto const &group : groups) {
+      auto const &firstFile = files[group.memberIndices.first()];
+      addFile(config, firstFile, sortByType);
+      auto *parent = firstFile.get();
+
+      for (int pos = 1, n = group.memberIndices.size(); pos < n; ++pos) {
+        auto const &nextFile  = files[group.memberIndices[pos]];
+        auto hasRegularTrack  = std::any_of(config.m_tracks.begin(), config.m_tracks.end(),
+                                            [](auto const *track) { return track->isRegular(); });
+        if (hasRegularTrack)
+          appendFile(config, parent, nextFile);
+        else {
+          addFile(config, nextFile, sortByType);
+          parent = nextFile.get();
+        }
+      }
+    }
   }
 
   // Tab::addOrAppendIdentifiedFiles() (merge/input.cpp:1600) sets this once, on
@@ -277,9 +371,8 @@ takeOut(Merge::MuxConfig &config,
 void
 unappendFiles(Merge::MuxConfig &config,
               QList<Merge::SourceFile *> const &files) {
-  // One at a time, and added back as it comes out. Taking them all out first
-  // would put them back in the order they were named rather than the order they
-  // were in, and addFilesAndTracks() sorts by type anyway.
+  // One at a time, and added back as it comes out so each file preserves its
+  // caller order (modulo type-sorting when enabled).
   for (auto const &file : files)
     if (auto held = takeOut(config, file); held)
       addFilesAndTracks(config, { held });
