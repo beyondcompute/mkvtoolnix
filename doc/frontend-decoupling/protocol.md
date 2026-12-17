@@ -275,6 +275,16 @@ every listed track (UID `0` applies to all source segments); during muxing,
 selected tracks receive copies targeting their output UIDs (see the
 [Matroska specification](https://www.rfc-editor.org/rfc/rfc9559.html#section-5.1.8.1.1.3)).
 
+`tracks[].properties` preserves the naming and semantics of container
+identification metadata while the RPC owns its lossless wire representation. As
+an exception, `properties.uid` (`TrackUID` on regular streams and `FileUID` on
+embedded attachments) is always serialized as an exact decimal string (even for
+small values) and omitted when absent or `0`, following
+[I-JSON (RFC 7493 §2.2)](https://www.rfc-editor.org/rfc/rfc7493.html#section-2.2)
+so unsigned 64-bit UIDs cannot be rounded by Qt 6's `QJsonValue::fromVariant`
+(above `INT64_MAX`) or IEEE-754 JSON readers (above 2⁵³). `mkvmerge -J` and
+`.mtxcfg` project files keep their existing representations unchanged.
+
 ### Properties
 
 | method | answers |

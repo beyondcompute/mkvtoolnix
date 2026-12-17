@@ -546,9 +546,16 @@ describeTrack(Session const &session,
     object[Q("originalName")] = track.m_name;
   }
 
-  // The identification output, verbatim: pixel_dimensions, audio_channels,
-  // audio_sampling_frequency, and whatever else mkvmerge reported. Without it
-  // two audio tracks are indistinguishable in a list.
+  // properties preserves the identification output's naming and meaning
+  // (pixel_dimensions, audio_channels, audio_sampling_frequency, etc.), while
+  // the RPC owns its lossless wire representation.
+  //
+  // Exception: properties.uid (TrackUID on regular tracks and FileUID on
+  // embedded attachments) is an unsigned 64-bit integer that exceeds IEEE-754's
+  // 53-bit safe integer range and causes Qt 6 QJsonValue::fromVariant to round
+  // unsigned values > INT64_MAX. Always emit it as an exact decimal string
+  // (omitted when absent or 0) per I-JSON RFC 7493 section 2.2, leaving
+  // mkvmerge -J and .mtxcfg untouched.
   //
   // Raw rather than pre-formatted on purpose. TrackModel::summarizeProperties()
   // renders these as "48000 Hz, 6 channels" for the GUI, but that is
@@ -556,8 +563,16 @@ describeTrack(Session const &session,
   // else wants it translated. Sending numbers duplicates no logic; sending
   // sentences would decide the layout for every front-end at once.
   QJsonObject properties;
-  for (auto it = track.m_properties.begin(); it != track.m_properties.end(); ++it)
+  for (auto it = track.m_properties.begin(); it != track.m_properties.end(); ++it) {
+    if (it.key() == Q("uid")) {
+      bool ok{};
+      auto uid = it.value().toULongLong(&ok);
+      if (ok && (uid != 0))
+        properties[Q("uid")] = QString::number(uid);
+      continue;
+    }
     properties[it.key()] = QJsonValue::fromVariant(it.value());
+  }
   object[Q("properties")] = properties;
 
   return object;

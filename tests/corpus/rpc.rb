@@ -8025,6 +8025,79 @@ scenario "input protection blocks option aliases, symlinks, hardlinks, and space
   expect(File.binread(proj) == proj_bytes, "active project bytes mutated on refused extract")
 end
 
+scenario "properties.uid serializes 64-bit unsigned TrackUID and FileUID as exact decimal strings and omits zero/absent" do |c, tmp_dir|
+  wav = write_wav(File.join(tmp_dir, "tone.wav"), 4_800)
+  att = File.join(tmp_dir, "note.txt")
+  File.write(att, "hello\n")
+
+  c.result("merge.addFiles", "paths" => [ wav ])
+  wav_track = c.result("merge.state")["tracks"].find { |t| t["type"] == "audio" }
+  expect(!wav_track["properties"].key?("uid"), "non-Matroska WAV must omit properties.uid: #{wav_track['properties'].inspect}")
+
+  mkv = File.join(tmp_dir, "uids.mkv")
+  out, st = Open3.capture2e(MKVMERGE, "-o", mkv, wav, wav, wav, "--attach-file", att)
+  expect(st.success?, "mkvmerge failed: #{out}")
+
+  id_json = JSON.parse(Open3.capture2(MKVMERGE, "-J", mkv).first)
+  expected_track_uids = id_json["tracks"].map { |t| t.dig("properties", "uid").to_s }
+  expected_att_uid = id_json["attachments"][0].dig("properties", "uid").to_s
+  expect(expected_track_uids.all? { |u| u.match?(/\A[1-9]\d*\z/) } && expected_att_uid.match?(/\A[1-9]\d*\z/),
+         "unexpected mkvmerge -J UIDs: #{id_json.inspect}")
+
+  state = c.result("merge.new", "paths" => [ mkv ])
+  audio_rows = state["tracks"].select { |t| t["type"] == "audio" }
+  att_row = state["tracks"].find { |t| t["type"] == "attachment" }
+  actual_track_uids = audio_rows.map { |t| t.dig("properties", "uid") }
+  actual_att_uid = att_row.dig("properties", "uid")
+
+  expect(actual_track_uids.all?(String) && actual_track_uids == expected_track_uids,
+         "expected exact string TrackUIDs #{expected_track_uids.inspect}, got #{actual_track_uids.inspect}")
+  expect(actual_att_uid.is_a?(String) && actual_att_uid == expected_att_uid,
+         "expected exact string FileUID #{expected_att_uid.inspect}, got #{actual_att_uid.inspect}")
+
+  # Verify high-bit 64-bit unsigned UIDs (including adjacent 17864318043110893863/17864318043110893864,
+  # UINT64_MAX), small integer UID 123, and zero UID omission when opened from .mtxcfg.
+  cfg_path = File.join(tmp_dir, "high_uids.mtxcfg")
+  c.result("merge.save", "path" => cfg_path, "persistMetadata" => false)
+  cfg_json = JSON.parse(File.read(cfg_path))
+  cfg_tracks = cfg_json["input"]["files"]["0"]["tracks"]
+  cfg_tracks["0"]["properties"]["uid"] = 17864318043110893863
+  cfg_tracks["1"]["properties"]["uid"] = 18446744073709551615
+  cfg_tracks["2"]["properties"]["uid"] = 0
+  cfg_json["input"]["files"]["0"]["attachedFiles"]["0"]["properties"]["uid"] = 17864318043110893864
+  File.write(cfg_path, JSON.pretty_generate(cfg_json))
+
+  reopened = c.result("merge.open", "path" => cfg_path)
+  reopened_audios = reopened["tracks"].select { |t| t["type"] == "audio" }
+  reopened_att = reopened["tracks"].find { |t| t["type"] == "attachment" }
+  expect(reopened_audios[0].dig("properties", "uid") == "17864318043110893863",
+         "adjacent 64-bit TrackUID precision lost: #{reopened_audios[0]['properties'].inspect}")
+  expect(reopened_audios[1].dig("properties", "uid") == "18446744073709551615",
+         "UINT64_MAX TrackUID precision lost: #{reopened_audios[1]['properties'].inspect}")
+  expect(!reopened_audios[2]["properties"].key?("uid"),
+         "zero TrackUID should be omitted: #{reopened_audios[2]['properties'].inspect}")
+  expect(reopened_att.dig("properties", "uid") == "17864318043110893864",
+         "adjacent 64-bit attachment FileUID precision lost: #{reopened_att['properties'].inspect}")
+
+  # Small UID must still serialize as a string, and saving .mtxcfg preserves integer storage.
+  small_cfg = File.join(tmp_dir, "small_uid.mtxcfg")
+  cfg_tracks["0"]["properties"]["uid"] = 123
+  File.write(small_cfg, JSON.pretty_generate(cfg_json))
+  reopened_small = c.result("merge.open", "path" => small_cfg)
+  small_uid_val = reopened_small["tracks"].find { |t| t["type"] == "audio" }.dig("properties", "uid")
+  expect(small_uid_val.is_a?(String) && small_uid_val == "123",
+         "small TrackUID must also be decimal string '123', got #{small_uid_val.inspect}")
+
+  resaved_cfg = File.join(tmp_dir, "resaved_small.mtxcfg")
+  c.result("merge.save", "path" => resaved_cfg, "persistMetadata" => false)
+  resaved_json = JSON.parse(File.read(resaved_cfg))
+  resaved_u0 = resaved_json.dig("input", "files", "0", "tracks", "0", "properties", "uid")
+  resaved_u1 = resaved_json.dig("input", "files", "0", "tracks", "1", "properties", "uid")
+  expect(resaved_u0.is_a?(Integer) && resaved_u0 == 123 &&
+         resaved_u1.is_a?(Integer) && resaved_u1 == 18446744073709551615,
+         ".mtxcfg serialization should keep integer UIDs unchanged: #{[resaved_u0, resaved_u1].inspect}")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

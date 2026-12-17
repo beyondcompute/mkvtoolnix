@@ -1928,3 +1928,55 @@ fn saved_subtitle_row_refuses_mismatched_track_after_in_place_remux_and_preserve
         );
     });
 }
+
+#[test]
+fn properties_uid_arrives_as_decimal_string_for_tracks_and_embedded_attachments() {
+    let Some(mkvmerge) = common::mkvmerge_binary() else {
+        return;
+    };
+    with_core!(client, scratch, {
+        let wav = generate_inputs(scratch, &["Tone.wav"]);
+        let note = scratch.join("attach.txt");
+        std::fs::write(&note, "attachment\n").expect("write attachment");
+        let mkv = scratch.join("with_uids.mkv");
+        let status = std::process::Command::new(&mkvmerge)
+            .args([
+                "-q",
+                "-o",
+                mkv.to_str().unwrap(),
+                &wav[0],
+                "--attach-file",
+                note.to_str().unwrap(),
+            ])
+            .status()
+            .expect("run mkvmerge");
+        assert!(status.success(), "mkvmerge fixture failed");
+
+        let raw = client
+            .call("merge.new", json!({ "paths": [mkv] }))
+            .expect("merge.new with real Matroska file");
+        let tracks = raw["tracks"].as_array().expect("tracks array");
+        let audio_uid = tracks
+            .iter()
+            .find(|t| t["type"] == "audio")
+            .and_then(|t| t["properties"]["uid"].as_str())
+            .expect("audio properties.uid must be a JSON string");
+        let att_uid = tracks
+            .iter()
+            .find(|t| t["type"] == "attachment")
+            .and_then(|t| t["properties"]["uid"].as_str())
+            .expect("attachment properties.uid must be a JSON string");
+        assert!(
+            !audio_uid.is_empty() && audio_uid.chars().all(|c| c.is_ascii_digit()),
+            "unexpected audio properties.uid: {audio_uid}"
+        );
+        assert!(
+            !att_uid.is_empty() && att_uid.chars().all(|c| c.is_ascii_digit()),
+            "unexpected attachment properties.uid: {att_uid}"
+        );
+
+        let decoded: mkvtui::model::State =
+            serde_json::from_value(raw).expect("State decodes decimal-string properties.uid");
+        assert_eq!(decoded.files.len(), 1);
+    });
+}
