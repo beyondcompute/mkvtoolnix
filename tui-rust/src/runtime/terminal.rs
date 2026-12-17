@@ -212,10 +212,6 @@ pub fn interactive(
     mode: theme::Mode,
     measure: bool,
     scratch: &Path,
-    supports_cover_art: bool,
-    supports_add_files_attachments: bool,
-    supports_extract: bool,
-    supports_extract_subtitle: bool,
 ) -> Result<(), String> {
     use crossterm::event;
     use crossterm::event::{
@@ -274,10 +270,6 @@ pub fn interactive(
         application.remember_project_path(project_path);
     }
 
-    application.learn_cover_art(supports_cover_art);
-    application.learn_add_files_attachments(supports_add_files_attachments);
-    application.learn_extract(supports_extract);
-    application.learn_extract_subtitle(supports_extract_subtitle);
     application.learn_encoders(encoders);
     application.learn_desktop(crate::viewer::desktop());
     if !signals::requested() {

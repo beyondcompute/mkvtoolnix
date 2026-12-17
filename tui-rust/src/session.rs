@@ -54,12 +54,13 @@ fn cleanup_draft(path: &Path) {
 }
 
 /// Checks physical container identity via `merge.verifyTrack` before sending a
-/// track to `mtx-encode`. Older cores lacking `merge.verifyTrack` (`-32601`) are
-/// allowed through for backward compatibility.
+/// track to `mtx-encode`. Fails closed on any RPC or protocol error.
 fn verify_track_binding(client: &mut Client, track: &str) -> Result<Option<String>, CallError> {
     match client.ask(wire::VerifyTrack { track }) {
-        Ok(_) => Ok(None),
-        Err(CallError::Rpc(ref err)) if err.code == -32601 => Ok(None),
+        Ok(wire::TrackVerified { ok: true }) => Ok(None),
+        Ok(wire::TrackVerified { ok: false }) => Err(CallError::Protocol(
+            "merge.verifyTrack returned ok: false".to_owned(),
+        )),
         Err(CallError::Rpc(err)) => Ok(Some(err.message)),
         Err(error) => Err(error),
     }
@@ -86,32 +87,27 @@ pub fn apply(
     let mut kept_metadata_path: Option<String> = None;
 
     let reply = match request {
-        Request::SetCopy { track, copy } => client
-            .ask(wire::SetCopy { track, copy })
-            .map(|reply| {
-                if let Some(effective) = reply.details.applied
-                    && effective != copy
-                {
-                    note = Some(app::Notice::Info(
+        Request::SetCopy { tracks, copy } => {
+            let requested = tracks.len();
+            client.ask(wire::SetCopy { tracks, copy }).and_then(|reply| {
+                if reply.details.applied.len() != requested {
+                    return Err(CallError::Protocol(format!(
+                        "merge.setCopy returned {} applied flags for {requested} requested tracks",
+                        reply.details.applied.len(),
+                    )));
+                }
+                if reply.details.applied.iter().any(|&effective| effective != copy) {
+                    note = Some(app::Notice::Info(if requested == 1 {
                         "copy state did not change — an appended or linked track controls it"
-                            .to_owned(),
-                    ));
-                }
-                Some(reply.state)
-            }),
-        Request::SetCopyMany { tracks, copy } => client
-            .ask(wire::SetCopyMany { tracks, copy })
-            .map(|reply| {
-                if let Some(applied) = reply.details.applied
-                    && applied.iter().any(|&effective| effective != copy)
-                {
-                    note = Some(app::Notice::Info(
+                            .to_owned()
+                    } else {
                         "some tracks did not change — appended or linked tracks control them"
-                            .to_owned(),
-                    ));
+                            .to_owned()
+                    }));
                 }
-                Some(reply.state)
-            }),
+                Ok(Some(reply.state))
+            })
+        }
 
         Request::SetTrack {
             tracks,
@@ -161,19 +157,11 @@ pub fn apply(
                 .find(|candidate| candidate.id == track)
                 .and_then(|candidate| application.state.source_of(candidate))
                 .map(|file| file.file_name.clone());
-            let reply = if application.supports_extract() {
-                client.ask(wire::Extract {
-                    track,
-                    path: path.clone(),
-                    overwrite,
-                })
-            } else {
-                client.ask(wire::ExtractSubtitle {
-                    track,
-                    path: path.clone(),
-                    overwrite,
-                })
-            };
+            let reply = client.ask(wire::Extract {
+                track,
+                path: path.clone(),
+                overwrite,
+            });
             reply.map(|reply| {
                 if let Some(source_file) = source_file {
                     application.remember_extracted_in(source_file, &path);

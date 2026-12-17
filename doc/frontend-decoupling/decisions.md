@@ -52,7 +52,7 @@ matching packet payloads, timestamps, and resync diagnostics.
 
 Because replacing an incomplete source turns it into a shorter valid file that
 later passes mux-time extent checks, in-place re-encoding (`mkvtui` and
-`merge.installEncodedTrack`), extraction (`merge.extract` / `merge.extractSubtitle`), and
+`merge.installEncodedTrack`), extraction (`merge.extract`), and
 queued runs in both `mkvtoolnix-core` and Qt `MuxJob` refuse `short` and
 `sparse` inputs instead of writing a truncated replacement or partial output.
 
@@ -373,7 +373,7 @@ Every use of a previously identified Matroska track — `merge.verifyTrack`, `me
 - Saved `uid != 0` with an equal current `TrackUID` proceeds; any different or absent/zero current `TrackUID` (such as an EBML-voided `TrackUID`) fails and asks for fresh identification.
 - Legacy saved `uid == 0` retains `track_id`, `TrackType`, and `CodecID` checks (and `TrackNumber` fallback when reading tags), though `TrackUID` identifies a track rather than certifying file bytes against same-extent in-place edits.
 
-`mkvtui` invokes `merge.verifyTrack` before both `encode.source` and `encode.run` (treating `-32601` gracefully for older cores), while [`TrackSelector`](../../encode-protocol/src/lib.rs) replaces positional parameter precedence with an explicit enum matched exhaustively in `mtx-encode`.
+`mkvtui` invokes `merge.verifyTrack` before both `encode.source` and `encode.run` (requiring `{ok: true}` and failing closed on any RPC or protocol error, including `-32601`), while [`TrackSelector`](../../encode-protocol/src/lib.rs) replaces positional parameter precedence with an explicit enum matched exhaustively in `mtx-encode`.
 
 ## Freezing queued job paths
 

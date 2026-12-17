@@ -365,18 +365,7 @@ impl Host for StubHost {
         _reordering: &mut Option<wire::MoveCheckpoint>,
     ) {
         match request {
-            Request::SetCopy { track, copy } => {
-                self.push_undo();
-                if let Some(arr) = self.doc["tracks"].as_array_mut() {
-                    for t in arr {
-                        if t["id"].as_str() == Some(track.as_str()) {
-                            t["copy"] = json!(copy);
-                        }
-                    }
-                }
-                self.adopt_doc(application);
-            }
-            Request::SetCopyMany { tracks, copy } => {
+            Request::SetCopy { tracks, copy } => {
                 self.push_undo();
                 let wanted: HashSet<String> = tracks.into_iter().collect();
                 if let Some(arr) = self.doc["tracks"].as_array_mut() {
@@ -1403,7 +1392,6 @@ fn tui_stage_stub_host_invariants() {
     let strategy = (
         0u8..4,
         0u8..3,
-        0u8..3,
         12u16..140,
         6u16..38,
         proptest::collection::vec(any_step(), 15..=50),
@@ -1411,7 +1399,7 @@ fn tui_stage_stub_host_invariants() {
 
     let cov = std::cell::RefCell::new(StubCoverage::default());
     let start = Instant::now();
-    let result = runner.run(&strategy, |(doc_kind, theme_kind, caps_kind, init_w, init_h, steps)| {
+    let result = runner.run(&strategy, |(doc_kind, theme_kind, init_w, init_h, steps)| {
         let mut c = cov.borrow_mut();
         c.cases += 1;
 
@@ -1422,15 +1410,7 @@ fn tui_stage_stub_host_invariants() {
         );
         app.learn_schema(test_schema());
         app.learn_encoders(default_encoders());
-        app.learn_cover_art(true);
         app.learn_desktop(true);
-        let (can_extract, can_sub) = match caps_kind % 3 {
-            0 => (true, true),
-            1 => (false, true),
-            _ => (false, false),
-        };
-        app.learn_extract(can_extract);
-        app.learn_extract_subtitle(can_sub);
 
         let theme = match theme_kind % 3 {
             0 => Theme::dark(),
@@ -2013,10 +1993,7 @@ fn tui_stage_live_core_invariants() {
         let mut app = App::starting_from(state, Some(scratch.path().to_string_lossy().into_owned()));
         app.learn_schema(schema.clone());
         app.knows_media(media_exts.clone());
-        app.learn_cover_art(true);
         app.learn_encoders(default_encoders());
-        app.learn_extract(true);
-        app.learn_extract_subtitle(true);
 
         let mut stage = Stage::new(app, Theme::dark());
         let (mut w, mut h) = (100u16, 28u16);
@@ -2183,17 +2160,14 @@ fn tui_fuzzer_deterministic_saving_and_extract_purposes() {
     let dir = tmp.path().to_path_buf();
     let doc = rich_json_doc(&dir);
 
-    let make_stage = |can_extract: bool, can_sub: bool| {
+    let make_stage = || {
         let mut app = App::starting_from(
             state_from_doc(&doc),
             Some(dir.to_string_lossy().into_owned()),
         );
         app.learn_schema(test_schema());
         app.learn_encoders(default_encoders());
-        app.learn_cover_art(true);
         app.learn_desktop(true);
-        app.learn_extract(can_extract);
-        app.learn_extract_subtitle(can_sub);
         let stage = Stage::new(app, Theme::dark());
         let host = StubHost::new(dir.clone(), doc.clone());
         (stage, host)
@@ -2230,10 +2204,10 @@ fn tui_fuzzer_deterministic_saving_and_extract_purposes() {
         assert_eq!(stage.app.tracks.cursor(), target_row);
     };
 
-    // 1. General extract + subtitle enabled: Destination ('d'), Save ('s'), and Extract ('x')
-    //    on subtitle (t5), attachment (t9), and chapters (t7) open their respective Saving dialogs.
+    // General extract is baseline in protocol v2: Destination ('d'), Save ('s'), and Extract ('e')
+    // on subtitle (t5), attachment (t9), and chapters (t7) open their respective Saving dialogs.
     {
-        let (mut stage, mut host) = make_stage(true, true);
+        let (mut stage, mut host) = make_stage();
         let mut terminal = Terminal::new(TestBackend::new(100, 28)).expect("backend");
 
         assert!(stage.app.act(Action::EditDestination).is_none());
@@ -2283,37 +2257,5 @@ fn tui_fuzzer_deterministic_saving_and_extract_purposes() {
             panic!("Action::Extract while Extracting must emit Request::AbortExtract");
         }
         assert_eq!(stage.app.activity(), Activity::Idle);
-    }
-
-    // 2. Subtitle-only capability: subtitle (t5) opens Saving(Extract); attachment (t9) and
-    //    chapters (t7) refuse without entering Saving.
-    {
-        let (mut stage, mut host) = make_stage(false, true);
-        move_to_track_id("t5", &mut stage, &mut host);
-        assert!(stage.app.act(Action::Extract).is_none());
-        assert!(matches!(stage.app.mode(), Mode::Saving(s) if s.is_extract()));
-        stage.step_event(Event::Key(KeyEvent::from(KeyCode::Esc)), &mut host);
-
-        for denied in ["t7", "t9"] {
-            move_to_track_id(denied, &mut stage, &mut host);
-            assert!(stage.app.act(Action::Extract).is_none());
-            assert!(
-                matches!(stage.app.mode(), Mode::Browsing),
-                "{denied} should stay in Browsing without general extract capability"
-            );
-        }
-    }
-
-    // 3. Disabled capabilities: subtitle, chapters, and attachment all decline cleanly.
-    {
-        let (mut stage, mut host) = make_stage(false, false);
-        for denied in ["t5", "t7", "t9"] {
-            move_to_track_id(denied, &mut stage, &mut host);
-            assert!(stage.app.act(Action::Extract).is_none());
-            assert!(
-                matches!(stage.app.mode(), Mode::Browsing),
-                "{denied} should not open Saving when extraction capabilities are false"
-            );
-        }
     }
 }

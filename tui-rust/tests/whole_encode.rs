@@ -1488,7 +1488,7 @@ fn two_tone_differential_reencode_move_edit_and_reopen() {
         let r1 = harness
             .core
             .ask(mkvtui::wire::SetCopy {
-                track: other_id,
+                tracks: vec![other_id],
                 copy: false,
             })
             .expect("exclude sibling audio track");

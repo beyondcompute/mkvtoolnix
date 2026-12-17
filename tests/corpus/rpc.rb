@@ -252,8 +252,9 @@ puts "rpc: #{CORE}"
 
 scenario "hello announces a protocol version and capabilities" do |c|
   hello = c.result("core.hello")
-  expect(hello["protocol"].is_a?(Integer), "protocol must be an integer, got #{hello['protocol'].inspect}")
+  expect(hello["protocol"] == 2, "expected protocol v2, got #{hello['protocol'].inspect}")
   expect(hello["capabilities"].include?("merge"), "expected a merge capability, got #{hello['capabilities'].inspect}")
+  expect(!hello["capabilities"].include?("extractSubtitle"), "extractSubtitle should be retired in v2: #{hello['capabilities'].inspect}")
 end
 
 scenario "an unknown method is an error, not a crash" do |c|
@@ -472,13 +473,13 @@ scenario "setCopy reports the value applied, not the value asked for" do |c, tmp
   child  = state["tracks"].find { |t| t["appended"] }
   expect(parent && child, "fixture needs an appended track")
 
-  expect(c.result("merge.setCopy", "track" => parent["id"], "copy" => false)["applied"] == false,
+  expect(c.result("merge.setCopy", "tracks" => [ parent["id"] ], "copy" => false)["applied"] == [ false ],
          "excluding a parent should apply")
 
   # The parent is excluded, so the child cannot be included; the server must
   # say so rather than report success.
-  applied = c.result("merge.setCopy", "track" => child["id"], "copy" => true)["applied"]
-  expect(applied == false, "including a child of an excluded parent must report false, got #{applied.inspect}")
+  applied = c.result("merge.setCopy", "tracks" => [ child["id"] ], "copy" => true)["applied"]
+  expect(applied == [ false ], "including a child of an excluded parent must report [false], got #{applied.inspect}")
 end
 
 scenario "state carries enough detail to tell two tracks apart" do |c, tmp_dir|
@@ -1088,13 +1089,13 @@ scenario "the destination follows what is going into it" do |c, tmp_dir|
   track = state["tracks"].find { |t| t["type"] == "video" }
   expect(track, "the fixture has no video track")
 
-  c.result("merge.setCopy", "track" => track["id"], "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ track["id"] ], "copy" => false)
   after = c.result("merge.state")["global"]["destination"]
   expect(File.extname(after) == ".mka", "with the video dropped it should be .mka, got #{after}")
 
   # And back, because a rule that only goes one way is a rule that strands you
   # with the wrong suffix.
-  c.result("merge.setCopy", "track" => track["id"], "copy" => true)
+  c.result("merge.setCopy", "tracks" => [ track["id"] ], "copy" => true)
   back = c.result("merge.state")["global"]["destination"]
   expect(File.extname(back) == ".mkv", "with the video back it should be .mkv, got #{back}")
 
@@ -1104,7 +1105,7 @@ scenario "the destination follows what is going into it" do |c, tmp_dir|
   # do, switches the guard off and the next tick overwrites the choice.
   mine = File.join(tmp_dir, "I chose this.mkv")
   c.result("merge.set", "key" => "destination", "value" => mine)
-  c.result("merge.setCopy", "track" => track["id"], "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ track["id"] ], "copy" => false)
 
   expect(c.result("merge.state")["global"]["destination"] == mine,
          "a chosen destination was overwritten: #{c.result('merge.state')['global']['destination']}")
@@ -1116,7 +1117,7 @@ scenario "the destination follows what is going into it" do |c, tmp_dir|
   added = c.result("merge.addFiles", "paths" => [ video ])
   expect(added["global"]["destination"] == custom,
          "adding files overwrote custom destination when destinationAuto was empty: #{added['global']['destination'].inspect}")
-  c.result("merge.setCopy", "track" => added["tracks"].find { |t| t["type"] == "video" }["id"], "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ added["tracks"].find { |t| t["type"] == "video" }["id"] ], "copy" => false)
   expect(c.result("merge.state")["global"]["destination"] == custom,
          "setCopy overwrote custom destination")
 end
@@ -1182,7 +1183,7 @@ scenario "an attachment is a row, with the bytes it will add" do |c, tmp_dir|
   # And excluding it takes those bytes back out, which is what makes counting it
   # right rather than a coincidence. `copy` is the same flag `--attachments` is
   # built from, so the front-end changes nothing here that mkvmerge does not see.
-  c.result("merge.setCopy", "track" => attach["id"], "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ attach["id"] ], "copy" => false)
   without = mux.call()
 
   expect(without < with_attachment - 2_900_000,
@@ -1227,7 +1228,7 @@ scenario "attachment names survive editing, undo, project reload and muxing" do 
          "the batch lost the added attachment's rename or copy edit")
   expect(row.call(c.result("merge.undo")).values_at("name", "copy") == ["added.txt", true], "undo should restore both values")
   expect(row.call(c.result("merge.redo")).values_at("name", "copy") == [added_name, false], "redo should restore both edits")
-  c.result("merge.setCopy", "track" => added_id, "copy" => true)
+  c.result("merge.setCopy", "tracks" => [ added_id ], "copy" => true)
 
   ids = [embedded_id, added_id]
   reset = c.result("merge.setTrack", "tracks" => ids, "props" => {"name" => ""})
@@ -1268,7 +1269,7 @@ scenario "toggling copy on embedded attachments is recorded on undo and restored
   att_id = attachment["id"]
 
   # 1. Standalone merge.setCopy toggling copy false
-  c.result("merge.setCopy", "track" => att_id, "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ att_id ], "copy" => false)
   state = c.result("merge.state")
   att = state["tracks"].find { |t| t["id"] == att_id }
   expect(att["copy"] == false, "setCopy did not disable copy")
@@ -1939,11 +1940,11 @@ scenario "an edit can be taken back, and the ids survive it" do |c, tmp_dir|
 
   # An edit that changes nothing is not an edit.
   first = state["tracks"][0]["id"]
-  c.result("merge.setCopy", "track" => first, "copy" => true)
+  c.result("merge.setCopy", "tracks" => [ first ], "copy" => true)
   expect(c.result("merge.state")["undo"]["label"] == "opening a file",
          "setting a flag to what it already was costs no undo")
 
-  c.result("merge.setCopy", "track" => first, "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ first ], "copy" => false)
   state = c.result("merge.state")
   expect(state["undo"]["can"] == true, "and a real one does")
   expect(state["undo"]["label"] == "copy", "labelled by what it was, got #{state['undo']['label'].inspect}")
@@ -2092,7 +2093,7 @@ scenario "closing a file can be taken back, and it comes back as itself" do |c, 
   doomed = state["files"][1]["id"]
   its_track = state["tracks"].find { |t| t["file"] == doomed }
   expect(its_track, "the second file has no track")
-  c.result("merge.setCopy", "track" => its_track["id"], "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ its_track["id"] ], "copy" => false)
 
   c.result("merge.removeFiles", "files" => [ doomed ])
   closed = c.result("merge.state")
@@ -2102,7 +2103,7 @@ scenario "closing a file can be taken back, and it comes back as itself" do |c, 
   expect(closed["undo"]["label"] == "closing a file", "labelled by what it was, got #{closed['undo']['label'].inspect}")
 
   # While it waits there it is closed: nothing reaches it by the id it kept.
-  refused = c.call("merge.setCopy", "track" => its_track["id"], "copy" => true)
+  refused = c.call("merge.setCopy", "tracks" => [ its_track["id"] ], "copy" => true)
   expect(refused["error"], "a track of a closed file answered an edit")
   expect(refused["error"]["code"] == -32001, "expected UnknownObject, got #{refused['error']['code']}")
 
@@ -2117,7 +2118,7 @@ scenario "closing a file can be taken back, and it comes back as itself" do |c, 
   expect(restored["copy"] == false, "it came back with the flags identification gives, not the ones it had")
 
   # And it is reachable again, because it is open again.
-  c.result("merge.setCopy", "track" => its_track["id"], "copy" => true)
+  c.result("merge.setCopy", "tracks" => [ its_track["id"] ], "copy" => true)
   expect(c.result("merge.state")["tracks"].find { |t| t["id"] == its_track["id"] }["copy"], "the flag did not take")
 end
 
@@ -2353,7 +2354,7 @@ scenario "un-appending moves the file rather than reading it again" do |c, tmp_d
 
   # Unselected, and measured: two facts that live on the object and would not
   # survive it being read off the disk a second time.
-  c.result("merge.setCopy", "track" => its_track["id"], "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ its_track["id"] ], "copy" => false)
 
   # Named in `started`, and asserted rather than waited for: measuring walked only
   # the top-level files, so an appended one was never scanned and its sizes stayed
@@ -2509,7 +2510,7 @@ scenario "the files a session starts with are not undoable" do |c, tmp_dir|
   expect(state["global"]["destination"].to_s != "", "the destination was not derived")
 
   # And an edit after it is undoable, back to the starting point and no further.
-  c.result("merge.setCopy", "track" => state["tracks"].first["id"], "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ state["tracks"].first["id"] ], "copy" => false)
   expect(c.result("merge.state")["undo"]["can"], "an edit after the start should be undoable")
 
   c.result("merge.undo")
@@ -3101,7 +3102,7 @@ scenario "tags targeting several tracks survive when only a later target's tags 
   xml = File.read(editable["path"])
   expect(xml.include?("Shared tag") && xml.include?("All tracks tag"), "the second track's editor omitted a shared tag")
 
-  c.result("merge.setCopy", "track" => tag_rows[0]["id"], "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ tag_rows[0]["id"] ], "copy" => false)
   output = mux_and_extract_tags(c, File.join(tmp_dir, "filtered.mka"))
   [ "Shared tag", "All tracks tag" ].each do |value|
     expect(targets_for_tag_value(output, value) == [ uids[1] ], "#{value.inspect} should target only the second track:\n#{output}")
@@ -3153,7 +3154,7 @@ scenario "selected tags from appended files target the merged output track" do |
   state = c.result("merge.appendFiles", "target" => state["files"].first["id"], "paths" => parts.drop(1))
   excluded = state["files"].find { |file| File.basename(file["fileName"]) == "Excluded.mka" }
   row = state["tracks"].find { |track| track["file"] == excluded["id"] && track["type"] == "tags" }
-  c.result("merge.setCopy", "track" => row["id"], "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ row["id"] ], "copy" => false)
 
   path = File.join(tmp_dir, "joined.mka")
   xml = mux_and_extract_tags(c, path)
@@ -3335,7 +3336,7 @@ scenario "a tags row is written out as its own XML, not the whole file's" do |c,
   # Copy is the visible question: whether this metadata contributes. Parking an
   # edit keeps its path and values; selecting it again activates that same edit.
   # Restoring the embedded tags is a different, explicit operation below.
-  c.result("merge.setCopy", "track" => track["id"], "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ track["id"] ], "copy" => false)
   parked   = c.result("merge.state")
   reported = parked["tracks"].find { |candidate| candidate["id"] == track["id"] }
   owner    = parked["tracks"].find do |candidate|
@@ -3346,7 +3347,7 @@ scenario "a tags row is written out as its own XML, not the whole file's" do |c,
   expect(reported["metadataValues"].first["value"] == "Edited In Place", "parking lost the values")
   expect(owner["tags"].to_s.empty?, "a parked edit is still passed to mkvmerge")
 
-  c.result("merge.setCopy", "track" => track["id"], "copy" => true)
+  c.result("merge.setCopy", "tracks" => [ track["id"] ], "copy" => true)
   reselected = c.result("merge.state")
   reported   = reselected["tracks"].find { |candidate| candidate["id"] == track["id"] }
   owner      = reselected["tracks"].find do |candidate|
@@ -3460,13 +3461,13 @@ scenario "edited tags replace the file's own rather than joining them" do |c, tm
   expect(globals.size == 2, "the two files should expose two global-tags rows")
 
   c.result("merge.replaceMetadata", "track" => globals[0]["id"], "path" => writing["path"])
-  c.result("merge.setCopy", "track" => globals[1]["id"], "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ globals[1]["id"] ], "copy" => false)
   state = c.result("merge.state")
   first, second = globals.map { |row| state["tracks"].find { |candidate| candidate["id"] == row["id"] } }
   expect(first["overridden"], "the row actually edited lost its override")
   expect(!second.key?("overridden"), "an unrelated excluded row looks edited")
 
-  c.result("merge.setCopy", "track" => globals[1]["id"], "copy" => true)
+  c.result("merge.setCopy", "tracks" => [ globals[1]["id"] ], "copy" => true)
   first = c.result("merge.state")["tracks"].find { |candidate| candidate["id"] == globals[0]["id"] }
   expect(first["overridden"], "reselecting another row discarded the edit")
 
@@ -3507,7 +3508,7 @@ scenario "saving edited metadata keeps the project usable after scratch cleanup"
     c.result("merge.replaceMetadata", "track" => row["id"], "path" => edited.fetch(type))
     [type, row["id"]]
   end
-  c.result("merge.setCopy", "track" => rows.fetch("global-tags"), "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ rows.fetch("global-tags") ], "copy" => false)
   queued_output = File.join(tmp_dir, "queued.mka")
   c.result("merge.set", "key" => "destination", "value" => queued_output)
   before = c.result("merge.state")
@@ -3535,7 +3536,7 @@ scenario "saving edited metadata keeps the project usable after scratch cleanup"
     row = reopened["tracks"].find { |track| track["type"] == type }
     expect(row["overridden"] && File.file?(row["replacement"]), "the saved #{type} edit is unavailable")
     expect(row["copy"] == (type != "global-tags"), "the saved #{type} selection changed")
-    c.result("merge.setCopy", "track" => row["id"], "copy" => true) if type == "global-tags"
+    c.result("merge.setCopy", "tracks" => [ row["id"] ], "copy" => true) if type == "global-tags"
   end
 
   output = File.join(tmp_dir, "persisted.mka")
@@ -3909,10 +3910,11 @@ scenario "malformed parameters and empty paths reach neither the session nor the
     [ "merge.addFiles",    { "paths" => [] },                                             nil ],
     [ "merge.save",        { "path" => saved, "persistMetadata" => "true" },              "persistMetadata" ],
     [ "merge.setTrack",    { "tracks" => [ track ], "props" => [ "name", "new" ] },       "props" ],
-    [ "merge.setCopy",     { "track" => track },                                          nil ],
-    [ "merge.setCopy",     { "track" => track, "copy" => "true" },                        nil ],
-    [ "merge.setCopy",     { "copy" => false },                                           nil ],
-    [ "merge.setCopy",     { "track" => track, "tracks" => [ track ], "copy" => false },  "track" ],
+    [ "merge.setCopy",     { "track" => track, "copy" => false },                          nil ],
+    [ "merge.setCopy",     { "tracks" => [], "copy" => false },                            "tracks" ],
+    [ "merge.setCopy",     { "tracks" => [ track ] },                                      nil ],
+    [ "merge.setCopy",     { "tracks" => [ track ], "copy" => "true" },                    nil ],
+    [ "merge.setCopy",     { "copy" => false },                                            nil ],
     [ "merge.moveTracks",  { "tracks" => [ track ] },                                     nil ],
     [ "merge.moveTracks",  { "tracks" => [ track ], "direction" => "Up" },                nil ],
     [ "merge.moveFiles",   { "files" => [ file ] },                                       nil ],
@@ -3962,7 +3964,7 @@ scenario "operations naming an unknown object are refused" do |c, tmp_dir|
   known = state["tracks"].first["id"]
 
   [ [ "merge.removeFiles", { "files" => [ "f999" ] } ],
-    [ "merge.setCopy",     { "track" => "t999", "copy" => true } ],
+    [ "merge.setCopy",     { "tracks" => [ "t999" ], "copy" => true } ],
     [ "merge.moveFiles",   { "files" => [ "f999" ], "direction" => "up" } ],
     [ "merge.canDrop",     { "tracks" => [ known ], "target" => "t999" } ],
     [ "merge.canDrop",     { "tracks" => [ "t999" ], "target" => "root" } ] ].each do |method, params|
@@ -4519,7 +4521,7 @@ scenario "undo followed by a non-structural edit does not recycle freed file ids
     expect(!seen_ids.key?(new_file["id"]), "recycled freed file id #{new_file['id']} on iteration #{i}")
     seen_ids[new_file["id"]] = true
     c.result("merge.undo")
-    c.result("merge.setCopy", "track" => a_track, "copy" => i.even?)
+    c.result("merge.setCopy", "tracks" => [ a_track ], "copy" => i.even?)
   end
 end
 
@@ -4859,7 +4861,7 @@ scenario "pure in-memory edits reuse cached file extents until merge.state refre
   # Grow the file on disk while keeping it a valid size, then perform a pure
   # in-memory edit (setCopy): cached extent should avoid re-statting on edit.
   File.open(path, "ab") { |f| f.write("\x00" * 16) }
-  edited = c.result("merge.setCopy", "track" => track, "copy" => false)
+  edited = c.result("merge.setCopy", "tracks" => [ track ], "copy" => false)
   expect(edited.dig("state", "files", 0, "stale") == false,
          "pure in-memory edit unexpectedly refreshed file extent from disk: #{edited.dig('state', 'files', 0).inspect}")
 
@@ -4955,7 +4957,7 @@ scenario "muxed audio extracts back byte-identical through mkvextract with title
   expect(sub_track, "expected subtitle track in #{state.inspect}")
 
   c.result("merge.set", "key" => "title", "value" => "Frontend Smoke Test")
-  c.result("merge.setCopy", "track" => sub_track.fetch("id"), "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ sub_track.fetch("id") ], "copy" => false)
   c.result("merge.set", "key" => "destination", "value" => out_path)
 
   valid = c.result("merge.validate")
@@ -5042,7 +5044,9 @@ scenario "documented reply keys match what the core returns" do |c, tmp_dir|
   tags  = state["tracks"].find { |t| t["type"] == "global-tags" }
   att   = state["tracks"].find { |t| t["type"] == "attachment" }
 
-  has_keys.call("merge.setCopy", c.result("merge.setCopy", "track" => audio["id"], "copy" => false), %w[applied state])
+  set_copy_reply = c.result("merge.setCopy", "tracks" => [ audio["id"] ], "copy" => false)
+  has_keys.call("merge.setCopy", set_copy_reply, %w[applied state])
+  expect(set_copy_reply["applied"] == [ false ], "expected array applied reply, got #{set_copy_reply['applied'].inspect}")
   has_keys.call("merge.setTrack", c.result("merge.setTrack", "tracks" => [ audio["id"] ], "props" => { "language" => "eng" }), %w[applied skipped state])
   has_keys.call("merge.editTracks", c.result("merge.editTracks", "edits" => [{ "kind" => "copy", "track" => audio["id"], "copy" => true }]), %w[applied skipped state])
   has_keys.call("merge.set", c.result("merge.set", "key" => "title", "value" => "Replies"), %w[key value state])
@@ -5374,7 +5378,7 @@ scenario "overwriting saved project in process 1 preserves open chapter edit in 
   end
 end
 
-scenario "merge.extractSubtitle extracts SRT and ASS tracks from Matroska and merge.addFiles supports select: false" do |c, tmp_dir|
+scenario "merge.extract extracts SRT and ASS tracks from Matroska and merge.addFiles supports select: false" do |c, tmp_dir|
   srt_in = File.join(tmp_dir, "dialogue.srt")
   File.write(srt_in, "1\n00:00:01,000 --> 00:00:02,500\nHello world\n\n")
   ass_in = File.join(tmp_dir, "styled.ass")
@@ -5406,7 +5410,7 @@ scenario "merge.extractSubtitle extracts SRT and ASS tracks from Matroska and me
   expect(ass_track["extractableExtension"] == "ass", "expected ass extractableExtension, got #{ass_track.inspect}")
 
   out_srt = File.join(tmp_dir, "WithSubs.en.srt")
-  started = c.result("merge.extractSubtitle", "track" => srt_track["id"], "path" => out_srt)
+  started = c.result("merge.extract", "track" => srt_track["id"], "path" => out_srt)
   expect(started["started"] == true, "expected started: true, got #{started.inspect}")
   finished = c.wait_for_notification("merge.extractFinished")["params"]
   expect(finished["status"] == "ok", "expected ok SRT extraction, got #{finished.inspect}")
@@ -5418,7 +5422,7 @@ scenario "merge.extractSubtitle extracts SRT and ASS tracks from Matroska and me
   expect(!progress.empty?, "expected merge.extractProgress notifications")
 
   out_ass = File.join(tmp_dir, "WithSubs.ja.ass")
-  c.result("merge.extractSubtitle", "track" => ass_track["id"], "path" => out_ass)
+  c.result("merge.extract", "track" => ass_track["id"], "path" => out_ass)
   finished_ass = c.wait_for_notification("merge.extractFinished")["params"]
   expect(finished_ass["status"] == "ok", "expected ok ASS extraction, got #{finished_ass.inspect}")
   expect(File.read(out_ass).include?("Line from ASS"), "extracted ASS missing dialogue")
@@ -5432,7 +5436,7 @@ scenario "merge.extractSubtitle extracts SRT and ASS tracks from Matroska and me
   expect(undone["files"].length == 1, "expected undo to remove added subtitle file in one step")
 end
 
-scenario "merge.extractSubtitle enforces overwrite, source protection, validation, and idle abort" do |c, tmp_dir|
+scenario "merge.extract enforces subtitle overwrite, source protection, validation, and idle abort" do |c, tmp_dir|
   srt_in = File.join(tmp_dir, "sub.srt")
   File.write(srt_in, "1\n00:00:00,500 --> 00:00:01,500\nOriginal\n\n")
   src_mkv = bare_mkv(tmp_dir, "Guard.mkv", 1, ["--language", "0:eng", srt_in])
@@ -5447,16 +5451,16 @@ scenario "merge.extractSubtitle enforces overwrite, source protection, validatio
   expect(mkv_sub["extractableExtension"] == "srt", "mkv subtitle must report extractableExtension=srt: #{mkv_sub.inspect}")
   expect(!standalone_sub.key?("extractableExtension"), "standalone subtitle must omit extractableExtension: #{standalone_sub.inspect}")
 
-  bad_id = c.call("merge.extractSubtitle", "track" => "track-999999", "path" => File.join(tmp_dir, "x.srt"))
+  bad_id = c.call("merge.extract", "track" => "track-999999", "path" => File.join(tmp_dir, "x.srt"))
   expect(bad_id.dig("error", "code") == -32001, "expected UnknownObject for missing track: #{bad_id.inspect}")
 
-  bad_type = c.call("merge.extractSubtitle", "track" => audio["id"], "path" => File.join(tmp_dir, "x.srt"))
+  bad_type = c.call("merge.extract", "track" => audio["id"], "path" => File.join(tmp_dir, "x.srt"))
   expect(bad_type["error"], "expected error for audio track extraction")
 
-  bad_standalone = c.call("merge.extractSubtitle", "track" => standalone_sub["id"], "path" => File.join(tmp_dir, "x.srt"))
+  bad_standalone = c.call("merge.extract", "track" => standalone_sub["id"], "path" => File.join(tmp_dir, "x.srt"))
   expect(bad_standalone["error"], "expected error for standalone SRT track extraction")
 
-  bad_source = c.call("merge.extractSubtitle", "track" => mkv_sub["id"], "path" => srt_in, "overwrite" => true)
+  bad_source = c.call("merge.extract", "track" => mkv_sub["id"], "path" => srt_in, "overwrite" => true)
   expect(bad_source["error"], "expected source protection even with overwrite: true")
   expect(File.read(srt_in).include?("Original"), "source file must remain untouched")
 
@@ -5470,22 +5474,22 @@ scenario "merge.extractSubtitle enforces overwrite, source protection, validatio
   mkv_sub = appended_state["tracks"].find { |t| t["type"] == "subtitles" && t["appended"] == false }
   expect(appended_sub && mkv_sub, "expected regular and appended subtitle rows")
   expect(!appended_sub.key?("extractableExtension"), "appended subtitle must omit extractableExtension: #{appended_sub.inspect}")
-  bad_appended = c.call("merge.extractSubtitle", "track" => appended_sub["id"], "path" => File.join(tmp_dir, "app.srt"))
+  bad_appended = c.call("merge.extract", "track" => appended_sub["id"], "path" => File.join(tmp_dir, "app.srt"))
   expect(bad_appended["error"], "expected error for appended subtitle track")
 
   existing = File.join(tmp_dir, "existing.srt")
   File.write(existing, "sentinel\n")
-  refused_overwrite = c.call("merge.extractSubtitle", "track" => mkv_sub["id"], "path" => existing)
+  refused_overwrite = c.call("merge.extract", "track" => mkv_sub["id"], "path" => existing)
   expect(refused_overwrite["error"], "expected error when destination exists and overwrite is false")
   expect(File.read(existing) == "sentinel\n", "existing destination modified on refused overwrite")
 
-  c.result("merge.extractSubtitle", "track" => mkv_sub["id"], "path" => existing, "overwrite" => true)
+  c.result("merge.extract", "track" => mkv_sub["id"], "path" => existing, "overwrite" => true)
   finished = c.wait_for_notification("merge.extractFinished")["params"]
   expect(finished["status"] == "ok", "expected overwrite extraction ok, got #{finished.inspect}")
   expect(File.read(existing).include?("Original"), "expected overwritten SRT content")
 end
 
-scenario "merge.extractSubtitle extracts Timed Text from MP4 via mkvmerge bridge" do |c, tmp_dir|
+scenario "merge.extract extracts Timed Text from MP4 via mkvmerge bridge" do |c, tmp_dir|
   ffmpeg = `which ffmpeg`.strip
   raise SkipScenario, "ffmpeg not found on PATH" if ffmpeg.empty?
 
@@ -5504,7 +5508,7 @@ scenario "merge.extractSubtitle extracts Timed Text from MP4 via mkvmerge bridge
   expect(sub["extractableExtension"] == "srt", "MP4 Timed Text must report extractableExtension=srt: #{sub.inspect}")
 
   out_srt = File.join(tmp_dir, "Bridge.srt")
-  c.result("merge.extractSubtitle", "track" => sub["id"], "path" => out_srt)
+  c.result("merge.extract", "track" => sub["id"], "path" => out_srt)
   finished = c.wait_for_notification("merge.extractFinished")["params"]
   expect(finished["status"] == "ok", "expected MP4 subtitle extraction ok, got #{finished.inspect}")
   expect(File.read(out_srt).include?("Bridge OK"), "extracted MP4 SRT missing dialogue: #{File.read(out_srt).inspect}")
@@ -5570,7 +5574,7 @@ scenario "installEncodedTrack preserves unchecked and overridden track tags and 
   state = c.result("merge.new", "paths" => [ src_mka ])
   orig_audio = state["tracks"].find { |t| t["type"] == "audio" }.fetch("id")
   orig_tags = state["tracks"].find { |t| t["type"] == "tags" }.fetch("id")
-  c.result("merge.setCopy", "track" => orig_tags, "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ orig_tags ], "copy" => false)
 
   installed = c.result("merge.installEncodedTrack", "track" => orig_audio, "path" => repl_mka)
   repl_audio = installed["track"]
@@ -5799,7 +5803,7 @@ scenario "installEncodedTrack scales float stretch ratios, parks origTags, and a
          "original track's embedded tags row remained copy: true after replacement")
 end
 
-scenario "merge.extractSubtitle handles legacy S_ASS codec id" do |c, tmp_dir|
+scenario "merge.extract handles legacy S_ASS codec id" do |c, tmp_dir|
   ass_file = File.join(tmp_dir, "in.ass")
   File.write(ass_file, "[Script Info]\nScriptType: v4.00+\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Legacy ASS\n")
   ass_mkv = File.join(tmp_dir, "legacy_ass.mkv")
@@ -5821,7 +5825,7 @@ scenario "merge.extractSubtitle handles legacy S_ASS codec id" do |c, tmp_dir|
   expect(sub && sub["extractableExtension"] == "ass", "expected S_ASS extractableExtension 'ass', got #{sub.inspect}")
 
   out_ass = File.join(tmp_dir, "out.ass")
-  c.result("merge.extractSubtitle", "track" => sub["id"], "path" => out_ass)
+  c.result("merge.extract", "track" => sub["id"], "path" => out_ass)
   finished = c.wait_for_notification("merge.extractFinished")["params"]
   expect(finished["status"] == "ok", "ASS subtitle extraction failed: #{finished.inspect}")
   expect(File.read(out_ass).include?("Legacy ASS"), "extracted ASS missing dialogue")
@@ -5880,7 +5884,7 @@ scenario "additional-options -w/--webm, WebM attachment/coverArt/run guards, mis
 
   # Re-enabling an attachment in WebM mode via setCopy or editTracks is atomically refused.
   [ emb_att["id"], ext_att["id"] ].each do |att_id|
-    err = c.call("merge.setCopy", "track" => att_id, "copy" => true)["error"]
+    err = c.call("merge.setCopy", "tracks" => [ att_id ], "copy" => true)["error"]
     expect(err && err["code"] == -32602 && err["message"].include?("WebM does not support attachments"),
            "expected setCopy(true) refusal on #{att_id} in WebM mode, got #{err.inspect}")
   end
@@ -5898,12 +5902,12 @@ scenario "additional-options -w/--webm, WebM attachment/coverArt/run guards, mis
   c.result("merge.set", "key" => "additional-options", "value" => "")
   c.result("merge.set", "key" => "destination", "value" => File.join(tmp_dir, "by_ext.webm"))
   expect(c.call("merge.coverArt")["error"]["code"] == -32602, "expected .webm destination to refuse coverArt")
-  expect(c.call("merge.setCopy", "track" => ext_att["id"], "copy" => true)["error"]["code"] == -32602,
+  expect(c.call("merge.setCopy", "tracks" => [ ext_att["id"] ], "copy" => true)["error"]["code"] == -32602,
          "expected .webm destination to refuse setCopy(true) on attachment")
 
   # 3. Missing external attachment omits `bytes` instead of reporting 0.
   c.result("merge.set", "key" => "destination", "value" => File.join(tmp_dir, "plain.mkv"))
-  c.result("merge.setCopy", "track" => ext_att["id"], "copy" => true)
+  c.result("merge.setCopy", "tracks" => [ ext_att["id"] ], "copy" => true)
   proj = File.join(tmp_dir, "missing_att.mtxcfg")
   c.result("merge.save", "path" => proj)
   File.delete(ext_png)
@@ -5999,7 +6003,7 @@ scenario "global.discardsFootage and tracks[].extractableExtension cover split/s
   expect(exts == ["ssa", "vtt"], "expected ['ssa', 'vtt'], got #{exts.inspect}")
 end
 
-scenario "merge.extractSubtitle matches full-mux MP4 timestamps with edit lists" do |c, tmp_dir|
+scenario "merge.extract matches full-mux MP4 timestamps with edit lists" do |c, tmp_dir|
   ffmpeg = `which ffmpeg`.strip
   raise SkipScenario, "ffmpeg not found on PATH" if ffmpeg.empty?
 
@@ -6026,7 +6030,7 @@ scenario "merge.extractSubtitle matches full-mux MP4 timestamps with edit lists"
   expect(sub && sub["extractableExtension"] == "srt", "expected extractable MP4 subtitle track: #{sub.inspect}")
 
   bridge_srt = File.join(tmp_dir, "bridge.srt")
-  c.result("merge.extractSubtitle", "track" => sub["id"], "path" => bridge_srt)
+  c.result("merge.extract", "track" => sub["id"], "path" => bridge_srt)
   finished = c.wait_for_notification("merge.extractFinished")["params"]
   expect(finished["status"] == "ok", "expected MP4 subtitle extraction ok, got #{finished.inspect}")
 
@@ -6209,7 +6213,7 @@ scenario "track-level --webm and unchecked track --split/--stop-after-video-ends
 
   if src_for_webm == opus_mkv
     t_wav2 = opened_w["tracks"].find { |t| t["file"] == opened_w["files"][1]["id"] }.fetch("id")
-    c.result("merge.setCopy", "track" => t_wav2, "copy" => false)
+    c.result("merge.setCopy", "tracks" => [ t_wav2 ], "copy" => false)
     c.result("merge.run", "overwrite" => true)
     res_w = c.wait_for_notification("merge.finished")["params"]
     expect(res_w["status"] == "ok", "Opus track --webm mux failed: #{res_w.inspect}")
@@ -6217,7 +6221,7 @@ scenario "track-level --webm and unchecked track --split/--stop-after-video-ends
            "expected WebM EBML DocType in #{fixed_mkv} when track --webm is active")
   end
 
-  unchecked_w = c.result("merge.setCopy", "track" => t_webm, "copy" => false)["state"]
+  unchecked_w = c.result("merge.setCopy", "tracks" => [ t_webm ], "copy" => false)["state"]
   expect(unchecked_w["global"]["effectiveWebm"] == false,
          "unchecking track with --webm must clear effectiveWebm: #{unchecked_w['global'].inspect}")
 
@@ -6241,7 +6245,7 @@ scenario "track-level --webm and unchecked track --split/--stop-after-video-ends
          "expected enabled track --split to enable split flags and detect out-001.mks: #{opened_s['global'].inspect}")
 
   s0_id = opened_s["tracks"].first.fetch("id")
-  after_uncheck = c.result("merge.setCopy", "track" => s0_id, "copy" => false)["state"]
+  after_uncheck = c.result("merge.setCopy", "tracks" => [ s0_id ], "copy" => false)["state"]
   opts_after = c.result("merge.buildOptions")["options"]
   expect(!opts_after.include?("--split") && !opts_after.include?("--stop-after-video-ends"),
          "unchecked track options leaked into buildOptions: #{opts_after.inspect}")
@@ -6251,7 +6255,7 @@ scenario "track-level --webm and unchecked track --split/--stop-after-video-ends
          "unchecking track must clear splitting/discardsFootage/destinationExists: #{after_uncheck['global'].inspect}")
 
   # Appended track whose parent is unchecked must also not trigger splitting/discardsFootage.
-  c.result("merge.setCopy", "track" => s0_id, "copy" => true)
+  c.result("merge.setCopy", "tracks" => [ s0_id ], "copy" => true)
   c.result("merge.set", "key" => "destination", "value" => split_dest)
   # Move option onto the second file appended to the first.
   f_app_parent = c.result("merge.new", "paths" => [ srt1 ])["files"].first.fetch("id")
@@ -6266,7 +6270,7 @@ scenario "track-level --webm and unchecked track --split/--stop-after-video-ends
   expect(opened_a["global"]["splitting"] == true && opened_a["global"]["discardsFootage"] == true,
          "appended enabled track should enable splitting: #{opened_a['global'].inspect}")
   parent_t = opened_a["tracks"].find { |t| !t["appended"] }.fetch("id")
-  parent_off = c.result("merge.setCopy", "track" => parent_t, "copy" => false)["state"]
+  parent_off = c.result("merge.setCopy", "tracks" => [ parent_t ], "copy" => false)["state"]
   expect(parent_off["global"]["splitting"] == false &&
          parent_off["global"]["discardsFootage"] == false &&
          parent_off["global"]["destinationExists"] == false,
@@ -6402,10 +6406,10 @@ scenario "active .mtxcfg and hard-link aliases are protected from mux and subtit
            "active project file #{proj} was corrupted by mux!")
   end
 
-  # 2. merge.extractSubtitle overwrite: true cannot overwrite active .mtxcfg or its hard-link alias.
+  # 2. merge.extract overwrite: true cannot overwrite active .mtxcfg or its hard-link alias.
   sub = reopened["tracks"].find { |t| t["type"] == "subtitles" }.fetch("id")
   [ proj, alias_proj ].each do |target|
-    err = c.call("merge.extractSubtitle", "track" => sub, "path" => target, "overwrite" => true)["error"]
+    err = c.call("merge.extract", "track" => sub, "path" => target, "overwrite" => true)["error"]
     expect(err && err["code"] == -32602 && err["message"].include?("source"),
            "expected subtitle extraction to refuse #{target}, got #{err.inspect}")
     expect(JSON.parse(File.read(proj)).key?("global"), "active project file corrupted after subtitle refusal")
@@ -6516,7 +6520,7 @@ scenario "custom timestamps file is exposed in state and refused upfront by merg
          "project mutated after custom timestamps refusal: #{after.inspect}")
 end
 
-scenario "incomplete downloads refuse installEncodedTrack and extractSubtitle while stale complete sources remain allowed" do |c, tmp_dir|
+scenario "incomplete downloads refuse installEncodedTrack and merge.extract while stale complete sources remain allowed" do |c, tmp_dir|
   wav = write_wav(File.join(tmp_dir, "pcm.wav"), 9 * 8_000 * 2, channels: 1, rate: 8_000)
   srt_lines = (0...9).map do |sec|
     format("%d\n00:00:%02d,000 --> 00:00:%02d,800\nCue %d\n\n", sec + 1, sec, sec, sec + 1)
@@ -6550,10 +6554,10 @@ scenario "incomplete downloads refuse installEncodedTrack and extractSubtitle wh
   expect(after_enc["files"].size == 1 && after_enc["tracks"].find { |t| t["id"] == audio_id }["copy"] == true,
          "refused installEncodedTrack mutated state: #{after_enc.inspect}")
 
-  ext_err = c.call("merge.extractSubtitle", "track" => sub_id, "path" => existing_srt, "overwrite" => true)["error"]
+  ext_err = c.call("merge.extract", "track" => sub_id, "path" => existing_srt, "overwrite" => true)["error"]
   expect(ext_err && ext_err["code"] == -32602 && ext_err["message"].include?("Wait for the download"),
-         "expected incomplete refusal from extractSubtitle: #{ext_err.inspect}")
-  expect(File.binread(existing_srt) == complete_srt.b, "refused extractSubtitle overwrote existing SRT!")
+         "expected incomplete refusal from merge.extract: #{ext_err.inspect}")
+  expect(File.binread(existing_srt) == complete_srt.b, "refused merge.extract overwrote existing SRT!")
 
   # Finish the download by appending the missing tail bytes, making it complete and stale relative to open.
   File.open(short_mkv, "ab") { |io| io.write(full_bytes.byteslice(cut, full_bytes.bytesize - cut)) }
@@ -6564,9 +6568,9 @@ scenario "incomplete downloads refuse installEncodedTrack and extractSubtitle wh
   expect(file_state["completeness"] == "complete" && file_state["stale"] == true,
          "expected completed+stale file after append: #{file_state.inspect}")
 
-  c.result("merge.extractSubtitle", "track" => sub_id, "path" => existing_srt, "overwrite" => true)
+  c.result("merge.extract", "track" => sub_id, "path" => existing_srt, "overwrite" => true)
   ext_fin = c.wait_for_notification("merge.extractFinished")["params"]
-  expect(ext_fin["status"] == "ok", "expected completed extractSubtitle to succeed: #{ext_fin.inspect}")
+  expect(ext_fin["status"] == "ok", "expected completed merge.extract to succeed: #{ext_fin.inspect}")
   expect(File.read(existing_srt).include?("Cue 9"), "expected all 9 cues after completion")
 
   installed = c.result("merge.installEncodedTrack", "track" => audio_id, "path" => repl_mka)["state"]
@@ -6977,7 +6981,7 @@ scenario "automatic destination follows the top file across batch add, increment
 
   vid_track = after_remove["tracks"].find { |t| t["type"] == "video" }
   expect(vid_track, "expected video track")
-  c.result("merge.setCopy", "track" => vid_track["id"], "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ vid_track["id"] ], "copy" => false)
   expect(c.result("merge.state")["global"]["destination"] == custom,
          "setCopy overwrote manual destination")
 end
@@ -7173,7 +7177,7 @@ scenario "external chapter XML resolves embedded conflicts, verifies muxed count
   expect(extracted1.force_encoding("UTF-8").include?("Ouvertüre"), "expected Ouvertüre title preserved:\n#{extracted1}")
 
   # 2. Toggle embedded back ON -> mux extracts 2 editions / 16 atoms.
-  c.result("merge.setCopy", "track" => emb["id"], "copy" => true)
+  c.result("merge.setCopy", "tracks" => [ emb["id"] ], "copy" => true)
   out2 = File.join(tmp_dir, "both.mkv")
   c.result("merge.set", "key" => "destination", "value" => out2)
   c.result("merge.run")
@@ -7186,7 +7190,7 @@ scenario "external chapter XML resolves embedded conflicts, verifies muxed count
          "expected 2 editions / 16 atoms when embedded re-enabled")
 
   # 3. Adding second source onto active standalone chapters keeps its embedded chapters selected + notice.
-  c.result("merge.setCopy", "track" => emb["id"], "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ emb["id"] ], "copy" => false)
   added_src2 = c.result("merge.addFiles", "paths" => [ src2_mkv ])
   src2_id = added_src2["files"].last["id"]
   emb2 = added_src2["tracks"].find { |t| t["file"] == src2_id && t["type"] == "chapters" }
@@ -7213,11 +7217,11 @@ scenario "external chapter XML resolves embedded conflicts, verifies muxed count
   # Guards while standalone chapters active:
   expect(c.call("merge.replaceMetadata", "track" => emb_fresh["id"], "path" => parked_path)["error"]["code"] == -32602,
          "expected non-empty replaceMetadata on parked embedded row to fail")
-  expect(c.call("merge.setCopy", "track" => emb_fresh["id"], "copy" => true)["error"]["code"] == -32602,
+  expect(c.call("merge.setCopy", "tracks" => [ emb_fresh["id"] ], "copy" => true)["error"]["code"] == -32602,
          "expected setCopy(true) on parked embedded row to fail")
   expect(c.call("merge.editTracks", "edits" => [ { "track" => emb_fresh["id"], "copy" => true } ])["error"]["code"] == -32602,
          "expected editTracks copy=true on parked embedded row to fail")
-  expect(c.call("merge.setCopy", "track" => "chapters", "copy" => false)["error"]["code"] == -32602,
+  expect(c.call("merge.setCopy", "tracks" => [ "chapters" ], "copy" => false)["error"]["code"] == -32602,
          "expected setCopy(false) on standalone chapters to fail")
   expect(c.call("merge.editTracks", "edits" => [ { "track" => "chapters", "copy" => false } ])["error"]["code"] == -32602,
          "expected editTracks on standalone chapters to fail")
@@ -7225,7 +7229,7 @@ scenario "external chapter XML resolves embedded conflicts, verifies muxed count
   # Remove standalone chapters via empty replaceMetadata, reactivate parked row cleanly.
   removed_chap = c.result("merge.replaceMetadata", "track" => "chapters", "path" => "")
   expect(removed_chap["tracks"].none? { |t| t["id"] == "chapters" }, "expected standalone chapters removed")
-  reactivated = c.result("merge.setCopy", "track" => emb_fresh["id"], "copy" => true)["state"]
+  reactivated = c.result("merge.setCopy", "tracks" => [ emb_fresh["id"] ], "copy" => true)["state"]
   emb_back = reactivated["tracks"].find { |t| t["id"] == emb_fresh["id"] }
   expect(emb_back && emb_back["overridden"] && emb_back["copy"] == true && reactivated["tracks"].none? { |t| t["id"] == "chapters" },
          "expected parked edit reactivated under its original row: #{reactivated.inspect}")
@@ -7492,7 +7496,7 @@ scenario "merge.extract extracts embedded attachments, raw binaries, chapters XM
     end
   end
 
-  # 5. Refusals: audio stream, external attachment, small-cover-*, standalone chapters, source overwrite, extractSubtitle on non-subtitle.
+  # 5. Refusals: audio stream, external attachment, small-cover-*, standalone chapters, source overwrite, retired merge.extractSubtitle (-32601).
   c.result("merge.new", "paths" => [ src_mkv, ex2 ])
   ext_att = File.join(tmp_dir, "ext.txt")
   File.write(ext_att, "ext")
@@ -7517,10 +7521,8 @@ scenario "merge.extract extracts embedded attachments, raw binaries, chapters XM
   emb_att  = cur["tracks"].find { |t| t["type"] == "attachment" && t["file"] }
   expect(c.call("merge.extract", "track" => emb_chap["id"], "path" => src_mkv, "overwrite" => true)["error"]["code"] == -32602,
          "expected source file overwrite protection")
-  expect(c.call("merge.extractSubtitle", "track" => emb_chap["id"], "path" => File.join(tmp_dir, "ch_sub.xml"))["error"]["code"] == -32602,
-         "merge.extractSubtitle must remain subtitle-only")
-  expect(c.call("merge.extractSubtitle", "track" => emb_att["id"], "path" => File.join(tmp_dir, "att_sub.bin"))["error"]["code"] == -32602,
-         "merge.extractSubtitle must reject attachments")
+  expect(c.call("merge.extractSubtitle", "track" => emb_chap["id"], "path" => File.join(tmp_dir, "ch_sub.xml"))["error"]["code"] == -32601,
+         "retired merge.extractSubtitle must return MethodNotFound (-32601)")
 end
 
 scenario "merge.extract preserves existing outputs and leaves no new file on truncated writes under RLIMIT_FSIZE" do |c, tmp_dir|
@@ -7910,7 +7912,7 @@ scenario "re-enabling embedded chapters warns when imported XML shares EditionUI
                        .sub("00:00:00.000000000", "00:00:00.500000000")
   File.write(extracted_xml, edited_content)
 
-  c.result("merge.setCopy", "track" => emb["id"], "copy" => true)
+  c.result("merge.setCopy", "tracks" => [ emb["id"] ], "copy" => true)
   out_same = File.join(tmp_dir, "merged_same_uid.mkv")
   c.result("merge.set", "key" => "destination", "value" => out_same)
   c.notifications.clear
@@ -8230,7 +8232,7 @@ scenario "Matroska track-binding verification refuses swapped tracks across veri
   expect(audios.size == 2, "expected 2 audio tracks in #{src_mkv}")
   t0 = audios[0]
   t1 = audios[1]
-  c.result("merge.setCopy", "track" => t1["id"], "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ t1["id"] ], "copy" => false)
   expect(c.result("merge.verifyTrack", "track" => t0["id"])["ok"] == true,
          "expected matching track binding before swap")
 
@@ -8485,7 +8487,7 @@ scenario "jobs.add resolves symlink parent traversals and spaced paths cleanly a
   assert_dominant_tone_wav(File.binread(extracted0), 440.0, 880.0, "queued symlink 440 Hz mux")
 end
 
-scenario "differential output content covers equal-length duplicate attachments, extract/extractSubtitle parity, extract-original vs mux-edited chapters, and refused install state preservation" do |c, tmp_dir|
+scenario "differential output content covers equal-length duplicate attachments, subtitle extract parity, extract-original vs mux-edited chapters, and refused install state preservation" do |c, tmp_dir|
   att_a = File.join(tmp_dir, "dir_one", "dup.bin")
   att_b = File.join(tmp_dir, "dir_two", "dup.bin")
   FileUtils.mkdir_p([File.dirname(att_a), File.dirname(att_b)])
@@ -8534,23 +8536,18 @@ scenario "differential output content covers equal-length duplicate attachments,
            "duplicate-named attachment #{row['id']} bytes wrong: #{fin.inspect}")
   end
 
-  # Extract vs legacy extractSubtitle produce identical cues & timestamps including final cue.
+  # merge.extract produces identical cues & timestamps including final cue.
   sub = state["tracks"].find { |t| t["type"] == "subtitles" }
   out_new = File.join(tmp_dir, "sub_new.srt")
-  out_old = File.join(tmp_dir, "sub_old.srt")
   c.result("merge.extract", "track" => sub["id"], "path" => out_new)
   expect(c.wait_for_notification("merge.extractFinished")["params"]["status"] == "ok", "merge.extract sub failed")
-  c.result("merge.extractSubtitle", "track" => sub["id"], "path" => out_old)
-  expect(c.wait_for_notification("merge.extractFinished")["params"]["status"] == "ok", "merge.extractSubtitle failed")
   sub_expected_path = File.join(tmp_dir, "sub_expected.srt")
   expect(system(MKVEXTRACT, "-q", bundle_mkv, "tracks", "1:#{sub_expected_path}"), "mkvextract baseline sub failed")
   sub_expected_text = File.read(sub_expected_path).gsub("\r\n", "\n").strip
   sub_new_text = File.read(out_new).gsub("\r\n", "\n").strip
-  sub_old_text = File.read(out_old).gsub("\r\n", "\n").strip
-  expect(sub_new_text == sub_old_text &&
-         sub_new_text == sub_expected_text &&
+  expect(sub_new_text == sub_expected_text &&
          sub_new_text.include?("Final cue preserved"),
-         "subtitle parity / final cue check failed:\nnew=#{sub_new_text.inspect}\nold=#{sub_old_text.inspect}\nexp=#{sub_expected_text.inspect}")
+         "subtitle parity / final cue check failed:\nnew=#{sub_new_text.inspect}\nexp=#{sub_expected_text.inspect}")
 
   # Extract original vs mux edited chapters.
   chap_row = state["tracks"].find { |t| t["type"] == "chapters" }
@@ -8672,7 +8669,7 @@ scenario "in-flight Matroska track swap refuses finalize and leaves destination 
   state  = c.result("merge.new", "paths" => [ orig_mkv ])
   audios = state["tracks"].select { |t| t["type"] == "audio" }
   expect(audios.size == 2, "expected 2 audio tracks in orig.mkv")
-  c.result("merge.setCopy", "track" => audios[1]["id"], "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ audios[1]["id"] ], "copy" => false)
 
   bad_out = File.join(tmp_dir, "inflight_swap.mka")
   c.result("merge.set", "key" => "destination", "value" => bad_out)
@@ -9032,7 +9029,7 @@ scenario "CLI state is retired and CLI muxthis shares replacement-aware tag and 
   chap2 = state2["tracks"].find { |t| t["type"] == "chapters" }
   chap2_idx = state2["tracks"].index(chap2)
   c.result("merge.replaceMetadata", "track" => chap2["id"], "path" => edited_chap)
-  c.result("merge.setCopy", "track" => chap2["id"], "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ chap2["id"] ], "copy" => false)
   c.result("merge.addFiles", "paths" => [ standalone_chap ])
   parked_proj = File.join(tmp_dir, "parked_chap_standalone.mtxcfg")
   c.result("merge.save", "path" => parked_proj, "persistMetadata" => true)

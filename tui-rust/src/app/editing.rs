@@ -332,10 +332,6 @@ impl App {
         false
     }
 
-    pub fn learn_cover_art(&mut self, supported: bool) {
-        self.supports_cover_art = supported;
-    }
-
     pub fn cover_editor(&mut self) -> Option<&mut crate::cover_session::Editing> {
         match &mut self.mode {
             Mode::CoverArt(editor) => Some(editor),

@@ -36,7 +36,7 @@ namespace mtx::gui::Core {
 // The protocol version. Bumped only for a breaking change; anything additive
 // is announced through the capability list instead, so a front-end that
 // implements half the surface can say so and be told what it may call.
-constexpr int PROTOCOL_VERSION = 1;
+constexpr int PROTOCOL_VERSION = 2;
 
 // JSON-RPC 2.0 error codes, plus the ones this server defines. The reserved
 // implementation-defined range is -32000 to -32099.

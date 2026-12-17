@@ -206,17 +206,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
             std::time::Duration::from_secs(5),
         )
         .map_err(|e| describe(&client, e))?;
-    greeting.check_core()?;
-    let supports_cover_art = greeting.capabilities.iter().any(|name| name == "coverArt");
-    let supports_add_files_attachments = greeting
-        .capabilities
-        .iter()
-        .any(|name| name == "addFilesAttachments");
-    let supports_extract = greeting.capabilities.iter().any(|name| name == "extract");
-    let supports_extract_subtitle = greeting
-        .capabilities
-        .iter()
-        .any(|name| name == "extractSubtitle");
+    greeting.check_core(&binary)?;
 
     let (state, opening_directory, project_path, startup_notice): (
         State,
@@ -300,10 +290,6 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         mode,
         !options.no_measure,
         scratch,
-        supports_cover_art,
-        supports_add_files_attachments,
-        supports_extract,
-        supports_extract_subtitle,
     );
     outcome.map(|()| None)
 }

@@ -180,12 +180,7 @@ fn sent() -> Vec<(&'static str, &'static str, Value)> {
                 after_move: Some(wire::MoveCheckpoint::new("cp2")),
             }
         ),
-        entry!("SetCopy", wire::SetCopy, wire::SetCopy { track: "t0".to_owned(), copy: true }),
-        entry!(
-            "SetCopyMany",
-            wire::SetCopyMany,
-            wire::SetCopyMany { tracks: vec!["t0".to_owned()], copy: false }
-        ),
+        entry!("SetCopy", wire::SetCopy, wire::SetCopy { tracks: vec!["t0".to_owned()], copy: true }),
         entry!(
             "EditTracks",
             wire::EditTracks,
@@ -211,15 +206,6 @@ fn sent() -> Vec<(&'static str, &'static str, Value)> {
             "Extract",
             wire::Extract,
             wire::Extract {
-                track: "t2".to_owned(),
-                path: "out.srt".to_owned(),
-                overwrite: false,
-            }
-        ),
-        entry!(
-            "ExtractSubtitle",
-            wire::ExtractSubtitle,
-            wire::ExtractSubtitle {
                 track: "t2".to_owned(),
                 path: "out.srt".to_owned(),
                 overwrite: false,

@@ -208,7 +208,7 @@ fn a_configuration_is_not_drawn_like_the_media_beside_it() {
 
     let directory = tempfile::tempdir().expect("a temporary directory");
     let long_name = "Show.S01E01.2160p.WEB-DL.DDP5.1.Atmos.HDR.HEVC-GROUP.eng.forced.srt";
-    for name in ["movie.mkv", "job.mtxcfg", "notes.txt", long_name] {
+    for name in ["movie.mkv", "job.mtxcfg", "notes.nfo", long_name] {
         std::fs::write(directory.path().join(name), "x").expect("a file");
     }
 
@@ -238,7 +238,7 @@ fn a_configuration_is_not_drawn_like_the_media_beside_it() {
 
     let media = hue("movie.mkv").expect("the media row");
     let configuration = hue("job.mtxcfg").expect("the configuration row");
-    let unreadable = hue("notes.txt").expect("the unreadable row");
+    let unreadable = hue("notes.nfo").expect("the unreadable row");
 
     assert_eq!(
         Some(media),

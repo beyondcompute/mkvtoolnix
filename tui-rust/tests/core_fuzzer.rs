@@ -1834,13 +1834,8 @@ fn apply_action(
             if chosen.is_empty() {
                 return Ok(EditOutcome::NoChange);
             }
-            let params = if chosen.len() == 1 {
-                json!({"track": chosen[0]["id"], "copy": copy})
-            } else {
-                let ids: Vec<&str> = chosen.iter().map(|t| t["id"].as_str().unwrap()).collect();
-                json!({"tracks": ids, "copy": copy})
-            };
-            let res = client.call("merge.setCopy", params);
+            let ids: Vec<&str> = chosen.iter().map(|t| t["id"].as_str().unwrap()).collect();
+            let res = client.call("merge.setCopy", json!({"tracks": ids, "copy": copy}));
             if chosen.iter().any(|t| {
                 is_generated_cover(t)
                     || (webm && *copy && t["type"].as_str() == Some("attachment"))
@@ -1849,7 +1844,12 @@ fn apply_action(
                 stats.refused_atomic += 1;
                 return Ok(EditOutcome::NoChange);
             }
-            res.map_err(|e| TestCaseError::fail(format!("setCopy failed: {e}")))?;
+            let reply = res.map_err(|e| TestCaseError::fail(format!("setCopy failed: {e}")))?;
+            let applied = reply["applied"]
+                .as_array()
+                .ok_or_else(|| TestCaseError::fail(format!("setCopy applied must be array: {reply}")))?;
+            prop_assert_eq!(applied.len(), ids.len(), "setCopy applied length mismatch");
+            prop_assert!(applied.iter().all(|v| v.is_boolean()), "setCopy applied entries must be booleans");
             let targets = chosen
                 .iter()
                 .map(|t| {
@@ -2906,7 +2906,7 @@ fn core_underlying_file_swap_fuzzer() {
                         .map_err(|e| TestCaseError::fail(format!("{ctx}: state: {e}")))?;
                     let tracks = state["tracks"].as_array().unwrap();
                     let tid = tracks[idx % tracks.len()]["id"].as_str().unwrap().to_owned();
-                    c.call("merge.setCopy", json!({ "track": tid, "copy": copy }))
+                    c.call("merge.setCopy", json!({ "tracks": [tid], "copy": copy }))
                         .map_err(|e| TestCaseError::fail(format!("{ctx}: setCopy: {e}")))?;
                 }
                 SwapAction::MoveRow(up) => {

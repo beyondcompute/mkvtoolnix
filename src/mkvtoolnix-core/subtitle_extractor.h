@@ -26,7 +26,7 @@ namespace mtx::gui::Core {
 std::optional<QString> subtitleExtensionFor(QString const &codec, QString const &codecId = {});
 
 /// Authoritative check for whether a track can be extracted as text subtitles.
-/// Shared by `merge.state` (`extractableExtension`) and `merge.extractSubtitle`.
+/// Shared by `merge.state` (`extractableExtension`) and `merge.extract`.
 /// When `reason` is non-null and extraction is disallowed, writes the user-facing error.
 std::optional<QString> extractableSubtitleExtension(Merge::Track const &track, QString *reason = nullptr);
 

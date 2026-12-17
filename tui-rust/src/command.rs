@@ -35,11 +35,6 @@ pub enum AfterExtract {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     SetCopy {
-        track: String,
-        copy: bool,
-    },
-    /// Toggle `copy` across multiple tracks in one call and undo step.
-    SetCopyMany {
         tracks: Vec<String>,
         copy: bool,
     },
@@ -174,7 +169,6 @@ impl Request {
             | Self::Detach { .. }
             | Self::Reappend { .. }
             | Self::SetCopy { .. }
-            | Self::SetCopyMany { .. }
             | Self::ProbeSource { .. }
             | Self::RemoveFiles { .. }
             | Self::RemoveAttachments { .. }
@@ -222,7 +216,7 @@ mod tests {
         .brings_files());
 
         assert!(!Request::SetCopy {
-            track: "t0".to_owned(),
+            tracks: vec!["t0".to_owned()],
             copy: true
         }
         .brings_files());

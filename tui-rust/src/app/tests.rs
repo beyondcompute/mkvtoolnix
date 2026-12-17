@@ -340,7 +340,7 @@ use unicode_segmentation::UnicodeSegmentation;
         // What a click on the tick in the header produces, from `mouse::actions`.
         let effect = app.effect_of(Action::ToggleAllTags);
         assert!(
-            matches!(effect, Effect::Ask(Request::SetCopyMany { .. })),
+            matches!(effect, Effect::Ask(Request::SetCopy { .. })),
             "the tick did nothing: {effect:?}"
         );
 
@@ -2086,7 +2086,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
         // The rows a request must name, whichever surface produced it.
         let names_the_first = |request: &Option<Request>, surface: &str| match request {
-            Some(Request::SetTrack { tracks, .. }) | Some(Request::SetCopyMany { tracks, .. }) => {
+            Some(Request::SetTrack { tracks, .. }) | Some(Request::SetCopy { tracks, .. }) => {
                 assert_eq!(
                     tracks.as_slice(),
                     ["t0".to_owned()],
@@ -3277,7 +3277,7 @@ use unicode_segmentation::UnicodeSegmentation;
         assert_eq!(
             app.act(Action::ClearCell),
             Some(Request::SetCopy {
-                track: "t0".to_owned(),
+                tracks: vec!["t0".to_owned()],
                 copy: false,
             })
         );
@@ -3522,21 +3522,20 @@ use unicode_segmentation::UnicodeSegmentation;
 
     #[test]
     fn open_attachments_requires_open_media_files_and_not_webm() {
-        let mut empty = app_with(0, &[]);
-        empty.supports_cover_art = true;
+        let empty = app_with(0, &[]);
         assert!(
             !empty.is_available(Action::OpenAttachments),
             "open attachments offered with nothing open"
         );
+        let mut empty_mut = app_with(0, &[]);
         assert_eq!(
-            empty.act(Action::OpenAttachments),
+            empty_mut.act(Action::OpenAttachments),
             None,
             "and it performs no transition"
         );
-        assert!(empty.opening().is_none(), "and opens nothing");
+        assert!(empty_mut.opening().is_none(), "and opens nothing");
 
         let mut opened = app_with(1, &["audio"]);
-        opened.supports_cover_art = true;
         assert!(
             opened.is_available(Action::OpenAttachments),
             "open attachments not offered with a media file open"
@@ -3550,7 +3549,6 @@ use unicode_segmentation::UnicodeSegmentation;
 
         // Still blocked in WebM mode.
         let mut webm_app = app_with(1, &["video"]);
-        webm_app.supports_cover_art = true;
         let mut state = webm_app.state.clone();
         state.global.webm = true;
         webm_app.adopt(state);
@@ -3572,7 +3570,6 @@ use unicode_segmentation::UnicodeSegmentation;
         }))
         .expect("mkv cover state");
         let mut eff_webm = App::new(mkv_state);
-        eff_webm.supports_cover_art = true;
         eff_webm.focus = Focus::Tracks;
         assert!(
             eff_webm.is_available(Action::OpenAttachments),
@@ -3740,7 +3737,7 @@ use unicode_segmentation::UnicodeSegmentation;
         assert_eq!(
             app.act(Action::ActivateCell(1, Copy)),
             Some(Request::SetCopy {
-                track: "t1".to_owned(),
+                tracks: vec!["t1".to_owned()],
                 copy: false,
             })
         );
@@ -3953,7 +3950,7 @@ use unicode_segmentation::UnicodeSegmentation;
         );
         assert!(matches!(
             app.effect_of(Action::ToggleCopy),
-            Effect::Ask(Request::SetCopyMany { .. })
+            Effect::Ask(Request::SetCopy { .. })
         ));
 
         // The actions that genuinely need a track still decline.
@@ -4020,7 +4017,7 @@ use unicode_segmentation::UnicodeSegmentation;
         let mut app = tagged_app();
 
         // Everything is copied, so the first press drops the lot -- global tags included, since they carry the same one bit.
-        let Effect::Ask(Request::SetCopyMany { tracks, copy }) =
+        let Effect::Ask(Request::SetCopy { tracks, copy }) =
             app.effect_of(Action::ToggleAllTags)
         else {
             panic!("should ask the core to change all of them");
@@ -4033,7 +4030,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
         // From a mixed state it drops rather than restores: the direction is decided by what is there rather than by a remembered toggle, and "get rid of these" is what the key is for -- a mixed state usually got that way by dropping some already.
         app.state.tracks[4].copy = false;
-        let Effect::Ask(Request::SetCopyMany { tracks, copy }) =
+        let Effect::Ask(Request::SetCopy { tracks, copy }) =
             app.effect_of(Action::ToggleAllTags)
         else {
             panic!("still something to do");
@@ -4054,13 +4051,13 @@ use unicode_segmentation::UnicodeSegmentation;
         {
             track.copy = false;
         }
-        let Effect::Ask(Request::SetCopyMany { copy, .. }) = app.effect_of(Action::ToggleAllTags)
+        let Effect::Ask(Request::SetCopy { copy, .. }) = app.effect_of(Action::ToggleAllTags)
         else {
             panic!("there is always something to do while tags exist");
         };
         assert!(copy, "none kept, so the press restores");
 
-        // A file with one tags row emits single-track SetCopy so the core scalar reply matches.
+        // A file with one tags row uses the same array-shaped SetCopy request.
         let single_tag: State = serde_json::from_value(serde_json::json!({
             "files": [{"id": "f0", "fileName": "/tmp/a.mkv"}],
             "tracks": [
@@ -4073,7 +4070,7 @@ use unicode_segmentation::UnicodeSegmentation;
         assert_eq!(
             single_app.effect_of(Action::ToggleAllTags),
             Effect::Ask(Request::SetCopy {
-                track: "g0".to_owned(),
+                tracks: vec!["g0".to_owned()],
                 copy: false,
             })
         );
@@ -4315,7 +4312,7 @@ use unicode_segmentation::UnicodeSegmentation;
         assert_eq!(
             request,
             Request::SetCopy {
-                track: "t0".to_owned(),
+                tracks: vec!["t0".to_owned()],
                 copy: false
             }
         );

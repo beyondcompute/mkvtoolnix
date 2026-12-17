@@ -316,10 +316,6 @@ pub struct App {
     media: std::collections::HashSet<String>,
     schema: Vec<crate::wire::Property>,
     desktop: bool,
-    supports_cover_art: bool,
-    supports_add_files_attachments: bool,
-    supports_extract: bool,
-    supports_extract_subtitle: bool,
     opened_in: Option<String>,
     project_path: Option<String>,
     extracted_in: std::collections::HashMap<String, String>,
@@ -424,10 +420,6 @@ impl App {
             media: std::collections::HashSet::new(),
             schema: Vec::new(),
             desktop: false,
-            supports_cover_art: false,
-            supports_add_files_attachments: false,
-            supports_extract: false,
-            supports_extract_subtitle: false,
             opened_in: None,
             project_path: None,
             extracted_in: std::collections::HashMap::new(),
@@ -469,35 +461,12 @@ impl App {
         }
     }
 
-    pub fn learn_add_files_attachments(&mut self, supported: bool) {
-        self.supports_add_files_attachments = supported;
-    }
-
-    pub fn learn_extract(&mut self, supported: bool) {
-        self.supports_extract = supported;
-    }
-
-    pub fn supports_extract(&self) -> bool {
-        self.supports_extract
-    }
-
-    pub fn learn_extract_subtitle(&mut self, supported: bool) {
-        self.supports_extract_subtitle = supported;
-    }
-
     pub fn extractable(&self) -> Option<(&crate::model::Track, ExtractKind)> {
         let track = self.current_track()?;
         if track.is_stream() && track.kind == "subtitles" {
-            return (self.supports_extract || self.supports_extract_subtitle)
-                .then(|| {
-                    track
-                        .extractable_subtitle_extension()
-                        .map(|ext| (track, ExtractKind::Subtitle { extension: ext.to_owned() }))
-                })
-                .flatten();
-        }
-        if !self.supports_extract {
-            return None;
+            return track
+                .extractable_subtitle_extension()
+                .map(|ext| (track, ExtractKind::Subtitle { extension: ext.to_owned() }));
         }
         if track.is_attachment() && !track.is_external_attachment() && !track.generated_cover() {
             return Some((track, ExtractKind::Attachment));
@@ -792,7 +761,7 @@ impl App {
                 .then_some(Transition::ScrollTo(pane, offset)),
 
             Action::Open => Some(Transition::BeginOpening(Opens::Beside)),
-            Action::OpenAttachments => (self.facts.open() && self.supports_cover_art && !self.state.global.is_webm_output())
+            Action::OpenAttachments => (self.facts.open() && !self.state.global.is_webm_output())
                 .then_some(Transition::BeginOpening(Opens::Attachments)),
             Action::Save => (self.facts.open()
                 && !matches!(self.activity(), Activity::Muxing | Activity::Extracting))
@@ -916,8 +885,7 @@ impl App {
             Action::CoverArt => self
                 .current_track()
                 .filter(|track| {
-                    self.supports_cover_art
-                        && self.focus() == Focus::Tracks
+                    self.focus() == Focus::Tracks
                         && !self.state.global.is_webm_output()
                         && track.copy
                         && track.is_cover_image()
@@ -948,17 +916,10 @@ impl App {
 
                 (!rows.is_empty()).then(|| {
                     let copy = !rows.iter().any(|track| track.copy);
-                    if rows.len() == 1 {
-                        Transition::Ask(Request::SetCopy {
-                            track: rows[0].id.clone(),
-                            copy,
-                        })
-                    } else {
-                        Transition::Ask(Request::SetCopyMany {
-                            tracks: rows.iter().map(|track| track.id.clone()).collect(),
-                            copy,
-                        })
-                    }
+                    Transition::Ask(Request::SetCopy {
+                        tracks: rows.iter().map(|track| track.id.clone()).collect(),
+                        copy,
+                    })
                 })
             }
 
@@ -1031,7 +992,7 @@ impl App {
 
                 match cell.column() {
                     Column::Copy if track.copy => Some(Transition::Ask(Request::SetCopy {
-                        track: track.id.clone(),
+                        tracks: vec![track.id.clone()],
                         copy: false,
                     })),
                     Column::Language
@@ -1072,7 +1033,7 @@ impl App {
                     if !track.generated_cover() && !track.is_external_chapters() =>
                 {
                     Some(Transition::Ask(Request::SetCopy {
-                        track: track.id.clone(),
+                        tracks: vec![track.id.clone()],
                         copy: !track.copy,
                     }))
                 }
@@ -1124,7 +1085,7 @@ impl App {
 
                 match cell.column() {
                     Column::Copy => Some(Transition::Ask(Request::SetCopy {
-                        track: track.id.clone(),
+                        tracks: vec![track.id.clone()],
                         copy: !track.copy,
                     })),
                     Column::Default => stream.map(|stream| {

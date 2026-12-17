@@ -55,6 +55,8 @@ pub struct Hello {
 #[derive(Serialize)]
 pub struct Shutdown {}
 
+pub const CORE_PROTOCOL_VERSION: i64 = 2;
+
 #[derive(Debug, Deserialize)]
 pub struct Greeting {
     pub protocol: i64,
@@ -63,35 +65,12 @@ pub struct Greeting {
 }
 
 impl Greeting {
-    pub fn check_core(&self) -> Result<(), String> {
-        const REQUIRED: &[&str] = &[
-            "merge",
-            "structure",
-            "notifications",
-            "trackEditing",
-            "undo",
-            "languages",
-            "encodedTrack",
-            "trackEditBatch",
-            "moveOutcome",
-            "moveCheckpoint",
-        ];
-        if self.protocol != 1 {
+    pub fn check_core(&self, executable: &std::path::Path) -> Result<(), String> {
+        if self.protocol != CORE_PROTOCOL_VERSION {
             return Err(format!(
-                "the core speaks protocol {}, this front-end speaks 1",
+                "mkvtoolnix-core at {} speaks protocol {}, but this mkvtui requires protocol {CORE_PROTOCOL_VERSION}; rebuild both binaries (`just build-core` and `cargo build -p mkvtui`, or `just install`)",
+                executable.display(),
                 self.protocol
-            ));
-        }
-        let missing: Vec<_> = REQUIRED
-            .iter()
-            .copied()
-            .filter(|required| !self.capabilities.iter().any(|offered| offered == required))
-            .collect();
-        if !missing.is_empty() {
-            return Err(format!(
-                "{} is missing required capabilities: {}",
-                self.version,
-                missing.join(", ")
             ));
         }
         Ok(())
@@ -160,14 +139,6 @@ pub struct Extract {
     pub overwrite: bool,
 }
 
-/// Legacy subtitle-only extraction (`merge.extractSubtitle`) fallback for older cores.
-#[derive(Serialize)]
-pub struct ExtractSubtitle {
-    pub track: String,
-    pub path: String,
-    pub overwrite: bool,
-}
-
 /// Stops an active extraction (`merge.abortExtract`).
 #[derive(Serialize)]
 pub struct AbortExtract {}
@@ -176,6 +147,12 @@ pub struct AbortExtract {}
 #[derive(Serialize)]
 pub struct VerifyTrack<'a> {
     pub track: &'a str,
+}
+
+/// Reply from `merge.verifyTrack`.
+#[derive(Debug, Deserialize)]
+pub struct TrackVerified {
+    pub ok: bool,
 }
 
 #[derive(Serialize)]
@@ -290,16 +267,9 @@ pub struct Undo {}
 #[derive(Serialize)]
 pub struct Redo {}
 
-/// Sets one track's `copy` flag (`merge.setCopy` singular form).
+/// Sets one or more tracks' `copy` flags in one undoable call (`merge.setCopy`).
 #[derive(Serialize)]
 pub struct SetCopy {
-    pub track: String,
-    pub copy: bool,
-}
-
-/// Sets multiple tracks' `copy` flags in one undoable call (`merge.setCopy` plural form).
-#[derive(Serialize)]
-pub struct SetCopyMany {
     pub tracks: Vec<String>,
     pub copy: bool,
 }
@@ -336,18 +306,10 @@ pub struct ReplaceMetadata {
     pub path: String,
 }
 
-/// Outcome of a single-track copy toggle (`merge.setCopy`).
-#[derive(Debug, Default, Deserialize)]
+/// Outcome of a track copy toggle (`merge.setCopy`).
+#[derive(Debug, Deserialize)]
 pub struct CopyDetails {
-    #[serde(default)]
-    pub applied: Option<bool>,
-}
-
-/// Outcome of a multi-track copy toggle (`merge.setCopy`).
-#[derive(Debug, Default, Deserialize)]
-pub struct CopyManyDetails {
-    #[serde(default)]
-    pub applied: Option<Vec<bool>>,
+    pub applied: Vec<bool>,
 }
 
 /// Applied and skipped track edits returned alongside the updated state.
@@ -720,7 +682,7 @@ methods! {
     AddFiles        => "merge.addFiles",     AddedState, decode_added_state;
     AddAttachments    => "merge.addAttachments",    State, decode_state;
     RemoveAttachments => "merge.removeAttachments", State, decode_state;
-    VerifyTrack<'_> => "merge.verifyTrack", Acknowledged;
+    VerifyTrack<'_> => "merge.verifyTrack", TrackVerified;
     InstallEncodedTrack<'_> => "merge.installEncodedTrack", StateReply<Replacement>;
     NewConfig       => "merge.new",           AddedState, decode_added_state;
     AppendFiles     => "merge.appendFiles",  State, decode_state;
@@ -747,12 +709,10 @@ methods! {
     ReplaceMetadata => "merge.replaceMetadata", State, decode_state;
 
     SetCopy         => "merge.setCopy",      StateReply<CopyDetails>;
-    SetCopyMany     => "merge.setCopy",      StateReply<CopyManyDetails>;
     SetGlobal       => "merge.set",          StateReply;
     Run             => "merge.run",          StateReply;
     Abort           => "merge.abort",        StateReply;
     Extract         => "merge.extract",      StateReply;
-    ExtractSubtitle => "merge.extractSubtitle", StateReply;
     AbortExtract    => "merge.abortExtract", StateReply;
     Measure         => "merge.measure",      Acknowledged;
 
@@ -891,5 +851,63 @@ mod tests {
 
         let missing: Option<Line> = payload(&note(serde_json::json!({ "kind": "warning" })));
         assert!(missing.is_none());
+    }
+
+    #[test]
+    fn greeting_requires_matching_core_protocol_with_path_and_rebuild_hint() {
+        let exe = std::path::Path::new("/tmp/custom/mkvtoolnix-core");
+        let ok = Greeting {
+            protocol: CORE_PROTOCOL_VERSION,
+            version: "104.0".to_owned(),
+            capabilities: Vec::new(),
+        };
+        assert!(ok.check_core(exe).is_ok());
+
+        for bad in [1, CORE_PROTOCOL_VERSION + 1] {
+            let err = Greeting {
+                protocol: bad,
+                version: "104.0".to_owned(),
+                capabilities: Vec::new(),
+            }
+            .check_core(exe)
+            .expect_err("mismatched protocol must fail");
+            assert!(err.contains("/tmp/custom/mkvtoolnix-core"), "{err}");
+            assert!(err.contains(&format!("protocol {bad}")), "{err}");
+            assert!(err.contains(&format!("protocol {CORE_PROTOCOL_VERSION}")), "{err}");
+            assert!(err.contains("just"), "{err}");
+        }
+    }
+
+    #[test]
+    fn verify_track_and_set_copy_require_strict_wire_replies() {
+        assert!(VerifyTrack::decode_reply(serde_json::json!({ "ok": true })).is_ok_and(|v| v.ok));
+        assert!(VerifyTrack::decode_reply(serde_json::json!({ "ok": false })).is_ok_and(|v| !v.ok));
+        assert!(matches!(
+            VerifyTrack::decode_reply(serde_json::json!({})),
+            Err(CallError::Protocol(_))
+        ));
+        assert!(matches!(
+            VerifyTrack::decode_reply(serde_json::json!({ "ok": "true" })),
+            Err(CallError::Protocol(_))
+        ));
+
+        let empty_state = serde_json::json!({
+            "global": {}, "files": [], "tracks": [], "measuring": [], "muxing": false,
+            "undo": {}, "redo": {},
+        });
+        assert!(
+            SetCopy::decode_reply(serde_json::json!({ "applied": [false], "state": empty_state }))
+                .is_ok_and(|r| r.details.applied == vec![false])
+        );
+        for bad_applied in [serde_json::json!(false), serde_json::json!(null)] {
+            assert!(matches!(
+                SetCopy::decode_reply(serde_json::json!({ "applied": bad_applied, "state": empty_state })),
+                Err(CallError::Protocol(_))
+            ));
+        }
+        assert!(matches!(
+            SetCopy::decode_reply(serde_json::json!({ "state": empty_state })),
+            Err(CallError::Protocol(_))
+        ));
     }
 }

@@ -59,12 +59,6 @@ struct Extract {
   QString path;
   bool overwrite;
 };
-struct ExtractSubtitle {
-  static constexpr auto busyPolicy = BusyPolicy::AllowWhileBusy;
-  QString track;
-  QString path;
-  bool overwrite;
-};
 struct AbortExtract { static constexpr auto busyPolicy = BusyPolicy::AllowWhileBusy; };
 struct Identify {
   static constexpr auto busyPolicy = BusyPolicy::AllowWhileBusy;
@@ -209,7 +203,7 @@ struct RemoveJob {
 
 using Request = std::variant<Hello, Shutdown, State, Measure, BuildOptions, Validate, VerifyTrack, Abort,
                              GlobalSchema, TrackSchema, FileTypes, ListJobs, RunPending,
-                             New, Open, Save, Run, Extract, ExtractSubtitle, AbortExtract, Identify, AddFiles, InstallEncodedTrack, AppendFiles, UnappendFiles,
+                             New, Open, Save, Run, Extract, AbortExtract, Identify, AddFiles, InstallEncodedTrack, AppendFiles, UnappendFiles,
                              RemoveFiles, MoveFiles, MoveTracks, CanDrop, ChaptersOf, ViewAttachment,
                              AddAttachments, RemoveAttachments, CoverArtContext, PreviewCoverArt, ApplyCoverArt,
                              EditTags, ReplaceMetadata, SetCopy, SetTrack, EditTracks, SetGlobal, Undo, Redo,

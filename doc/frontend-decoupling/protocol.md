@@ -26,14 +26,13 @@ are ignored for forward compatibility.
 
 | method | answers |
 |---|---|
-| `core.hello {checkMkvmerge?}` | `{protocol, version, capabilities}`. With `checkMkvmerge` enabled, fails if the resolved `mkvmerge` cannot report the core’s version. |
+| `core.hello {checkMkvmerge?}` | `{protocol, version, capabilities}` (currently `protocol: 2`). With `checkMkvmerge` enabled, fails if the resolved `mkvmerge` cannot report the core’s version. |
 | `core.shutdown` | ends the session |
 
-Capabilities are strings, and additive features are announced rather than implied
-by the protocol number, so a partial implementation can say what it supports:
+Capabilities are strings declaring the protocol v2 surface:
 `merge`, `identify`, `structure`, `options`, `jobs`, `notifications`,
 `trackEditing`, `undo`, `languages`, `encodedTrack`, `trackEditBatch`,
-`moveOutcome`, `moveCheckpoint`, `coverArt`, `addFilesAttachments`, `extractSubtitle`, `extract`.
+`moveOutcome`, `moveCheckpoint`, `coverArt`, `addFilesAttachments`, `extract`.
 
 ## Identification
 
@@ -62,7 +61,6 @@ settings.
 | `merge.run {overwrite?, allowIncomplete?}` | validates inputs and standalone `chapters`, starts a mux, and returns `{started, state}` |
 | `merge.abort` | asks the running mux to stop and returns `{stopping, state}` |
 | `merge.extract {track, path, overwrite?}` | extracts a text subtitle, embedded attachment, or embedded chapters XML to disk and returns `{started, state}` |
-| `merge.extractSubtitle {track, path, overwrite?}` | extracts a text subtitle track to disk and returns `{started, state}` |
 | `merge.abortExtract` | asks the running extraction to stop and returns `{stopping, state}` |
 
 With `persistMetadata: true`, saving copies edited chapter and tag files used
@@ -85,10 +83,16 @@ On Unix, aborting interrupts `mkvmerge`/`mkvextract` and kills it if it does not
 on Windows, the core terminates the child process. Muxing and extraction
 are mutually exclusive within a session.
 
-`merge.extract` extracts a text subtitle stream (the same tracks accepted by
-`merge.extractSubtitle`), an embedded container attachment (`type: "attachment"`
+`merge.extract` extracts a non-appended text subtitle stream (`SubRip/SRT`,
+`Timed Text`, `SubStationAlpha`, `WebVTT`, `UniversalSubtitleFormat`; excluding standalone
+subtitle files and bitmap subtitles), an embedded container attachment (`type: "attachment"`
 with `file`), or embedded container chapters (`type: "chapters"` with `file`).
-Embedded attachments write raw container bytes with user-writable permissions
+Extractable subtitle tracks carry `extractableExtension`
+(`"srt"`, `"ass"`, `"ssa"`, `"vtt"`, `"usf"`) in `merge.state` (omitted for non-extractable,
+appended, bitmap, or standalone subtitle tracks), derived by the same check
+`merge.extract` enforces: single Matroska inputs invoke `mkvextract` directly,
+whereas non-Matroska, multi-part, and playlist inputs remux the stream into a
+scratch Matroska file via `mkvmerge` first. Embedded attachments write raw container bytes with user-writable permissions
 and without preview MIME filtering (bridging non-Matroska containers and
 Vorbis-comment pictures via `mkvmerge`). Embedded chapters always extract from
 the source container (ignoring any active `merge.replaceMetadata` override)
@@ -97,19 +101,10 @@ the full chapter tree and metadata, while non-Matroska inputs are bridged via
 `mkvmerge` (preserving what `mkvmerge` imports, e.g. start times and titles
 for MP4 without explicit end times). Standalone external chapters
 (`"chapters"`), external attachments, and generated cover thumbnails
-(`small-cover-*`) are refused with `-32602`.
-
-`merge.extractSubtitle` extracts a non-appended text subtitle stream (`SubRip/SRT`,
-`Timed Text`, `SubStationAlpha`, `WebVTT`, `UniversalSubtitleFormat`; excluding standalone
-subtitle files and bitmap subtitles). Extractable subtitle tracks carry `extractableExtension`
-(`"srt"`, `"ass"`, `"ssa"`, `"vtt"`, `"usf"`) in `merge.state` (omitted for non-extractable,
-appended, bitmap, or standalone subtitle tracks), derived by the same check
-`merge.extractSubtitle` enforces. Single Matroska inputs invoke `mkvextract`
-directly; non-Matroska, multi-part, and playlist inputs remux the stream into a
-scratch Matroska file via `mkvmerge` and extract it from there. Both extraction
-methods stage output beside `path`, refuse to overwrite existing files unless
-`overwrite: true`, never overwrite open source files, and refuse `short`/`sparse`
-sources (and additional parts).
+(`small-cover-*`) are refused with `-32602`. All extractions stage output beside
+`path`, refuse to overwrite existing files unless `overwrite: true`, never
+overwrite open source files, and refuse `short`/`sparse` sources (and additional
+parts).
 
 The core stages mux output beside the destination and refuses to replace an
 existing output unless `overwrite: true` is passed. Source files remain
@@ -292,7 +287,7 @@ so unsigned 64-bit UIDs cannot be rounded by Qt 6's `QJsonValue::fromVariant`
 | method | answers |
 |---|---|
 | `merge.replaceMetadata {track, path}` | atomically replaces that chapters/tags row (or edits/removes standalone `track: "chapters"` when `path` is empty); returns state |
-| `merge.setCopy {track?, tracks?, copy}` | `{applied, state}` with final effective values in request order, or one value for a single row |
+| `merge.setCopy {tracks, copy}` | `{applied, state}` with final effective booleans in request order |
 | `merge.setTrack {tracks, props}` | `{applied, skipped, state}` |
 | `merge.editTracks {edits}` | applies a document of track edits as one undo step and returns `{applied, skipped, state}` |
 | `merge.set {key, value}` | one global, with `{key, value, state}` containing the stored value |
@@ -339,8 +334,9 @@ can discard part of the selected inputs (`split-mode` of `parts` or
 `parts-frames`, `stop-after-video-ends`, or global/track `additional-options`
 passing `--stop-after-video-ends` or raw `--split`).
 
-`setCopy` accepts either `track` or `tracks` (not both), allowing batch
-operations such as toggling all tag rows as a single Undo step. `setTrack`
+`setCopy` requires a nonempty `tracks` array and always returns `applied` as an
+array of booleans matching `tracks` in order, allowing single-row and batch
+operations such as toggling all tag rows as one Undo step. `setTrack`
 applies one property map across multiple tracks; `editTracks` applies
 per-track `{kind: "property", track, key, value}` and
 `{kind: "copy", track, copy}` entries (at most once per track/property) in one

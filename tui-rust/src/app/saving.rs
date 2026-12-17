@@ -1782,7 +1782,6 @@ mod tests {
             .expect("state"),
             None,
         );
-        app.learn_extract_subtitle(true);
 
         assert_eq!(app.reads_as(Action::Extract), ("extract", true));
         assert_eq!(app.act(Action::Extract), None);
@@ -1853,7 +1852,6 @@ mod tests {
             .expect("state"),
             None,
         );
-        guarded_app.learn_extract_subtitle(true);
         guarded_app.act(Action::Extract);
         clear_save_name(&mut guarded_app);
         typed_save(&mut guarded_app, "OpenSub.srt");
@@ -1883,7 +1881,6 @@ mod tests {
             }))
             .expect("state"),
         );
-        app.learn_extract_subtitle(true);
 
         assert_eq!(app.activity(), crate::app::Activity::Extracting);
         assert_eq!(app.reads_as(Action::Extract), ("stop extract", true));
@@ -1911,7 +1908,6 @@ mod tests {
             .expect("state"),
             None,
         );
-        app.learn_extract(true);
 
         // Row 0: audio -> `r` encodes (`"re-encode"`), `e` unavailable.
         assert_eq!(app.reads_as(Action::Encode), ("re-encode", true));
@@ -1999,7 +1995,6 @@ mod tests {
             .expect("state"),
             None,
         );
-        app.learn_extract(true);
 
         assert_eq!(app.reads_as(Action::Extract), ("extract original", true));
         assert_eq!(app.act(Action::Extract), None);
@@ -2156,7 +2151,6 @@ mod tests {
             .expect("state"),
             Some(crate::paths::with_separator(&at)),
         );
-        app.learn_extract(true);
 
         // Enter `exports/` inside Extract, then cancel with Esc -> Save must still start in `at/`.
         app.act(Action::Extract);
@@ -2262,7 +2256,6 @@ mod tests {
             .expect("state"),
             None,
         );
-        app.learn_extract(true);
         app.act(Action::Extract);
 
         let field = app.saving().expect("extract dialog");
@@ -2349,7 +2342,6 @@ mod tests {
             .expect("state"),
             Some(crate::paths::with_separator(&at)),
         );
-        app.learn_extract(true);
 
         // Save supports Ctrl+N new directory.
         app.act(Action::Save);

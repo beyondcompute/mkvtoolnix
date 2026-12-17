@@ -1199,7 +1199,7 @@ Server::dispatch(Rpc::Request const &request) {
     // so a partial implementation can declare what it supports and a driver
     // can skip the rest instead of failing it.
     QJsonArray capabilities;
-    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing", "undo", "languages", "encodedTrack", "trackEditBatch", "moveOutcome", "moveCheckpoint", "coverArt", "addFilesAttachments", "extractSubtitle", "extract" })
+    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing", "undo", "languages", "encodedTrack", "trackEditBatch", "moveOutcome", "moveCheckpoint", "coverArt", "addFilesAttachments", "extract" })
       capabilities << Q(name);
     result[Q("capabilities")] = capabilities;
 
@@ -2331,7 +2331,7 @@ Server::dispatch(Rpc::Request const &request) {
     for (auto const &row : tracks)
       applied.append(effectiveCopy(*m_session.config, row));
 
-    result[Q("applied")] = applied.size() == 1 ? applied.first() : QJsonValue{applied};
+    result[Q("applied")] = applied;
     return committedEdit(m_session, result);
   }
 
@@ -2756,38 +2756,27 @@ Server::dispatch(Rpc::Request const &request) {
     return committedEdit(m_session, result, true);
   }
 
-  if (std::holds_alternative<Rpc::Extract>(request) || std::holds_alternative<Rpc::ExtractSubtitle>(request)) {
-    bool const subtitleOnly = std::holds_alternative<Rpc::ExtractSubtitle>(request);
-    QString id, rawPath;
-    bool overwrite{};
-    if (auto const *cmd = std::get_if<Rpc::Extract>(&request)) {
-      id        = cmd->track;
-      rawPath   = cmd->path;
-      overwrite = cmd->overwrite;
-    } else if (auto const *cmd = std::get_if<Rpc::ExtractSubtitle>(&request)) {
-      id        = cmd->track;
-      rawPath   = cmd->path;
-      overwrite = cmd->overwrite;
-    }
+  if (auto const *command = std::get_if<Rpc::Extract>(&request)) {
+    auto const &id      = command->track;
+    auto const &rawPath = command->path;
+    auto const overwrite = command->overwrite;
 
-    if (!subtitleOnly) {
-      if ((id == Q("chapters")) && hasStandaloneChapters(*m_session.config))
-        return DispatchResult::error(RpcError::InvalidParams, Q("external chapters are already on disk"));
-      if (id.startsWith(Q("small-cover-")))
-        return DispatchResult::error(RpcError::InvalidParams, Q("generated cover thumbnails cannot be extracted"));
-      auto isExternalAttachment = std::any_of(m_session.config->m_attachments.cbegin(),
-                                              m_session.config->m_attachments.cend(),
-                                              [&](auto const &attachment) { return attachmentId(*attachment) == id; });
-      if (isExternalAttachment)
-        return DispatchResult::error(RpcError::InvalidParams, Q("external attachments are already on disk"));
-    }
+    if ((id == Q("chapters")) && hasStandaloneChapters(*m_session.config))
+      return DispatchResult::error(RpcError::InvalidParams, Q("external chapters are already on disk"));
+    if (id.startsWith(Q("small-cover-")))
+      return DispatchResult::error(RpcError::InvalidParams, Q("generated cover thumbnails cannot be extracted"));
+    auto isExternalAttachment = std::any_of(m_session.config->m_attachments.cbegin(),
+                                            m_session.config->m_attachments.cend(),
+                                            [&](auto const &attachment) { return attachmentId(*attachment) == id; });
+    if (isExternalAttachment)
+      return DispatchResult::error(RpcError::InvalidParams, Q("external attachments are already on disk"));
 
     auto track = m_session.track(id);
     if (!track)
       return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
 
     std::optional<ExtractTarget> extractTarget;
-    if (subtitleOnly || track->isSubtitles()) {
+    if (track->isSubtitles()) {
       QString reason;
       auto expectedSubtitleExt = extractableSubtitleExtension(*track, &reason);
       if (!expectedSubtitleExt)

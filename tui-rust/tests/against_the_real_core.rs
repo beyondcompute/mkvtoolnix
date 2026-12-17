@@ -564,7 +564,7 @@ fn edited_chapters_and_tags_replace_source_metadata_and_survive_parking() {
             &mut encoder,
             &mut app,
             Request::SetCopy {
-                track: tags_row.id.clone(),
+                tracks: vec![tags_row.id.clone()],
                 copy: false,
             },
             &mut reordering,
@@ -584,7 +584,7 @@ fn edited_chapters_and_tags_replace_source_metadata_and_survive_parking() {
             &mut encoder,
             &mut app,
             Request::SetCopy {
-                track: tags_row.id,
+                tracks: vec![tags_row.id],
                 copy: true,
             },
             &mut reordering,
@@ -749,7 +749,6 @@ fn subtitle_extraction_and_unselected_add_work_end_to_end() {
         .expect("state");
 
         let mut app = App::new(state);
-        app.learn_extract_subtitle(true);
         app.set_viewport(8, 8, 8, 8);
         let sub_row = app
             .state
@@ -1188,7 +1187,6 @@ fn extracts_embedded_attachment_raw_bytes_and_extracts_and_imports_chapters_agai
         .expect("state");
 
         let mut app = App::new(state);
-        app.learn_extract(true);
         app.set_viewport(12, 8, 8, 8);
         let mut encoder = None;
         let mut reordering = None;
@@ -1364,7 +1362,6 @@ fn extract_and_add_orig_on_overridden_chapters_parks_edit_and_undo_restores_it()
         .expect("state");
 
         let mut app = App::new(state);
-        app.learn_extract(true);
         app.set_viewport(12, 8, 8, 8);
         let mut encoder = None;
         let mut reordering = None;
@@ -1528,7 +1525,6 @@ fn save_and_extract_remember_accepted_paths_against_core() {
             })
             .expect("merge.new with_sub");
         let mut app = App::new(reply.state);
-        app.learn_extract(true);
         app.set_viewport(8, 8, 8, 8);
         let mut encoder = None;
         let mut reordering = None;
@@ -1662,7 +1658,6 @@ fn extract_through_symlink_parent_traversal_targets_resolved_directory() {
         .expect("state");
 
         let mut app = App::new(state);
-        app.learn_extract(true);
         app.set_viewport(8, 8, 8, 8);
         let sub_row = app
             .rows()
@@ -1818,8 +1813,6 @@ fn saved_subtitle_row_refuses_mismatched_track_after_in_place_remux_and_preserve
             })
             .expect("merge.new source");
         let mut app = App::new(reply.state);
-        app.learn_extract(true);
-        app.learn_extract_subtitle(true);
         app.set_viewport(8, 8, 8, 8);
         let mut encoder = None;
         let mut reordering = None;
@@ -1842,8 +1835,6 @@ fn saved_subtitle_row_refuses_mismatched_track_after_in_place_remux_and_preserve
 
         // Reopen project in a fresh App and try `Extract & add` on the saved SRT row.
         let mut reopened = App::new(State::default());
-        reopened.learn_extract(true);
-        reopened.learn_extract_subtitle(true);
         reopened.set_viewport(8, 8, 8, 8);
         mkvtui::session::apply(
             &mut client,
@@ -2308,4 +2299,333 @@ fn toggle_all_tags_works_for_one_and_two_global_tag_files_without_protocol_error
             );
         }
     });
+}
+
+#[test]
+fn verify_track_failures_block_encode_probe_and_run() {
+    let scratch = tempfile::tempdir().expect("tempdir");
+    let log_path = scratch.path().join("encoder_calls.log");
+
+    let enc_script = scratch.path().join("fake_encoder.py");
+    common::make_executable(
+        &enc_script,
+        &format!(
+            r#"#!/usr/bin/env python3
+import json, sys
+
+log_path = {log_path:?}
+
+def read_msg():
+    length = None
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        k, _, v = line.decode("ascii").partition(":")
+        if k.lower() == "content-length":
+            length = int(v.strip())
+    body = sys.stdin.buffer.read(length)
+    return json.loads(body.decode("utf-8"))
+
+def send(obj):
+    raw = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {{len(raw)}}\r\n\r\n".encode("ascii") + raw)
+    sys.stdout.buffer.flush()
+
+while True:
+    msg = read_msg()
+    if msg is None:
+        break
+    method = msg.get("method")
+    rid = msg.get("id")
+    if method in ("encode.source", "encode.run"):
+        with open(log_path, "a", encoding="utf-8") as fh:
+            fh.write(f"{{method}}\n")
+    if rid is None:
+        continue
+    if method == "core.hello":
+        send({{"jsonrpc": "2.0", "id": rid, "result": {{"protocol": 1, "version": "0.1.0", "capabilities": ["encode", "passthrough", "notifications"]}}}})
+    elif method == "core.shutdown":
+        send({{"jsonrpc": "2.0", "id": rid, "result": {{}}}})
+        break
+    else:
+        send({{"jsonrpc": "2.0", "id": rid, "result": {{}}}})
+"#,
+            log_path = log_path
+        ),
+    );
+
+    let verify_log = scratch.path().join("verify_calls.log");
+    let sample_mkv = scratch.path().join("sample.mkv");
+    std::fs::write(&sample_mkv, b"placeholder").expect("write placeholder mkv");
+    let sample_dest = scratch.path().join("sample.mka");
+
+    let baseline_state = serde_json::json!({
+        "files": [{ "id": "f0", "fileName": sample_mkv, "container": "Matroska" }],
+        "tracks": [{
+            "id": "t0",
+            "type": "audio",
+            "file": "f0",
+            "trackId": 0,
+            "codec": "FLAC",
+            "language": "eng",
+            "copy": true,
+            "properties": { "audio_channels": 2, "audio_sampling_frequency": 48000 }
+        }],
+        "measuring": [],
+        "muxing": false,
+        "undo": {},
+        "redo": {},
+        "global": { "destination": sample_dest }
+    });
+
+    let cases: [(&str, serde_json::Value); 4] = [
+        ("ok_false", serde_json::json!({ "result": { "ok": false } })),
+        ("missing_ok", serde_json::json!({ "result": {} })),
+        (
+            "unknown_method",
+            serde_json::json!({ "error": { "code": -32601, "message": "unknown method: merge.verifyTrack" } }),
+        ),
+        (
+            "uid_mismatch",
+            serde_json::json!({ "error": { "code": -32602, "message": "Track ID 0 changed (track UID mismatch)" } }),
+        ),
+    ];
+
+    for (label, verify_reply) in cases {
+        let _ = std::fs::remove_file(&log_path);
+        let _ = std::fs::remove_file(&verify_log);
+        let core_script = scratch.path().join(format!("fake_core_{label}.py"));
+        let state_json = baseline_state.to_string();
+        let verify_json = verify_reply.to_string();
+        common::make_executable(
+            &core_script,
+            &format!(
+                r#"#!/usr/bin/env python3
+import json, sys
+
+STATE = json.loads({state_json:?})
+VERIFY_REPLY = json.loads({verify_json:?})
+VERIFY_LOG = {verify_log:?}
+
+def read_msg():
+    length = None
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        k, _, v = line.decode("ascii").partition(":")
+        if k.lower() == "content-length":
+            length = int(v.strip())
+    body = sys.stdin.buffer.read(length)
+    return json.loads(body.decode("utf-8"))
+
+def send(obj):
+    raw = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {{len(raw)}}\r\n\r\n".encode("ascii") + raw)
+    sys.stdout.buffer.flush()
+
+while True:
+    msg = read_msg()
+    if msg is None:
+        break
+    method = msg.get("method")
+    rid = msg.get("id")
+    if rid is None:
+        continue
+    if method == "merge.state":
+        send({{"jsonrpc": "2.0", "id": rid, "result": STATE}})
+    elif method == "merge.verifyTrack":
+        with open(VERIFY_LOG, "a", encoding="utf-8") as fh:
+            fh.write(f"{{method}}\n")
+        send({{"jsonrpc": "2.0", "id": rid, **VERIFY_REPLY}})
+    elif method == "core.shutdown":
+        send({{"jsonrpc": "2.0", "id": rid, "result": {{}}}})
+        break
+    else:
+        send({{"jsonrpc": "2.0", "id": rid, "error": {{"code": -32601, "message": "unexpected method"}}}})
+"#,
+                state_json = state_json,
+                verify_json = verify_json,
+                verify_log = verify_log,
+            ),
+        );
+
+        let mut client =
+            mkvtui::core::client::Client::spawn(&core_script, &[], scratch.path()).expect("spawn fake core");
+        let mut encoder = Some(
+            mkvtui::core::client::Client::spawn(&enc_script, &[], scratch.path()).expect("spawn fake encoder"),
+        );
+
+        let make_app = || {
+            let init_state: State = serde_json::from_value(baseline_state.clone()).unwrap();
+            let mut app = App::new(init_state);
+            app.learn_encoders(mkvtui::app::Encoders::Ready {
+                encoders: vec![mkvtui::app::Encoder {
+                    name: Some("libopus".to_owned()),
+                    description: "Opus".to_owned(),
+                    common: true,
+                    lossless: false,
+                }],
+                stream_identity: true,
+            });
+            app
+        };
+
+        let mut probe_app = make_app();
+        let mut reordering = None;
+        mkvtui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut probe_app,
+            Request::ProbeSource { track: "t0".to_owned() },
+            &mut reordering,
+        );
+        assert!(
+            probe_app.notice().is_some_and(|n| n.is_alert()),
+            "{label}: ProbeSource must set alert notice, got {:?}",
+            probe_app.notice()
+        );
+        assert!(probe_app.encoding().is_none(), "{label}: ProbeSource must not open encode box");
+        assert!(probe_app.pending_encode().is_none());
+
+        let mut run_app = make_app();
+        mkvtui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut run_app,
+            Request::Encode {
+                track: "t0".to_owned(),
+                codec: Some("libopus".to_owned()),
+                bitrate: Some("128k".to_owned()),
+            },
+            &mut reordering,
+        );
+        assert!(
+            run_app.notice().is_some_and(|n| n.is_alert()),
+            "{label}: Encode must set alert notice, got {:?}",
+            run_app.notice()
+        );
+        assert!(run_app.pending_encode().is_none(), "{label}: Encode must not start pending encode");
+        assert_eq!(
+            std::fs::read_to_string(&verify_log).unwrap_or_default().lines().count(),
+            2,
+            "{label}: expected both ProbeSource and Encode to call merge.verifyTrack"
+        );
+        assert!(
+            !log_path.exists(),
+            "{label}: fake encoder should receive zero encode.source/encode.run requests, logged: {:?}",
+            std::fs::read_to_string(&log_path)
+        );
+
+        if let Some(mut enc) = encoder.take() {
+            enc.shutdown();
+        }
+        client.shutdown();
+    }
+}
+
+#[test]
+fn set_copy_malformed_applied_reply_fails_as_protocol_error() {
+    let scratch = tempfile::tempdir().expect("tempdir");
+    let baseline_state = serde_json::json!({
+        "global": {},
+        "files": [{ "id": "f0", "fileName": "/tmp/sample.mkv" }],
+        "tracks": [{ "id": "t0", "type": "audio", "file": "f0", "trackId": 0, "copy": true }],
+        "measuring": [],
+        "muxing": false,
+        "undo": {},
+        "redo": {}
+    });
+
+    for (label, applied_value) in [
+        ("scalar_bool", serde_json::json!(false)),
+        ("wrong_len", serde_json::json!([false, true])),
+    ] {
+        let script = scratch.path().join(format!("fake_setcopy_{label}.py"));
+        let state_json = baseline_state.to_string();
+        let applied_json = applied_value.to_string();
+        common::make_executable(
+            &script,
+            &format!(
+                r#"#!/usr/bin/env python3
+import json, sys
+
+STATE = json.loads({state_json:?})
+APPLIED = json.loads({applied_json:?})
+
+def read_msg():
+    length = None
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        k, _, v = line.decode("ascii").partition(":")
+        if k.lower() == "content-length":
+            length = int(v.strip())
+    body = sys.stdin.buffer.read(length)
+    return json.loads(body.decode("utf-8"))
+
+def send(obj):
+    raw = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {{len(raw)}}\r\n\r\n".encode("ascii") + raw)
+    sys.stdout.buffer.flush()
+
+while True:
+    msg = read_msg()
+    if msg is None:
+        break
+    method = msg.get("method")
+    rid = msg.get("id")
+    if rid is None:
+        continue
+    if method == "merge.setCopy":
+        send({{"jsonrpc": "2.0", "id": rid, "result": {{"applied": APPLIED, "state": STATE}}}})
+    elif method == "core.shutdown":
+        send({{"jsonrpc": "2.0", "id": rid, "result": {{}}}})
+        break
+    else:
+        send({{"jsonrpc": "2.0", "id": rid, "error": {{"code": -32601, "message": "unexpected method"}}}})
+"#,
+                state_json = state_json,
+                applied_json = applied_json,
+            ),
+        );
+
+        let mut client = mkvtui::core::client::Client::spawn(&script, &[], scratch.path()).expect("spawn fake core");
+        let mut encoder = None;
+        let mut reordering = None;
+        let init: State = serde_json::from_value(baseline_state.clone()).unwrap();
+        let baseline_sig = format!("{init:?}");
+        let mut app = App::new(init);
+
+        mkvtui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::SetCopy {
+                tracks: vec!["t0".to_owned()],
+                copy: false,
+            },
+            &mut reordering,
+        );
+        assert_eq!(
+            format!("{:?}", app.state),
+            baseline_sig,
+            "{label}: malformed merge.setCopy reply must preserve baseline state"
+        );
+        assert!(
+            app.notice().is_some_and(|n| n.is_alert()
+                && n.text().contains("unexpected backend response")),
+            "{label}: expected protocol alert notice, got {:?}",
+            app.notice()
+        );
+        client.shutdown();
+    }
 }

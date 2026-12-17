@@ -160,8 +160,6 @@ decodeRequest(QString const &method,
     return Run{p.flag(Q("overwrite")), p.flag(Q("allowIncomplete"))};
   if (method == Q("merge.extract"))
     return Extract{p.text(Q("track")), p.text(Q("path")), p.flag(Q("overwrite"))};
-  if (method == Q("merge.extractSubtitle"))
-    return ExtractSubtitle{p.text(Q("track")), p.text(Q("path")), p.flag(Q("overwrite"))};
   if (method == Q("merge.abortExtract"))
     return AbortExtract{};
   if (method == Q("identify.file"))
@@ -214,14 +212,8 @@ decodeRequest(QString const &method,
   if (method == Q("merge.replaceMetadata"))
     return ReplaceMetadata{p.text(Q("track")), p.text(Q("path"), true)};
 
-  if (method == Q("merge.setCopy")) {
-    auto hasTrack = p.has(Q("track"));
-    auto hasTracks = p.has(Q("tracks"));
-    if (hasTrack == hasTracks)
-      p.invalid(Q("track or tracks"), Q("must name exactly one selection"));
-    auto tracks = hasTrack ? QStringList{p.text(Q("track"))} : p.list(Q("tracks"));
-    return SetCopy{std::move(tracks), p.flag(Q("copy"), true)};
-  }
+  if (method == Q("merge.setCopy"))
+    return SetCopy{p.list(Q("tracks")), p.flag(Q("copy"), true)};
   if (method == Q("merge.setTrack"))
     return SetTrack{p.list(Q("tracks")), p.object(Q("props"))};
   if (method == Q("merge.editTracks")) {

@@ -32,7 +32,6 @@ pub(super) struct MarkedFile {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum AttachmentSupport {
     Combined,
-    StandaloneOnly,
     BlockedWebm,
     Unavailable,
 }
@@ -144,10 +143,7 @@ impl Opening {
             return EntryRole::Media;
         }
         if matches!(self.what, Opens::Beside)
-            && matches!(
-                self.attachment_support,
-                AttachmentSupport::Combined | AttachmentSupport::StandaloneOnly
-            )
+            && self.attachment_support == AttachmentSupport::Combined
             && crate::paths::is_attachable(&entry.name)
         {
             return EntryRole::Attachment;
@@ -675,12 +671,9 @@ impl App {
             .unwrap_or_else(crate::paths::current_directory);
 
         let attachment_support = match what {
-            Opens::Attachments => AttachmentSupport::StandaloneOnly,
-            Opens::After(_) => AttachmentSupport::Unavailable,
+            Opens::Attachments | Opens::After(_) => AttachmentSupport::Unavailable,
             Opens::Beside if self.state.global.is_webm_output() => AttachmentSupport::BlockedWebm,
-            Opens::Beside if self.supports_add_files_attachments => AttachmentSupport::Combined,
-            Opens::Beside if self.supports_cover_art => AttachmentSupport::StandaloneOnly,
-            Opens::Beside => AttachmentSupport::Unavailable,
+            Opens::Beside => AttachmentSupport::Combined,
         };
 
         let media = if matches!(what, Opens::Attachments) {
@@ -897,12 +890,6 @@ impl App {
                     target: target.clone(),
                 }),
                 Opens::Beside => match (media.is_empty(), attachments.is_empty()) {
-                    (false, false) if field.attachment_support != AttachmentSupport::Combined => {
-                        field.error = Some(
-                            "this core cannot open media and attachments together — open media first, then attach with Ctrl+O".to_owned(),
-                        );
-                        None
-                    }
                     (false, _) => Some(Request::AddFiles {
                         paths: media,
                         attachments,
@@ -1948,8 +1935,6 @@ mod tests {
             crate::model::State::default(),
             Some(format!("{}/", directory.display())),
         );
-        empty_app.learn_cover_art(true);
-        empty_app.learn_add_files_attachments(true);
         empty_app.knows_media(media_set.clone());
         empty_app.act(Action::Open);
 
@@ -2008,7 +1993,6 @@ mod tests {
             crate::preview::sample_state(),
             Some(format!("{}/", directory.display())),
         );
-        open_app.learn_cover_art(true);
         open_app.knows_media(media_set.clone());
         open_app.act(Action::Open);
         open_app.point_in_opening(idx("notes.txt"));
@@ -2041,7 +2025,6 @@ mod tests {
         let mut webm_state = crate::preview::sample_state();
         webm_state.global.effective_webm = true;
         let mut webm_app = App::starting_from(webm_state, Some(format!("{}/", directory.display())));
-        webm_app.learn_cover_art(true);
         webm_app.knows_media(media_set);
         webm_app.act(Action::Open);
         webm_app.point_in_opening(idx("font.ttf"));
@@ -2050,77 +2033,6 @@ mod tests {
         assert!(webm_app.message().is_some_and(|m| m.contains("WebM")));
 
         let _ = std::fs::remove_dir_all(&directory);
-    }
-
-    #[test]
-    fn cover_art_only_core_blocks_mixed_open_while_keeping_ctrl_o_and_standalone_attach() {
-        let scratch = std::env::temp_dir().join(format!("mkvtui-cover-only-open-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&scratch);
-        std::fs::create_dir_all(&scratch).unwrap();
-        std::fs::write(scratch.join("a.mkv"), b"mkv").unwrap();
-        std::fs::write(scratch.join("font.ttf"), b"font").unwrap();
-        std::fs::write(scratch.join("extra.nfo"), b"nfo").unwrap();
-
-        let media_set: std::collections::HashSet<String> = ["mkv"].into_iter().map(str::to_owned).collect();
-        let dir_arg = format!("{}/", scratch.display());
-
-        // Older core: coverArt = true, addFilesAttachments = false.
-        let mut open_app = App::starting_from(crate::preview::sample_state(), Some(dir_arg.clone()));
-        open_app.learn_cover_art(true);
-        open_app.knows_media(media_set.clone());
-
-        // Ctrl+O stays available and works normally.
-        assert!(open_app.is_available(Action::OpenAttachments));
-        assert_eq!(open_app.act(Action::OpenAttachments), None);
-        let ctrl_rows: Vec<String> = open_app.opening().unwrap().matches().iter().map(|e| e.name.clone()).collect();
-        let nfo_at = ctrl_rows.iter().position(|n| n == "extra.nfo").expect("extra.nfo");
-        open_app.point_in_opening(nfo_at);
-        let ctrl_req = open_app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
-        assert!(matches!(&ctrl_req, Some(Request::AddAttachments { paths }) if paths[0].ends_with("extra.nfo")));
-
-        // Single attachable Enter in `o` also commits AddAttachments cleanly.
-        open_app.key_in_opening(KeyCode::Esc, KeyModifiers::NONE);
-        open_app.act(Action::Open);
-        let rows: Vec<String> = open_app.opening().unwrap().matches().iter().map(|e| e.name.clone()).collect();
-        let mkv_at = rows.iter().position(|n| n == "a.mkv").expect("a.mkv");
-        let font_at = rows.iter().position(|n| n == "font.ttf").expect("font.ttf");
-        assert!(!opening_keys_row(open_app.opening().unwrap()).contains("WebM: no attachments"));
-
-        open_app.point_in_opening(font_at);
-        assert!(!open_app.opening().unwrap().blocked_attachment(&open_app.opening().unwrap().matches()[font_at]));
-        let single_att = open_app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
-        assert!(matches!(&single_att, Some(Request::AddAttachments { paths }) if paths[0].ends_with("font.ttf")));
-
-        // Mixed media + attachment selection in `o` refuses upfront without calling AddFiles.
-        open_app.act(Action::Open);
-        open_app.point_in_opening(mkv_at);
-        open_app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
-        open_app.point_in_opening(font_at);
-        open_app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
-        assert_eq!(open_app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE), None);
-        let field = open_app.opening().expect("mixed open refusal keeps dialog open with marks");
-        assert_eq!(field.marked_media(), 1);
-        assert_eq!(field.marked_attachments(), 1);
-        assert!(
-            field.error().is_some_and(|e| e.contains("Ctrl+O")),
-            "expected mixed open error explaining Ctrl+O, got {:?}",
-            field.error()
-        );
-
-        // Empty workspace behaves identically on mixed marks.
-        let mut empty_app = App::starting_from(crate::model::State::default(), Some(dir_arg));
-        empty_app.learn_cover_art(true);
-        empty_app.knows_media(media_set);
-        empty_app.act(Action::Open);
-        empty_app.point_in_opening(mkv_at);
-        empty_app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
-        empty_app.point_in_opening(font_at);
-        empty_app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
-        assert_eq!(empty_app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE), None);
-        let empty_field = empty_app.opening().expect("empty workspace mixed refusal keeps dialog open");
-        assert!(empty_field.error().is_some_and(|e| e.contains("Ctrl+O")));
-
-        let _ = std::fs::remove_dir_all(&scratch);
     }
 
     #[test]
