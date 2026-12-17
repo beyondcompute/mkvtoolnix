@@ -1,9 +1,13 @@
 #include "common/common_pch.h"
 
+#include <limits>
 #include <QJsonValue>
+#include <QMap>
+#include <QPair>
 
 #include "common/bcp47.h"
 #include "common/qt.h"
+#include "common/strings/parsing.h"
 #include "mkvtoolnix-core/track_props.h"
 #include "mkvtoolnix-gui/merge/attachment.h"
 
@@ -83,6 +87,83 @@ findTrackProperty(QString const &key) {
   return nullptr;
 }
 
+std::optional<ParsedDelay>
+parseDelayValue(QString const &raw,
+                QString &error,
+                QString const &fieldName,
+                QString const &stretchFieldName) {
+  auto trimmed = raw.trimmed();
+  if (trimmed.isEmpty())
+    return ParsedDelay{true, false, 0};
+
+  if (trimmed == Q("reset"))
+    return ParsedDelay{false, true, 0};
+
+  if (trimmed.contains(QLatin1Char{','})) {
+    error = Q("%1 must be whole milliseconds (or \"reset\"), not a combined sync expression; put the stretch factor in %2")
+              .arg(fieldName, stretchFieldName);
+    return {};
+  }
+
+  int64_t ms = 0;
+  if (!mtx::string::parse_number(to_utf8(trimmed), ms)) {
+    error = Q("%1 must be whole milliseconds (e.g. -200) or \"reset\", got %2").arg(fieldName, raw);
+    return {};
+  }
+
+  constexpr auto minMs = std::numeric_limits<int64_t>::min() / 1'000'000;
+  constexpr auto maxMs = std::numeric_limits<int64_t>::max() / 1'000'000;
+  if ((ms < minMs) || (ms > maxMs)) {
+    error = Q("%1 is out of range: %2").arg(fieldName, raw);
+    return {};
+  }
+
+  return ParsedDelay{false, false, ms};
+}
+
+std::optional<ParsedStretchBy>
+parseStretchByValue(QString const &raw,
+                    QString &error,
+                    QString const &fieldName) {
+  auto trimmed = raw.trimmed();
+  if (trimmed.isEmpty())
+    return ParsedStretchBy{true, {1, 1}};
+
+  if (trimmed.contains(QLatin1Char{','}) || (trimmed.count(QLatin1Char{'/'}) > 1)) {
+    error = Q("%1 must be a positive factor or ratio (e.g. 1.0303 or 25/24), got %2").arg(fieldName, raw);
+    return {};
+  }
+
+  mtx_mp_rational_t factor{1, 1};
+  auto utf8 = to_utf8(trimmed);
+  auto slash = utf8.find('/');
+  auto parsed = false;
+  if (slash != std::string::npos) {
+    mtx_mp_rational_t num, den;
+    auto lhs = utf8.substr(0, slash);
+    auto rhs = utf8.substr(slash + 1);
+    if (!lhs.empty()
+        && !rhs.empty()
+        && mtx::string::parse_floating_point_number_as_rational(lhs, num)
+        && mtx::string::parse_floating_point_number_as_rational(rhs, den)
+        && (num > mtx_mp_rational_t{0, 1})
+        && (den > mtx_mp_rational_t{0, 1})) {
+      factor = num / den;
+      parsed = factor > mtx_mp_rational_t{0, 1};
+    }
+  } else {
+    parsed = mtx::string::parse_floating_point_number_as_rational(utf8, factor)
+          && (factor > mtx_mp_rational_t{0, 1});
+  }
+
+  if (!parsed) {
+    error = Q("%1 must be a positive factor or ratio (e.g. 1.0303 or 25/24), got %2").arg(fieldName, raw);
+    return {};
+  }
+
+  return ParsedStretchBy{false, factor};
+}
+
 namespace {
 
 // Returns the value actually stored, which is not always the value asked for --
@@ -152,9 +233,19 @@ applyOne(Merge::Track *track,
   if      (key == Q("name"))            { if (track) track->m_name            = text; }
   else if (key == Q("tags"))            { if (track) track->m_tags            = text; }
   else if (key == Q("characterSet"))    { if (track) track->m_characterSet    = text; }
-  else if (key == Q("delay"))           { if (track) track->m_delay           = text; }
-  else if (key == Q("stretchBy"))       { if (track) track->m_stretchBy       = text; }
-  else if (key == Q("defaultDuration")) { if (track) track->m_defaultDuration = text; }
+  else if (key == Q("delay")) {
+    if (!parseDelayValue(text, error))
+      return {};
+    text = text.trimmed();
+    if (track)
+      track->m_delay = text;
+  } else if (key == Q("stretchBy")) {
+    if (!parseStretchByValue(text, error))
+      return {};
+    text = text.trimmed();
+    if (track)
+      track->m_stretchBy = text;
+  } else if (key == Q("defaultDuration")) { if (track) track->m_defaultDuration = text; }
   else {
     error = Q("no setter for %1").arg(key);
     return {};
@@ -196,6 +287,10 @@ setTrackProperties(Merge::MuxConfig &config,
                    QList<TrackPropertyEdit> const &edits) {
   SetTracksResult result;
 
+  auto const *delayProp   = findTrackProperty(Q("delay"));
+  auto const *stretchProp = findTrackProperty(Q("stretchBy"));
+  QMap<Merge::Track *, QPair<QString, QString>> effectiveTiming;
+
   for (auto const &edit : edits) {
     auto const &props = edit.props;
     if (props.isEmpty()) {
@@ -216,6 +311,25 @@ setTrackProperties(Merge::MuxConfig &config,
       }
       if (!applyOne(nullptr, *property, it.value(), result.error))
         return result;
+    }
+
+    auto embedded = std::get_if<Merge::Track *>(&edit.row);
+    if (embedded && *embedded) {
+      auto *track = *embedded;
+      if (!effectiveTiming.contains(track))
+        effectiveTiming.insert(track, qMakePair(track->m_delay.trimmed(), track->m_stretchBy.trimmed()));
+      auto &timing = effectiveTiming[track];
+      if (delayProp->appliesToType(track->m_type) && props.contains(Q("delay")))
+        timing.first = props.value(Q("delay")).toString().trimmed();
+      if (stretchProp->appliesToType(track->m_type) && props.contains(Q("stretchBy")))
+        timing.second = props.value(Q("stretchBy")).toString().trimmed();
+    }
+  }
+
+  for (auto it = effectiveTiming.cbegin(); it != effectiveTiming.cend(); ++it) {
+    if ((it.value().first == Q("reset")) && !it.value().second.isEmpty()) {
+      result.error = Q("delay \"reset\" cannot be combined with stretchBy");
+      return result;
     }
   }
 

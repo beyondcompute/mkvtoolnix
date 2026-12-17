@@ -143,44 +143,34 @@ effectiveMatroskaStartNs(Merge::Track const &track) {
   return *trackMin - globalOffset;
 }
 
-QString
+std::optional<QString>
 composeDelayWithResidualOffset(QString const &originalDelay,
                                QString const &stretchBy,
-                               int64_t deltaNs) {
+                               int64_t deltaNs,
+                               QString &error) {
   if (std::abs(deltaNs) <= 1'000'000)
     return originalDelay;
 
-  auto trimmed = originalDelay.trimmed();
-  int64_t existingMs = 0;
-  if (!trimmed.isEmpty() && !mtx::string::parse_number(to_utf8(trimmed), existingMs))
-    return originalDelay;
+  auto parsedDelay = parseDelayValue(originalDelay, error);
+  if (!parsedDelay)
+    return {};
 
-  mtx_mp_rational_t factor{1, 1};
-  auto stretch = to_utf8(stretchBy.trimmed());
-  if (!stretch.empty()) {
-    mtx_mp_rational_t parsedFactor{1, 1};
-    auto parsed = false;
-    auto slash = stretch.find('/');
-    if (slash != std::string::npos) {
-      mtx_mp_rational_t num, den;
-      if (mtx::string::parse_floating_point_number_as_rational(stretch.substr(0, slash), num)
-          && mtx::string::parse_floating_point_number_as_rational(stretch.substr(slash + 1), den)
-          && (num > mtx_mp_rational_t{0, 1}) && (den > mtx_mp_rational_t{0, 1})) {
-        parsedFactor = num / den;
-        parsed = true;
-      }
-    } else {
-      parsed = mtx::string::parse_floating_point_number_as_rational(stretch, parsedFactor)
-            && (parsedFactor > mtx_mp_rational_t{0, 1});
+  auto parsedStretch = parseStretchByValue(stretchBy, error);
+  if (!parsedStretch)
+    return {};
+
+  if (parsedDelay->reset) {
+    if (!parsedStretch->empty) {
+      error = Q("delay \"reset\" cannot be combined with stretchBy");
+      return {};
     }
-    if (parsed)
-      factor = parsedFactor;
+    return Q("reset");
   }
 
-  auto shiftMs = mtx::to_int_rounded(factor * mtx::rational(deltaNs, int64_t{1'000'000}));
-  auto combined = existingMs + shiftMs;
-  if ((combined == 0) && trimmed.isEmpty())
-    return {};
+  auto shiftMs = mtx::to_int_rounded(parsedStretch->factor * mtx::rational(deltaNs, int64_t{1'000'000}));
+  auto combined = parsedDelay->ms + shiftMs;
+  if ((combined == 0) && parsedDelay->empty)
+    return QString{};
 
   return QString::number(combined);
 }
@@ -1693,6 +1683,16 @@ Server::dispatch(Rpc::Request const &request) {
     if (!replacement)
       return DispatchResult::error(RpcError::InvalidParams, Q("the encoded file must contain one audio stream"));
 
+    std::optional<QString> composedDelay;
+    if (auto origStart = effectiveMatroskaStartNs(*original), replStart = effectiveMatroskaStartNs(*replacement);
+        origStart && replStart) {
+      QString timingError;
+      composedDelay = composeDelayWithResidualOffset(original->m_delay, original->m_stretchBy, *origStart - *replStart, timingError);
+      if (!composedDelay)
+        return DispatchResult::error(RpcError::InvalidParams,
+                                     Q("cannot adjust track timing for encoded replacement: %1").arg(timingError));
+    }
+
     auto findTrackTagsRow = [](Merge::Track const &owner) -> Merge::Track * {
       if (!owner.m_file)
         return nullptr;
@@ -1757,9 +1757,7 @@ Server::dispatch(Rpc::Request const &request) {
     replacement->m_cues                 = original->m_cues;
     replacement->m_audioEmphasis        = original->m_audioEmphasis;
     replacement->m_delay                = original->m_delay;
-    if (auto origStart = effectiveMatroskaStartNs(*original), replStart = effectiveMatroskaStartNs(*replacement);
-        origStart && replStart)
-      replacement->m_delay = composeDelayWithResidualOffset(original->m_delay, original->m_stretchBy, *origStart - *replStart);
+    replacement->m_delay                = composedDelay ? *composedDelay : original->m_delay;
     replacement->m_stretchBy            = original->m_stretchBy;
     // Custom timestamps are refused upfront above.
     replacement->m_timestamps.clear();

@@ -32,11 +32,13 @@
 
 #include "common/common_pch.h"
 
+#include <optional>
 #include <variant>
 
 #include <QJsonObject>
 #include <QString>
 
+#include "common/math_fwd.h"
 #include "mkvtoolnix-gui/merge/track.h"
 
 namespace mtx::gui::Core {
@@ -109,6 +111,24 @@ struct TrackPropertyEdit {
   EditableRow row;
   QJsonObject props;
 };
+
+struct ParsedDelay {
+  bool    empty{};
+  bool    reset{};
+  int64_t ms{};
+};
+
+struct ParsedStretchBy {
+  bool              empty{};
+  mtx_mp_rational_t factor{1, 1};
+};
+
+// Shared syntax for `--sync` / `--chapter-sync` timing fields.
+std::optional<ParsedDelay> parseDelayValue(QString const &raw, QString &error,
+                                           QString const &fieldName = Q("delay"),
+                                           QString const &stretchFieldName = Q("stretchBy"));
+std::optional<ParsedStretchBy> parseStretchByValue(QString const &raw, QString &error,
+                                                   QString const &fieldName = Q("stretchBy"));
 
 // Validates all edits before writing any. Each result reports what reached
 // the track or why the property did not apply.

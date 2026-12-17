@@ -2221,7 +2221,7 @@ scenario "every property that can be written can be read back" do |c, tmp_dir|
          "compression reads #{track['compression'].inspect}, which is not one of #{choices.inspect}")
 
   # Round trip, for a property of each kind.
-  { "delay" => "-150ms", "compression" => "zlib", "commentary" => true }.each do |key, value|
+  { "delay" => "-150", "compression" => "zlib", "commentary" => true }.each do |key, value|
     c.result("merge.setTrack", "tracks" => [ track["id"] ], "props" => { key => value })
     back = c.result("merge.state")["tracks"].find { |t| t["id"] == track["id"] }
     expect(back[key] == value, "#{key} was written as #{value.inspect} and reads as #{back[key].inspect}")
@@ -5554,6 +5554,81 @@ scenario "installEncodedTrack compensates residual Matroska start offset and com
   min_ts = probed["tracks"].find { |t| t["type"] == "audio" }.dig("properties", "minimum_timestamp")
   expect(min_ts && (min_ts - 2_500_000_000).abs <= 5_000_000,
          "expected final audio minimum_timestamp near 2.5s, got #{min_ts.inspect}")
+
+  # 3. Valid pair delay = "500", stretchBy = "2": original mux and replacement mux both start at ~4.500 s.
+  c.result("merge.new", "paths" => [ src_2s ])
+  orig = c.result("merge.state")["tracks"].find { |t| t["type"] == "audio" }.fetch("id")
+  c.result("merge.setTrack", "tracks" => [ orig ], "props" => { "delay" => "500", "stretchBy" => "2" })
+  out_stretched_orig = File.join(tmp_dir, "muxed_stretched_orig.mka")
+  c.result("merge.set", "key" => "destination", "value" => out_stretched_orig)
+  c.result("merge.run", "overwrite" => true)
+  expect(c.wait_for_notification("merge.finished")["params"]["status"] == "ok", "stretched original mux failed")
+  probed_orig = JSON.parse(Open3.capture2(MKVMERGE, "-J", out_stretched_orig).first)
+  min_orig = probed_orig["tracks"].find { |t| t["type"] == "audio" }.dig("properties", "minimum_timestamp")
+  expect(min_orig && (min_orig - 4_500_000_000).abs <= 5_000_000,
+         "expected original stretched minimum_timestamp near 4.5s, got #{min_orig.inspect}")
+
+  installed_stretched = c.result("merge.installEncodedTrack", "track" => orig, "path" => repl_zero)
+  rep_stretched = installed_stretched["state"]["tracks"].find { |t| t["id"] == installed_stretched["track"] }
+  expect(rep_stretched["delay"] == "4500" && rep_stretched["stretchBy"] == "2",
+         "expected composed delay 4500 with stretchBy 2, got #{rep_stretched.inspect}")
+  out_stretched_repl = File.join(tmp_dir, "muxed_stretched_repl.mka")
+  c.result("merge.set", "key" => "destination", "value" => out_stretched_repl)
+  c.result("merge.run", "overwrite" => true)
+  expect(c.wait_for_notification("merge.finished")["params"]["status"] == "ok", "stretched replacement mux failed")
+  probed_repl = JSON.parse(Open3.capture2(MKVMERGE, "-J", out_stretched_repl).first)
+  min_repl = probed_repl["tracks"].find { |t| t["type"] == "audio" }.dig("properties", "minimum_timestamp")
+  expect(min_repl && (min_repl - 4_500_000_000).abs <= 5_000_000,
+         "expected replacement stretched minimum_timestamp near 4.5s, got #{min_repl.inspect}")
+
+  # 4. Special delay = "reset" preserves "reset" across installEncodedTrack, and rejects combination with stretchBy.
+  c.result("merge.new", "paths" => [ src_2s ])
+  orig = c.result("merge.state")["tracks"].find { |t| t["type"] == "audio" }.fetch("id")
+  c.result("merge.setTrack", "tracks" => [ orig ], "props" => { "delay" => "reset" })
+  combo_err = c.call("merge.setTrack", "tracks" => [ orig ], "props" => { "stretchBy" => "2" })["error"]
+  expect(combo_err && combo_err["code"] == -32602, "expected reset + stretchBy refusal, got #{combo_err.inspect}")
+  installed_reset = c.result("merge.installEncodedTrack", "track" => orig, "path" => repl_zero)
+  rep_reset = installed_reset["state"]["tracks"].find { |t| t["id"] == installed_reset["track"] }
+  expect(rep_reset["delay"] == "reset", "expected delay reset preserved, got #{rep_reset.inspect}")
+
+  # 5. Malformed delay / stretchBy / chapter timing edits refuse atomically without changing state or undo.
+  c.result("merge.new", "paths" => [ src_2s ])
+  orig = c.result("merge.state")["tracks"].find { |t| t["type"] == "audio" }.fetch("id")
+  before_err = c.result("merge.state")
+  err_ms = c.call("merge.setTrack", "tracks" => [ orig ], "props" => { "delay" => "-150ms" })["error"]
+  expect(err_ms && err_ms["code"] == -32602, "expected -150ms refusal, got #{err_ms.inspect}")
+  err_combined = c.call("merge.setTrack", "tracks" => [ orig ], "props" => { "delay" => "500,2" })["error"]
+  expect(err_combined && err_combined["code"] == -32602 && err_combined["message"].include?("stretchBy"),
+         "expected combined sync error pointing to stretchBy, got #{err_combined.inspect}")
+  %w[ 0 1/0 2x ].each do |bad_stretch|
+    err_s = c.call("merge.setTrack", "tracks" => [ orig ], "props" => { "stretchBy" => bad_stretch })["error"]
+    expect(err_s && err_s["code"] == -32602, "expected invalid stretchBy #{bad_stretch.inspect} refusal, got #{err_s.inspect}")
+  end
+  mixed_err = c.call("merge.setTrack", "tracks" => [ orig ], "props" => { "name" => "ShouldNotStick", "delay" => "-150ms" })["error"]
+  expect(mixed_err && mixed_err["code"] == -32602, "expected mixed batch refusal, got #{mixed_err.inspect}")
+  after_err = c.result("merge.state")
+  expect(after_err["tracks"] == before_err["tracks"] && after_err["undo"] == before_err["undo"],
+         "invalid mixed edit mutated track state or undo: #{after_err.inspect}")
+
+  [ [ "chapter-delay", "-150ms" ], [ "chapter-delay", "500,2" ], [ "chapter-stretch-by", "0" ], [ "chapter-stretch-by", "1/0" ] ].each do |k, v|
+    chap_err = c.call("merge.set", "key" => k, "value" => v)["error"]
+    expect(chap_err && chap_err["code"] == -32602, "expected invalid #{k}=#{v.inspect} refusal, got #{chap_err.inspect}")
+  end
+
+  # 6. Legacy .mtxcfg with unparseable combined delay refuses installEncodedTrack before installing replacement.
+  legacy_cfg = File.join(tmp_dir, "legacy_combined_delay.mtxcfg")
+  c.result("merge.save", "path" => legacy_cfg, "persistMetadata" => false)
+  legacy_json = JSON.parse(File.read(legacy_cfg))
+  legacy_json["input"]["files"]["0"]["tracks"]["0"]["delay"] = "500,2"
+  File.write(legacy_cfg, JSON.generate(legacy_json))
+  opened_legacy = c.result("merge.open", "path" => legacy_cfg)
+  legacy_orig = opened_legacy["tracks"].find { |t| t["type"] == "audio" }.fetch("id")
+  legacy_err = c.call("merge.installEncodedTrack", "track" => legacy_orig, "path" => repl_zero)["error"]
+  expect(legacy_err && legacy_err["code"] == -32602 && legacy_err["message"].include?("stretchBy"),
+         "expected legacy invalid timing refusal before installEncodedTrack, got #{legacy_err.inspect}")
+  after_legacy = c.result("merge.state")
+  expect(after_legacy["tracks"] == opened_legacy["tracks"] && after_legacy["undo"] == opened_legacy["undo"],
+         "failed installEncodedTrack mutated state or undo: #{after_legacy.inspect}")
 end
 
 scenario "installEncodedTrack preserves unchecked and overridden track tags and verifies final muxed tags" do |c, tmp_dir|

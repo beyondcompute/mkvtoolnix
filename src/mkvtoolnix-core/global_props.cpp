@@ -6,6 +6,7 @@
 #include "common/bcp47.h"
 #include "common/qt.h"
 #include "mkvtoolnix-core/global_props.h"
+#include "mkvtoolnix-core/track_props.h"
 #include "mkvtoolnix-gui/merge/mux_output.h"
 
 namespace mtx::gui::Core {
@@ -222,9 +223,27 @@ setGlobalProperty(Merge::MuxConfig &config,
   else if (key == Q("next-segment-uid"))                config.m_nextSegmentUID                 = text;
   else if (key == Q("chapters"))                        config.m_chapters                       = (!text.isEmpty() && text.contains(Q(".."))) ? Merge::resolvePathPreservingLeaf(text) : text;
   else if (key == Q("chapter-charset"))                 config.m_chapterCharacterSet            = text;
-  else if (key == Q("chapter-delay"))                   config.m_chapterDelay                   = text;
-  else if (key == Q("chapter-stretch-by"))              config.m_chapterStretchBy               = text;
-  else if (key == Q("chapter-cue-name-format"))         config.m_chapterCueNameFormat           = text;
+  else if (key == Q("chapter-delay")) {
+    auto parsed = parseDelayValue(text, error, Q("chapter-delay"), Q("chapter-stretch-by"));
+    if (!parsed)
+      return {};
+    if (parsed->reset && !config.m_chapterStretchBy.trimmed().isEmpty()) {
+      error = Q("chapter-delay \"reset\" cannot be combined with chapter-stretch-by");
+      return {};
+    }
+    text = text.trimmed();
+    config.m_chapterDelay = text;
+  } else if (key == Q("chapter-stretch-by")) {
+    auto parsed = parseStretchByValue(text, error, Q("chapter-stretch-by"));
+    if (!parsed)
+      return {};
+    if (!parsed->empty && (config.m_chapterDelay.trimmed() == Q("reset"))) {
+      error = Q("chapter-delay \"reset\" cannot be combined with chapter-stretch-by");
+      return {};
+    }
+    text = text.trimmed();
+    config.m_chapterStretchBy = text;
+  } else if (key == Q("chapter-cue-name-format"))         config.m_chapterCueNameFormat           = text;
   else if (key == Q("chapter-generation-name-template")) config.m_chapterGenerationNameTemplate = text;
   else if (key == Q("chapter-generation-interval"))     config.m_chapterGenerationInterval      = text;
   else {
