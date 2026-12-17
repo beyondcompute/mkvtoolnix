@@ -26,6 +26,7 @@
 # exit code of 2 needs a genuine error -- and the front-end contract is the
 # #GUI# protocol plus the exit code, not whatever produced them.
 
+require "fileutils"
 require "json"
 
 case_dir = ENV["MTXCORE_FAKE_CASE_DIR"]
@@ -67,6 +68,40 @@ if mux_script && !mux_script.empty? && ARGV.include?("--gui-mode")
     # else is replayed verbatim.
     if line.start_with?("#pid ")
       File.write(line.split(" ", 2).last, Process.pid.to_s)
+      next
+    end
+
+    if line.start_with?("#touch ")
+      path = line.split(" ", 2).last
+      FileUtils.mkdir_p(File.dirname(path))
+      File.write(path, "")
+      next
+    end
+
+    if line.start_with?("#wait ")
+      parts    = line.split(" ", 3)
+      path     = parts[1]
+      timeout  = (parts[2] || "5").to_f
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+      until File.exist?(path)
+        if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+          warn "fake-mkvmerge: timed out waiting for #{path}"
+          exit 2
+        end
+        sleep 0.01
+      end
+      next
+    end
+
+    if line.start_with?("#split ")
+      if at && args[at + 1]
+        base_out = args[at + 1]
+        out_dir  = File.dirname(base_out)
+        FileUtils.rm_f(base_out)
+        line.split(" ")[1..].each_with_index do |name, idx|
+          File.write(File.join(out_dir, name), "split part #{idx}: #{name}\n")
+        end
+      end
       next
     end
 

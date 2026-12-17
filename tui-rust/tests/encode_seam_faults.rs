@@ -130,7 +130,13 @@ impl Harness {
 
     fn confirm_encode(&mut self) {
         self.act(Action::Encode);
-        assert!(self.stage.app.encoding().is_some(), "encode box did not open");
+        assert!(
+            self.stage.app.encoding().is_some(),
+            "encode box did not open (focus={:?}, selected={:?}, notice={:?})",
+            self.stage.app.focus(),
+            self.stage.app.selected(),
+            self.stage.app.notice()
+        );
         if let Some(req) = self
             .stage
             .app
@@ -480,4 +486,213 @@ fn late_abort_refusal_installs_completed_encode_in_both_orders_and_disconnect_cl
     let copy_before = h.stage.app.state.tracks[0].copy;
     h.act(Action::ToggleCopy);
     assert_ne!(h.stage.app.state.tracks[0].copy, copy_before);
+}
+
+#[cfg(unix)]
+#[test]
+fn two_alike_tracks_late_abort_installs_intended_payload_once_and_inflight_swap_refuses_cleanly() {
+    let Some(mut h) = Harness::setup(&["AlikeA.wav", "AlikeB.wav"]) else {
+        return;
+    };
+
+    // Write a distinct non-zero 2400-frame WAV payload into encoded_template.wav so we can prove
+    // exact payload installation on the intended track only.
+    let template_path = h.dir.path().join("encoded_template.wav");
+    {
+        let pcm: Vec<u8> = std::iter::repeat_n(0x1234i16, 2_400 * 2)
+            .flat_map(i16::to_le_bytes)
+            .collect();
+        let mut wav = Vec::with_capacity(44 + pcm.len());
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&((36 + pcm.len()) as u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&48_000u32.to_le_bytes());
+        wav.extend_from_slice(&192_000u32.to_le_bytes());
+        wav.extend_from_slice(&4u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&pcm);
+        std::fs::write(&template_path, &wav).expect("write distinct template wav");
+    }
+    let expected_payload = std::fs::read(&template_path).expect("read template wav");
+
+    let first_id = h.stage.app.state.tracks[0].id.clone();
+    let second_id = h.stage.app.state.tracks[1].id.clone();
+    for _ in 0..8 {
+        if h.stage.app.selected().as_slice() == [second_id.as_str()] {
+            break;
+        }
+        h.act(Action::MoveCursor(Direction::Down));
+    }
+    assert_eq!(
+        h.stage.app.selected(),
+        vec![second_id.clone()],
+        "cursor should select the second alike audio track"
+    );
+
+    h.start_gated("gate_late_abort_finished_first");
+    h.release();
+    h.act(Action::Encode);
+    h.settle("late abort on two alike tracks");
+
+    assert_eq!(h.stage.app.state.files.len(), 3, "expected exactly 1 added file");
+    assert_eq!(h.stage.app.state.tracks.len(), 3, "expected exactly 1 replacement track");
+    assert!(
+        h.stage
+            .app
+            .state
+            .tracks
+            .iter()
+            .find(|t| t.id == first_id)
+            .is_some_and(|t| t.copy),
+        "first alike track must stay copied and untouched"
+    );
+    assert!(
+        h.stage
+            .app
+            .state
+            .tracks
+            .iter()
+            .find(|t| t.id == second_id)
+            .is_some_and(|t| !t.copy),
+        "second alike track must be replaced and unticked"
+    );
+    let installed_track = h
+        .stage
+        .app
+        .state
+        .tracks
+        .iter()
+        .find(|t| t.id != first_id && t.id != second_id)
+        .expect("replacement track present");
+    assert!(installed_track.copy, "replacement track must be enabled");
+    let installed_file = h
+        .stage
+        .app
+        .state
+        .files
+        .iter()
+        .find(|f| installed_track.file.as_deref() == Some(f.id.as_str()))
+        .expect("replacement file present");
+    let actual_payload =
+        std::fs::read(&installed_file.file_name).expect("read installed replacement payload");
+    assert_eq!(
+        actual_payload, expected_payload,
+        "installed payload must match encoded_template.wav byte-for-byte"
+    );
+
+    // Part 2: In-flight Matroska swap before installEncodedTrack refuses cleanly, then valid
+    // restore recovers in the same session.
+    let Some(mkvmerge) = common::mkvmerge_binary() else {
+        return;
+    };
+    let wav_a = h.dir.path().join("swap_a.wav");
+    let wav_b = h.dir.path().join("swap_b.wav");
+    common::write_wav(&wav_a, 9_600);
+    common::write_wav(&wav_b, 14_400);
+    let orig_mkv = h.dir.path().join("inflight_orig.mkv");
+    let swapped_mkv = h.dir.path().join("inflight_swapped.mkv");
+    common::run_mkvmerge(
+        &mkvmerge,
+        &orig_mkv,
+        &[wav_a.to_str().unwrap(), wav_b.to_str().unwrap()],
+    );
+    common::run_mkvmerge(
+        &mkvmerge,
+        &swapped_mkv,
+        &[wav_b.to_str().unwrap(), wav_a.to_str().unwrap()],
+    );
+    let orig_bytes = std::fs::read(&orig_mkv).expect("read orig mkv");
+
+    let mut reordering = None;
+    mkvtui::session::apply(
+        &mut h.core,
+        &mut h.encoder,
+        &mut h.stage.app,
+        Request::StartFrom {
+            paths: vec![orig_mkv.to_string_lossy().into_owned()],
+        },
+        &mut reordering,
+    );
+    let mkv_track0 = h.stage.app.state.tracks[0].id.clone();
+    for _ in 0..8 {
+        h.act(Action::MoveCursor(Direction::Up));
+    }
+    h.act(Action::Focus(Pane::Tracks));
+    for _ in 0..8 {
+        if h.stage.app.focus() == mkvtui::app::Focus::Tracks
+            && h.stage.app.selected().as_slice() == [mkv_track0.as_str()]
+        {
+            break;
+        }
+        h.act(Action::MoveCursor(Direction::Down));
+    }
+    h.act(Action::Focus(Pane::Tracks));
+    assert_eq!(h.stage.app.selected(), vec![mkv_track0.clone()]);
+
+    let _ = std::fs::remove_file(&h.release_flag);
+    h.start_gated("gate_ok");
+    std::fs::copy(&swapped_mkv, &orig_mkv).expect("swap mkv during in-flight encode");
+    h.release();
+    h.settle("in-flight Matroska swap refusal before installEncodedTrack");
+
+    assert!(
+        h.stage
+            .app
+            .notice()
+            .is_some_and(|n| n.is_alert() && n.text().contains("UID mismatch")),
+        "expected UID mismatch alert notice, got {:?}",
+        h.stage.app.notice()
+    );
+    assert_eq!(
+        h.stage.app.state.files.len(),
+        1,
+        "refused installEncodedTrack must not add a replacement file"
+    );
+    assert!(
+        h.stage
+            .app
+            .state
+            .tracks
+            .iter()
+            .find(|t| t.id == mkv_track0)
+            .is_some_and(|t| t.copy),
+        "refused installEncodedTrack must keep original track enabled"
+    );
+
+    // Same-session recovery after restoring the original container.
+    std::fs::write(&orig_mkv, &orig_bytes).expect("restore orig mkv");
+    let _ = std::fs::remove_file(&h.release_flag);
+    h.start_gated("gate_ok");
+    h.release();
+    h.settle("valid Matroska recovery after restore");
+
+    assert_eq!(
+        h.stage.app.state.files.len(),
+        2,
+        "recovered encode in same session must install replacement file"
+    );
+    assert!(
+        h.stage
+            .app
+            .state
+            .tracks
+            .iter()
+            .find(|t| t.id == mkv_track0)
+            .is_some_and(|t| !t.copy),
+        "recovered install must untick original track"
+    );
+    assert!(
+        h.stage
+            .app
+            .state
+            .tracks
+            .iter()
+            .any(|t| t.file.as_deref() != Some(h.stage.app.state.files[0].id.as_str()) && t.copy),
+        "recovered replacement track must be enabled"
+    );
 }

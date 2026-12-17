@@ -1,5 +1,7 @@
 #include "common/common_pch.h"
 
+#include <optional>
+
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
@@ -24,6 +26,20 @@
 namespace mtx::gui::Merge {
 
 namespace {
+
+std::optional<std::size_t>
+testFaultIndex(char const *name) {
+  if (!qEnvironmentVariableIsSet("MTXCORE_TEST_MODE"))
+    return std::nullopt;
+
+  auto const raw = qEnvironmentVariable(name);
+  if (raw.isEmpty())
+    return std::nullopt;
+
+  bool ok        = false;
+  auto const val = raw.toULongLong(&ok);
+  return ok ? std::optional<std::size_t>{static_cast<std::size_t>(val)} : std::nullopt;
+}
 
 struct PromotedOutput {
   QString source;
@@ -443,7 +459,7 @@ MuxOutput::publish(bool overwrite,
     approvals.insert(approval.value(Q("path")).toString(), approval.value(Q("identity")));
   }
 
-  for (auto const &name : working.entryList(QDir::Files | QDir::Hidden)) {
+  for (auto const &name : working.entryList(QDir::Files | QDir::Hidden, QDir::Name)) {
     auto destination = m_parent.filePath(name);
     QFileInfo info{destination};
     auto exists = info.exists() || info.isSymLink();
@@ -506,7 +522,9 @@ MuxOutput::publish(bool overwrite,
       break;
     }
 
-    if (!QFile::rename(output.source, output.destination)) {
+    auto const failPublishIdx = testFaultIndex("MTXCORE_TEST_FAIL_PUBLISH_INDEX");
+    auto const publishIndex   = static_cast<std::size_t>(&output - outputs.data());
+    if ((failPublishIdx == publishIndex) || !QFile::rename(output.source, output.destination)) {
       if (output.hadDestination && !QFile::rename(output.backup, output.destination))
         report(QY("The previous output could not be restored and is still available at: %1").arg(output.backup), false);
 
@@ -519,16 +537,18 @@ MuxOutput::publish(bool overwrite,
   }
 
   if (failed) {
+    auto const failRestoreIdx = testFaultIndex("MTXCORE_TEST_FAIL_RESTORE_INDEX");
     for (auto it = outputs.rbegin(); it != outputs.rend(); ++it) {
       if (!it->installed)
         continue;
 
+      auto const restoreIndex = static_cast<std::size_t>(&(*it) - outputs.data());
       if (!QFile::remove(it->destination)) {
         if (it->hadDestination)
           report(QY("The previous output could not be restored and is still available at: %1").arg(it->backup), false);
         continue;
       }
-      if (it->hadDestination && !QFile::rename(it->backup, it->destination))
+      if (it->hadDestination && ((failRestoreIdx == restoreIndex) || !QFile::rename(it->backup, it->destination)))
         report(QY("The previous output could not be restored and is still available at: %1").arg(it->backup), false);
     }
 

@@ -1980,3 +1980,233 @@ fn properties_uid_arrives_as_decimal_string_for_tracks_and_embedded_attachments(
         assert_eq!(decoded.files.len(), 1);
     });
 }
+
+#[cfg(unix)]
+#[test]
+fn scripted_core_disconnect_and_malformed_reply_on_add_files_fail_loudly() {
+    use mkvtui::core::client::{CallError, Client};
+    use mkvtui::session;
+    use mkvtui::wire;
+
+    let scratch = tempfile::tempdir().expect("scratch tempdir");
+    let first_srt = scratch.path().join("First.srt");
+    let second_srt = scratch.path().join("Second.srt");
+    common::write_srt(&first_srt);
+    common::write_srt(&second_srt);
+    let first_str = first_srt.to_string_lossy().into_owned();
+    let second_str = second_srt.to_string_lossy().into_owned();
+
+    let baseline_state: State = {
+        let Some(mut real) = common::connect_core(scratch.path()) else {
+            return;
+        };
+        let raw = real
+            .call("merge.new", json!({ "paths": [first_str] }))
+            .expect("baseline merge.new");
+        let state: State = serde_json::from_value(raw).expect("decode baseline state");
+        real.shutdown();
+        state
+    };
+    let state_sig = |s: &State| {
+        (
+            s.files
+                .iter()
+                .map(|f| (f.id.clone(), f.file_name.clone()))
+                .collect::<Vec<_>>(),
+            s.tracks
+                .iter()
+                .map(|t| (t.id.clone(), t.copy, t.file.clone()))
+                .collect::<Vec<_>>(),
+            s.global.destination.clone(),
+            s.undo.can,
+            s.redo.can,
+        )
+    };
+    let baseline_sig = state_sig(&baseline_state);
+
+    let read_one_frame_then = |name: &str, python_tail: &str| {
+        let script = scratch.path().join(name);
+        let body = format!(
+            r#"#!/usr/bin/env python3
+import sys
+
+def read_frame():
+    length = None
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        if line.lower().startswith(b"content-length:"):
+            length = int(line.split(b":", 1)[1].strip())
+    if length is None:
+        return None
+    return sys.stdin.buffer.read(length)
+
+frame = read_frame()
+if frame is None:
+    sys.exit(1)
+{python_tail}
+"#
+        );
+        common::make_executable(&script, &body);
+        script
+    };
+
+    // 1. Core disconnects immediately after receiving merge.addFiles.
+    let disconnect_bin = read_one_frame_then("core-disconnect", "sys.exit(0)");
+    {
+        let mut client =
+            Client::spawn(&disconnect_bin, &[], scratch.path()).expect("spawn disconnect stub");
+        let err = client
+            .ask(wire::AddFiles {
+                paths: vec![second_str.clone()],
+                select: None,
+                attachments: vec![],
+            })
+            .expect_err("disconnect on merge.addFiles must fail loudly");
+        assert!(
+            matches!(err, CallError::Disconnected(_)),
+            "expected Disconnected error, got {err:?}"
+        );
+        client.shutdown();
+    }
+    {
+        let mut client = Client::spawn(&disconnect_bin, &[], scratch.path())
+            .expect("spawn disconnect stub for session");
+        let mut encoder = None;
+        let mut reordering = None;
+        let mut app = App::new(baseline_state.clone());
+        session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::AddFiles {
+                paths: vec![second_str.clone()],
+                attachments: vec![],
+            },
+            &mut reordering,
+        );
+        assert_eq!(
+            state_sig(&app.state),
+            baseline_sig,
+            "disconnect during addFiles must preserve baseline state"
+        );
+        assert!(
+            app.notice().is_some_and(|n| n.is_alert()
+                && n.text().contains("lost connection to the backend")),
+            "expected disconnected alert notice, got {:?}",
+            app.notice()
+        );
+        client.shutdown();
+    }
+
+    // 2. Corrupt JSON body on merge.addFiles.
+    let corrupt_bin = read_one_frame_then(
+        "core-corrupt",
+        r#"payload = b"{corrupt json!"
+sys.stdout.buffer.write(f"Content-Length: {len(payload)}\r\n\r\n".encode("ascii") + payload)
+sys.stdout.buffer.flush()
+sys.exit(0)"#,
+    );
+    {
+        let mut client =
+            Client::spawn(&corrupt_bin, &[], scratch.path()).expect("spawn corrupt stub");
+        let err = client
+            .ask(wire::AddFiles {
+                paths: vec![second_str.clone()],
+                select: None,
+                attachments: vec![],
+            })
+            .expect_err("corrupt JSON reply on merge.addFiles must fail loudly");
+        assert!(
+            matches!(err, CallError::Disconnected(_) | CallError::Protocol(_)),
+            "expected Disconnected or Protocol error on corrupt JSON, got {err:?}"
+        );
+        client.shutdown();
+    }
+    {
+        let mut client = Client::spawn(&corrupt_bin, &[], scratch.path())
+            .expect("spawn corrupt stub for session");
+        let mut encoder = None;
+        let mut reordering = None;
+        let mut app = App::new(baseline_state.clone());
+        session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::AddFiles {
+                paths: vec![second_str.clone()],
+                attachments: vec![],
+            },
+            &mut reordering,
+        );
+        assert_eq!(
+            state_sig(&app.state),
+            baseline_sig,
+            "corrupt reply during addFiles must preserve baseline state"
+        );
+        assert!(
+            app.notice().is_some_and(|n| n.is_alert()),
+            "expected alert notice on corrupt JSON, got {:?}",
+            app.notice()
+        );
+        client.shutdown();
+    }
+
+    // 3. Schema-invalid JSON-RPC result on merge.addFiles.
+    let schema_bad_bin = read_one_frame_then(
+        "core-bad-schema",
+        r#"import json
+payload = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"unexpected": True}}).encode("utf-8")
+sys.stdout.buffer.write(f"Content-Length: {len(payload)}\r\n\r\n".encode("ascii") + payload)
+sys.stdout.buffer.flush()
+sys.exit(0)"#,
+    );
+    {
+        let mut client =
+            Client::spawn(&schema_bad_bin, &[], scratch.path()).expect("spawn schema-bad stub");
+        let err = client
+            .ask(wire::AddFiles {
+                paths: vec![second_str.clone()],
+                select: None,
+                attachments: vec![],
+            })
+            .expect_err("schema-invalid reply on merge.addFiles must fail loudly");
+        assert!(
+            matches!(err, CallError::Protocol(_)),
+            "expected Protocol error on bad result schema, got {err:?}"
+        );
+        client.shutdown();
+    }
+    {
+        let mut client = Client::spawn(&schema_bad_bin, &[], scratch.path())
+            .expect("spawn schema-bad stub for session");
+        let mut encoder = None;
+        let mut reordering = None;
+        let mut app = App::new(baseline_state.clone());
+        session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::AddFiles {
+                paths: vec![second_str],
+                attachments: vec![],
+            },
+            &mut reordering,
+        );
+        assert_eq!(
+            state_sig(&app.state),
+            baseline_sig,
+            "schema-invalid reply during addFiles must preserve baseline state"
+        );
+        assert!(
+            app.notice().is_some_and(|n| n.is_alert()
+                && n.text().contains("unexpected backend response")),
+            "expected protocol error alert notice, got {:?}",
+            app.notice()
+        );
+        client.shutdown();
+    }
+}

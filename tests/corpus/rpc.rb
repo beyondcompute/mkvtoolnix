@@ -729,6 +729,28 @@ def with_fake_mux(tmp_dir, script)
   File.write(File.join(tmp_dir, "mux.script"), script)
 end
 
+def with_real_id_and_fake_mux(tmp_dir, script)
+  File.write(File.join(tmp_dir, "mux.script"), script)
+  wrapper = File.join(tmp_dir, "mkvmerge")
+  File.write(wrapper, <<~RUBY)
+    #!/usr/bin/env ruby
+    if ARGV.include?("--gui-mode")
+      exec #{File.join(CORPUS_DIR, "fake-mkvmerge").inspect}, *ARGV
+    else
+      exec #{MKVMERGE.inspect}, *ARGV
+    end
+  RUBY
+  File.chmod(0o755, wrapper)
+end
+
+def wait_for_file(path, timeout = 5.0)
+  deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+  until File.exist?(path)
+    raise "timed out waiting for #{path}" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+    sleep 0.01
+  end
+end
+
 scenario "a mux streams progress while the session stays responsive" do |c, tmp_dir|
   # The leading #exit chooses the status; the rest is replayed as --gui-mode
   # output, markers and all.
@@ -8479,6 +8501,276 @@ scenario "merge.save is refused while a mux or extraction is running and succeed
   expect(fin_ext["status"] == "aborted", "expected extract abort: #{fin_ext.inspect}")
   c.result("merge.save", "path" => during_ext)
   expect(File.file?(during_ext), "merge.save did not succeed once extraction aborted")
+end
+
+scenario "in-flight Matroska track swap refuses finalize and leaves destination absent, then valid-touch control succeeds" do |c, tmp_dir|
+  sine_wav = lambda do |path, freq_hz, frames:|
+    rate = 48_000
+    pcm = (0...frames).map do |i|
+      sample = (Math.sin(2.0 * Math::PI * freq_hz * i / rate) * 16_000).round
+      [sample, sample]
+    end.flatten.pack("s<*")
+    write_wav(path, pcm, channels: 2, rate: rate)
+  end
+
+  wav_440     = sine_wav.call(File.join(tmp_dir, "t440.wav"), 440.0, frames: 9_600)
+  wav_880     = sine_wav.call(File.join(tmp_dir, "t880.wav"), 880.0, frames: 14_400)
+  orig_mkv    = File.join(tmp_dir, "orig.mkv")
+  swapped_mkv = File.join(tmp_dir, "swapped.mkv")
+  expect(system(MKVMERGE, "-q", "-o", orig_mkv, wav_440, wav_880), "build orig.mkv")
+  expect(system(MKVMERGE, "-q", "-o", swapped_mkv, wav_880, wav_440), "build swapped.mkv")
+  orig_bytes = File.binread(orig_mkv)
+
+  started1 = File.join(tmp_dir, "swap.started")
+  release1 = File.join(tmp_dir, "swap.release")
+  with_real_id_and_fake_mux(tmp_dir, <<~SCRIPT)
+    #exit 0
+    #GUI#progress 0%
+    #touch #{started1}
+    #wait #{release1} 10
+    #GUI#progress 100%
+  SCRIPT
+
+  state  = c.result("merge.new", "paths" => [ orig_mkv ])
+  audios = state["tracks"].select { |t| t["type"] == "audio" }
+  expect(audios.size == 2, "expected 2 audio tracks in orig.mkv")
+  c.result("merge.setCopy", "track" => audios[1]["id"], "copy" => false)
+
+  bad_out = File.join(tmp_dir, "inflight_swap.mka")
+  c.result("merge.set", "key" => "destination", "value" => bad_out)
+  c.result("merge.run")
+  wait_for_file(started1)
+
+  File.binwrite(orig_mkv, File.binread(swapped_mkv))
+  File.write(release1, "")
+
+  fin_bad = c.wait_for_notification("merge.finished")["params"]
+  expect(fin_bad["status"] == "failed" && fin_bad["errors"] >= 1,
+         "expected failed outcome after in-flight swap: #{fin_bad.inspect}")
+  err_lines = c.notifications.select { |n| n["method"] == "merge.line" && n.dig("params", "kind") == "error" }
+               .map { |n| n.dig("params", "text").to_s }
+  expect(err_lines.any? { |line| line.include?("UID mismatch") },
+         "expected UID mismatch error line, got #{err_lines.inspect}")
+  expect(!File.exist?(bad_out), "in-flight swap must not write #{bad_out}")
+
+  # Valid-touch control in the same session: restore original container, bump mtime during run -> succeeds.
+  File.binwrite(orig_mkv, orig_bytes)
+  started2 = File.join(tmp_dir, "touch.started")
+  release2 = File.join(tmp_dir, "touch.release")
+  with_real_id_and_fake_mux(tmp_dir, <<~SCRIPT)
+    #exit 0
+    #GUI#progress 0%
+    #touch #{started2}
+    #wait #{release2} 10
+    #GUI#progress 100%
+  SCRIPT
+
+  ok_out = File.join(tmp_dir, "inflight_touch_ok.mka")
+  c.result("merge.set", "key" => "destination", "value" => ok_out)
+  c.result("merge.run")
+  wait_for_file(started2)
+
+  future = Time.now + 3
+  File.utime(future, future, orig_mkv)
+  File.write(release2, "")
+
+  fin_ok = c.wait_for_notification("merge.finished")["params"]
+  expect(fin_ok["status"] == "ok" && File.exist?(ok_out),
+         "valid-touch control in same session should succeed: #{fin_ok.inspect}")
+end
+
+scenario "paused active writer rejects colliding and non-colliding merge.save, and rejects approved job whose destination changed in flight" do |c, tmp_dir|
+  started1 = File.join(tmp_dir, "active.started")
+  release1 = File.join(tmp_dir, "active.release")
+  with_fake_mux(tmp_dir, <<~SCRIPT)
+    #exit 0
+    #GUI#progress 0%
+    #touch #{started1}
+    #wait #{release1} 10
+    #GUI#progress 100%
+  SCRIPT
+
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  active_dest   = File.join(tmp_dir, "active_writer.mkv")
+  non_colliding = File.join(tmp_dir, "keep_cfg.mtxcfg")
+  File.write(non_colliding, "KEEP_CONFIG\n")
+  c.result("merge.set", "key" => "destination", "value" => active_dest)
+  c.result("merge.run")
+  wait_for_file(started1)
+
+  col_err = c.call("merge.save", "path" => active_dest)["error"]
+  expect(col_err && col_err["code"] == -32602 && col_err["message"].include?("mux is running"),
+         "expected colliding merge.save refusal while muxing, got #{col_err.inspect}")
+  expect(!File.exist?(active_dest), "colliding merge.save wrote #{active_dest}")
+
+  non_err = c.call("merge.save", "path" => non_colliding)["error"]
+  expect(non_err && non_err["code"] == -32602 && non_err["message"].include?("mux is running"),
+         "expected non-colliding merge.save refusal while muxing, got #{non_err.inspect}")
+  expect(File.read(non_colliding) == "KEEP_CONFIG\n", "non-colliding merge.save overwrote #{non_colliding}")
+
+  File.write(release1, "")
+  fin1 = c.wait_for_notification("merge.finished")["params"]
+  expect(fin1["status"] == "ok" && File.exist?(active_dest), "paused foreground mux failed: #{fin1.inspect}")
+
+  # Approved job destination replaced by a concurrent writer in flight.
+  approval_path = lambda do |path|
+    abs = File.expand_path(path)
+    RUBY_PLATFORM.include?("darwin") ? abs.unicode_normalize(:nfd).downcase : abs
+  end
+  file_identity = lambda do |path|
+    st = File.lstat(path)
+    "#{st.dev}:#{st.ino}:#{st.size}:#{st.mtime.tv_sec}:#{st.mtime.tv_nsec}|#{st.ctime.tv_sec}:#{st.ctime.tv_nsec}"
+  end
+
+  job_dest = File.join(tmp_dir, "approved_job_dest.mkv")
+  File.binwrite(job_dest, "ORIGINAL_APPROVED_DEST")
+  c.result("merge.set", "key" => "destination", "value" => job_dest)
+  before_jobs = Dir.glob(File.join(tmp_dir, "jobQueue", "*.mtxcfg"))
+  job         = c.result("jobs.add", "description" => "In-flight dest check", "startNow" => true)
+  job_file    = (Dir.glob(File.join(tmp_dir, "jobQueue", "*.mtxcfg")) - before_jobs).first
+  expect(job_file && File.file?(job_file), "expected queued job file in #{tmp_dir}/jobQueue")
+  job_data = JSON.parse(File.read(job_file))
+  job_data["approvedOutputFiles"] = [
+    { "path" => approval_path.call(job_dest), "identity" => file_identity.call(job_dest) }
+  ]
+  File.write(job_file, JSON.generate(job_data))
+
+  started2 = File.join(tmp_dir, "job.started")
+  release2 = File.join(tmp_dir, "job.release")
+  with_fake_mux(tmp_dir, <<~SCRIPT)
+    #exit 0
+    #GUI#progress 0%
+    #touch #{started2}
+    #wait #{release2} 10
+    #GUI#progress 100%
+  SCRIPT
+
+  # Spawn a fresh core session so JobQueue loads the edited approvedOutputFiles from disk.
+  c_job = start_client(tmp_dir)
+  begin
+    run_thread = Thread.new { c_job.result("jobs.runPending") }
+    wait_for_file(started2)
+    File.binwrite(job_dest, "CONCURRENT_WRITER_REPLACED_PAYLOAD_XYZ")
+    File.write(release2, "")
+    run_thread.value
+
+    ran_job = c_job.result("jobs.list")["jobs"].find { |j| j["uuid"] == job["uuid"] }
+    expect(ran_job && ran_job["status"] == "failed",
+           "expected queued job to fail when approved destination changed in flight: #{ran_job.inspect}")
+    expect(File.binread(job_dest) == "CONCURRENT_WRITER_REPLACED_PAYLOAD_XYZ",
+           "publish overwrote concurrent writer replacement at #{job_dest}")
+    expect(Dir.glob(File.join(tmp_dir, ".mkvtoolnix-core-*")).empty?,
+           "working dir litter left after failed approved publish")
+  ensure
+    c_job.close
+  end
+end
+
+scenario "split-mux publish failure at index 1 rolls back cleanly for both fresh and existing destinations",
+         { "MTXCORE_TEST_FAIL_PUBLISH_INDEX" => "1" } do |c, tmp_dir|
+  with_fake_mux(tmp_dir, <<~SCRIPT)
+    #exit 0
+    #GUI#progress 0%
+    #split part-001.mkv part-002.mkv
+    #GUI#progress 100%
+  SCRIPT
+
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  c.result("merge.set", "key" => "split-mode", "value" => "size")
+  c.result("merge.set", "key" => "split-options", "value" => "1M")
+  c.result("merge.set", "key" => "destination", "value" => File.join(tmp_dir, "part.mkv"))
+
+  part1 = File.join(tmp_dir, "part-001.mkv")
+  part2 = File.join(tmp_dir, "part-002.mkv")
+
+  # Fresh: index 0 promoted then rolled back when index 1 fails.
+  c.result("merge.run")
+  fin_fresh = c.wait_for_notification("merge.finished")["params"]
+  expect(fin_fresh["status"] == "failed", "expected fresh split failure: #{fin_fresh.inspect}")
+  expect(!File.exist?(part1) && !File.exist?(part2),
+         "rollback failed to remove promoted fresh split outputs: p1=#{File.exist?(part1)}, p2=#{File.exist?(part2)}")
+  expect(Dir.glob(File.join(tmp_dir, ".mkvtoolnix-core-*")).empty?,
+         "working dir litter after fresh split failure")
+
+  # Existing destinations: index 0 and index 1 originals restored intact.
+  File.binwrite(part1, "OLD_PART_1")
+  File.binwrite(part2, "OLD_PART_2")
+  c.result("merge.run", "overwrite" => true)
+  fin_over = c.wait_for_notification("merge.finished")["params"]
+  expect(fin_over["status"] == "failed", "expected overwrite split failure: #{fin_over.inspect}")
+  expect(File.binread(part1) == "OLD_PART_1" && File.binread(part2) == "OLD_PART_2",
+         "rollback did not restore original split parts")
+end
+
+scenario "split-mux restore failure preserves backup path, INDEX=0 rolls back, and clean retry recovers",
+         { "MTXCORE_TEST_FAIL_PUBLISH_INDEX" => "1", "MTXCORE_TEST_FAIL_RESTORE_INDEX" => "0" } do |c, tmp_dir|
+  with_fake_mux(tmp_dir, <<~SCRIPT)
+    #exit 0
+    #GUI#progress 0%
+    #split part-001.mkv part-002.mkv
+    #GUI#progress 100%
+  SCRIPT
+
+  part1 = File.join(tmp_dir, "part-001.mkv")
+  part2 = File.join(tmp_dir, "part-002.mkv")
+  File.binwrite(part1, "KEEP_001_BACKUP")
+  File.binwrite(part2, "KEEP_002_RESTORED")
+
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  c.result("merge.set", "key" => "split-mode", "value" => "size")
+  c.result("merge.set", "key" => "split-options", "value" => "1M")
+  c.result("merge.set", "key" => "destination", "value" => File.join(tmp_dir, "part.mkv"))
+  c.result("merge.run", "overwrite" => true)
+
+  fin_rest = c.wait_for_notification("merge.finished")["params"]
+  expect(fin_rest["status"] == "failed", "expected restore-failure split mux to fail: #{fin_rest.inspect}")
+  expect(!File.exist?(part1) && File.binread(part2) == "KEEP_002_RESTORED",
+         "unexpected state after index-0 restore failure: p1=#{File.exist?(part1)}")
+
+  restore_line = c.notifications
+                  .select { |n| n["method"] == "merge.line" }
+                  .map { |n| n.dig("params", "text").to_s }
+                  .find { |line| line.include?("The previous output could not be restored and is still available at:") }
+  expect(restore_line, "expected backup path message on restore failure")
+  backup_path = restore_line.split("still available at: ", 2).last.strip
+  expect(File.file?(backup_path) && File.binread(backup_path) == "KEEP_001_BACKUP",
+         "preserved backup missing or corrupted at #{backup_path.inspect}")
+  FileUtils.rm_f(backup_path)
+
+  # Index-0 publish failure keeps both existing files untouched.
+  File.binwrite(part1, "KEEP_001_BACKUP")
+  File.binwrite(part2, "KEEP_002_RESTORED")
+  c_idx0 = start_client(tmp_dir, { "MTXCORE_TEST_FAIL_PUBLISH_INDEX" => "0" })
+  begin
+    c_idx0.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+    c_idx0.result("merge.set", "key" => "split-mode", "value" => "size")
+    c_idx0.result("merge.set", "key" => "split-options", "value" => "1M")
+    c_idx0.result("merge.set", "key" => "destination", "value" => File.join(tmp_dir, "part.mkv"))
+    c_idx0.result("merge.run", "overwrite" => true)
+    fin_idx0 = c_idx0.wait_for_notification("merge.finished")["params"]
+    expect(fin_idx0["status"] == "failed", "expected index-0 publish failure: #{fin_idx0.inspect}")
+    expect(File.binread(part1) == "KEEP_001_BACKUP" && File.binread(part2) == "KEEP_002_RESTORED",
+           "index-0 publish failure did not preserve existing split parts")
+  ensure
+    c_idx0.close
+  end
+
+  # Recovery run with fault flags cleared publishes all split parts cleanly.
+  c_ok = start_client(tmp_dir)
+  begin
+    c_ok.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+    c_ok.result("merge.set", "key" => "split-mode", "value" => "size")
+    c_ok.result("merge.set", "key" => "split-options", "value" => "1M")
+    c_ok.result("merge.set", "key" => "destination", "value" => File.join(tmp_dir, "part.mkv"))
+    c_ok.result("merge.run", "overwrite" => true)
+    fin_ok = c_ok.wait_for_notification("merge.finished")["params"]
+    expect(fin_ok["status"] == "ok", "expected clean split recovery, got #{fin_ok.inspect}")
+    expect(File.binread(part1) == "split part 0: part-001.mkv\n" &&
+           File.binread(part2) == "split part 1: part-002.mkv\n",
+           "recovered split parts have unexpected contents")
+  ensure
+    c_ok.close
+  end
 end
 
 puts
