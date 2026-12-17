@@ -341,6 +341,7 @@ metadataEntries(Merge::Track const &row,
 
   try {
     if (row.isChapters()) {
+      ScopedChapterUidReset uidReset;
       auto chapters = mtx::chapters::parse(to_utf8(path), 0, -1, 0, {}, "", true);
       if (!chapters) {
         error = Q("%1 contains no chapters").arg(path);

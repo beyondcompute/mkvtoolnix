@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common/common_pch.h"
+#include "common/unique_numbers.h"
 
 #include <QString>
 
@@ -23,6 +24,23 @@ struct ChaptersValidation {
   int atomCount{};
   QString webmWarning;
   QString error;
+};
+
+/// Keeps upstream's process-global chapter/edition UID lists local to one parse
+/// so repeated validation in a long-lived session neither leaks UIDs nor slows
+/// down linearly across state reads.
+struct ScopedChapterUidReset {
+  ScopedChapterUidReset() { clear(); }
+  ~ScopedChapterUidReset() { clear(); }
+
+  ScopedChapterUidReset(ScopedChapterUidReset const &)            = delete;
+  ScopedChapterUidReset &operator=(ScopedChapterUidReset const &) = delete;
+
+private:
+  static void clear() {
+    clear_list_of_unique_numbers(UNIQUE_CHAPTER_IDS);
+    clear_list_of_unique_numbers(UNIQUE_EDITION_IDS);
+  }
 };
 
 bool hasXmlExtension(QString const &path);

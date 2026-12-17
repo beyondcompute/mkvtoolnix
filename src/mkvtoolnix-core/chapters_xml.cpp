@@ -80,6 +80,7 @@ validateChaptersXml(QString const &path,
     return {false, 0, {}, fileDiagnostic(path, Q("Missing <?xml ...?> declaration"))};
 
   // The generic parser wraps conversion errors in a sentence starting with the path.
+  ScopedChapterUidReset uidReset;
   auto parsed = mtx::xml::ebml_chapters_converter_c::parse_file(to_utf8(path), true);
   auto count = parsed ? mtx::chapters::count_atoms(*parsed) : 0;
   if (count <= 0)
@@ -132,6 +133,7 @@ validateChaptersFile(QString const &path) {
       return validateChaptersXml(path, root);
     }
 
+    ScopedChapterUidReset uidReset;
     auto parsed = mtx::chapters::parse(to_utf8(path), 0, -1, 0, {}, "", true);
     auto count = parsed ? mtx::chapters::count_atoms(*parsed) : 0;
     if (count <= 0)
