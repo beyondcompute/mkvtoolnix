@@ -46,6 +46,10 @@ impl<B: ratatui::backend::Backend> Host for LiveTerminalHost<'_, B> {
         drain_encoder(self.client, self.encoder, application);
         drain_notifications(self.client, application)
     }
+
+    fn draw(&mut self, draw: &mut dyn FnMut(&mut ratatui::Frame)) {
+        let _ = self.terminal.draw(|frame| draw(frame));
+    }
 }
 
 /// Requests the Kitty keyboard enhancement protocol for unambiguous modifiers and release events.
@@ -307,7 +311,12 @@ pub fn interactive(
             break Err(error);
         }
 
-        match event::poll(std::time::Duration::from_millis(120)) {
+        let wait = if stage.app.activity().is_busy() || !stage.app.spinning().is_empty() {
+            std::time::Duration::from_millis(80)
+        } else {
+            std::time::Duration::from_millis(120)
+        };
+        match event::poll(wait) {
             Ok(false) => {
                 let mut host = LiveTerminalHost {
                     terminal: &mut terminal,
@@ -373,6 +382,8 @@ pub fn interactive(
             }
         };
 
+        stage.elapsed_ms = started_at.elapsed().as_millis();
+        stage.now_ms = app::Message::now();
         let mut host = LiveTerminalHost {
             terminal: &mut terminal,
             client: &mut client,

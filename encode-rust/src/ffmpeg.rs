@@ -45,6 +45,7 @@ pub fn local_path(path: &Path) -> OsString {
 }
 
 /// Where ffmpeg is, and what it says it is.
+#[derive(Clone)]
 pub struct Ffmpeg {
     pub path: PathBuf,
     pub version: String,
@@ -183,12 +184,6 @@ impl Ffmpeg {
         // the same description, on a path the front-end waits on before it can
         // open a box.
         resolve_source_by(&String::from_utf8_lossy(&output.stderr), selector)
-    }
-
-    /// Names the audio encoders whose `ffmpeg -encoders` entry cannot declare
-    /// lossless capability on its own or that share `Ffmpeg::lossless_encoders`.
-    pub fn is_lossless(&self, codec: &str) -> bool {
-        is_lossless_codec(codec) || self.lossless_encoders().contains(codec)
     }
 
     /// The encoders worth putting in front of someone, best first.

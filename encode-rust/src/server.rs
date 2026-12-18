@@ -5,6 +5,7 @@
 //! inherited. That is the same rule `mkvtoolnix-core`'s main.cpp keeps by
 //! redirecting `g_mm_stdio` to stderr, and for the same reason.
 
+use std::collections::{HashMap, HashSet};
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -71,6 +72,15 @@ struct StateInner {
     child: Option<std::process::Child>,
 }
 
+/// Static `ffmpeg` binary and capability probes cached for the lifetime of the sidecar.
+#[derive(Default)]
+struct FfmpegCache {
+    ffmpeg: Option<Ffmpeg>,
+    lossless: Option<HashSet<String>>,
+    encoders: Option<Vec<(String, String)>>,
+    layouts: HashMap<String, Vec<String>>,
+}
+
 /// What is running, if anything. One at a time: encoding is bound by the disk
 /// and the CPU alike, and two at once finish later than two in a row.
 #[derive(Default)]
@@ -81,9 +91,78 @@ struct State {
     /// Kept so shutdown can wait until the child has been reaped and its
     /// reserved output has either become complete or been removed.
     worker: Mutex<Option<std::thread::JoinHandle<()>>>,
+    capabilities: Mutex<FfmpegCache>,
 }
 
 impl State {
+    fn ffmpeg(&self) -> Option<Ffmpeg> {
+        if let Some(found) = self
+            .capabilities
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .ffmpeg
+            .clone()
+        {
+            return Some(found);
+        }
+        let found = Ffmpeg::find()?;
+        let mut cache = self.capabilities.lock().unwrap_or_else(|e| e.into_inner());
+        Some(cache.ffmpeg.get_or_insert(found).clone())
+    }
+
+    fn lossless_encoders(&self, found: &Ffmpeg) -> HashSet<String> {
+        if let Some(cached) = self
+            .capabilities
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .lossless
+            .clone()
+        {
+            return cached;
+        }
+        let discovered = found.lossless_encoders();
+        let mut cache = self.capabilities.lock().unwrap_or_else(|e| e.into_inner());
+        cache.lossless.get_or_insert(discovered).clone()
+    }
+
+    fn audio_encoders(&self, found: &Ffmpeg) -> Vec<(String, String)> {
+        if let Some(cached) = self
+            .capabilities
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .encoders
+            .clone()
+        {
+            return cached;
+        }
+        let discovered = found.audio_encoders();
+        let mut cache = self.capabilities.lock().unwrap_or_else(|e| e.into_inner());
+        cache.encoders.get_or_insert(discovered).clone()
+    }
+
+    fn is_lossless(&self, found: &Ffmpeg, codec: &str) -> bool {
+        ffmpeg::is_lossless_codec(codec) || self.lossless_encoders(found).contains(codec)
+    }
+
+    fn channel_layouts(&self, found: &Ffmpeg, codec: &str) -> Vec<String> {
+        if let Some(cached) = self
+            .capabilities
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .layouts
+            .get(codec)
+            .cloned()
+        {
+            return cached;
+        }
+        let discovered = found.channel_layouts(codec);
+        let mut cache = self.capabilities.lock().unwrap_or_else(|e| e.into_inner());
+        cache
+            .layouts
+            .entry(codec.to_owned())
+            .or_insert(discovered)
+            .clone()
+    }
     fn request_abort(&self) -> Result<wire::Stopping, (i64, String)> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         match inner.phase {
@@ -345,7 +424,7 @@ fn dispatch_with_gate(
         // Whether this machine can do anything at all, asked before offering to.
         // A front-end should be able to say "install ffmpeg" rather than fail at
         // the moment somebody asks for an encode.
-        wire::method::PROBE => answered(match Ffmpeg::find() {
+        wire::method::PROBE => answered(match state.ffmpeg() {
             None => wire::Probe {
                 available: false,
                 version: None,
@@ -362,14 +441,14 @@ fn dispatch_with_gate(
         // written. The same discipline as the core's language vocabulary: the
         // answer depends on something this side cannot see.
         wire::method::ENCODERS => {
-            let Some(found) = Ffmpeg::find() else {
+            let Some(found) = state.ffmpeg() else {
                 return Err((-32010, "no ffmpeg".to_owned()));
             };
 
-            let lossless = found.lossless_encoders();
+            let lossless = state.lossless_encoders(&found);
 
-            let mut encoders: Vec<(Option<usize>, String, String)> = found
-                .audio_encoders()
+            let mut encoders: Vec<(Option<usize>, String, String)> = state
+                .audio_encoders(&found)
                 .into_iter()
                 .map(|(name, description)| {
                     let rank = Ffmpeg::COMMON.iter().position(|common| *common == name);
@@ -409,7 +488,7 @@ fn dispatch_with_gate(
                 return Err((-32602, "encode.source needs a source".to_owned()));
             }
 
-            let Some(found) = Ffmpeg::find() else {
+            let Some(found) = state.ffmpeg() else {
                 return Err((-32010, "no ffmpeg".to_owned()));
             };
 
@@ -454,7 +533,7 @@ fn start(
         }
     }
 
-    let Some(found) = Ffmpeg::find() else {
+    let Some(found) = state.ffmpeg() else {
         return Err((-32010, "no ffmpeg".to_owned()));
     };
 
@@ -478,9 +557,9 @@ fn start(
         source: source.into(),
         layouts: codec
             .as_deref()
-            .map(|codec| found.channel_layouts(codec))
+            .map(|codec| state.channel_layouts(&found, codec))
             .unwrap_or_default(),
-        lossless: codec.as_deref().is_some_and(|c| found.is_lossless(c)),
+        lossless: codec.as_deref().is_some_and(|c| state.is_lossless(&found, c)),
         source_channels: about.channels,
         source_layout: about.channel_layout,
         track: resolved_track,
@@ -1091,5 +1170,79 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.0, -32012, "expected busy -32012 before probing: {err:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn capability_probes_are_cached_on_state() {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let temp = std::env::temp_dir().join(format!("mtx-cap-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(&temp).unwrap();
+        let _cleanup = Cleanup(temp.clone());
+
+        let log = temp.join("invocations.log");
+        let script = temp.join("fake-ffmpeg.sh");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\n\
+                printf '%s\\n' \"$*\" >> \"{}\"\n\
+                case \"$*\" in\n\
+                  *-codecs*) echo \"Codecs:\"; echo \" DEAI.S flac                 FLAC\" ;;\n\
+                  *-encoders*) echo \"Encoders:\"; echo \" A....D flac                 FLAC\"; echo \" A....D libopus              libopus Opus\" ;;\n\
+                  *encoder=libopus*) echo \"Supported channel layouts: 7.1 5.1 stereo mono\" ;;\n\
+                esac\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&script).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script, perms).unwrap();
+
+        let output = Arc::new(Output {
+            lock: Mutex::new(()),
+        });
+        let found = super::Ffmpeg {
+            path: script,
+            version: "ffmpeg version test-cache".to_owned(),
+        };
+        let state = Arc::new(State::default());
+        state.capabilities.lock().unwrap().ffmpeg = Some(found.clone());
+
+        for _ in 0..2 {
+            let reply = dispatch("encode.encoders", &json!({}), &output, &state).expect("encoders");
+            assert!(reply["encoders"].as_array().is_some_and(|a| !a.is_empty()));
+        }
+        for _ in 0..2 {
+            let layouts = state.channel_layouts(&found, "libopus");
+            assert_eq!(layouts, vec!["7.1", "5.1", "stereo", "mono"]);
+        }
+        for _ in 0..2 {
+            assert!(!state.is_lossless(&found, "libopus"));
+            assert!(state.is_lossless(&found, "flac"));
+        }
+
+        let lines: Vec<String> = std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(lines.iter().filter(|l| l.contains("-codecs")).count(), 1);
+        assert_eq!(lines.iter().filter(|l| l.contains("-encoders")).count(), 1);
+        assert_eq!(
+            lines.iter().filter(|l| l.contains("encoder=libopus")).count(),
+            1
+        );
+        assert_eq!(lines.iter().filter(|l| l.contains("-version")).count(), 0);
     }
 }

@@ -107,7 +107,7 @@ Mouse clicks, row drags and scrollbars work throughout.
 | `+` | Before filename: appended to the file above (`Ctrl+A` toggles); after `@` or `§`: added attachment or external chapters |
 | `▸` | Before filename: source file of the selected track (multi-file projects) |
 | `↕` / `↑` / `↓` / `×` | Dragged row (`↑`/`↓` autoscrolling near edge, `×` blocked) |
-| `⣾` | Beside filename: background size scan in progress |
+| `⣾` | Beside filename: background size scan; in status bar: active or starting operation |
 | `≠` | Beside filename: file on disk changed since identification |
 | `▲` | Beside filename: incomplete input (truncated or sparse download) |
 | `~` / `≥` | Beside destination: exact vs lower-bound size when a track is unmeasured |

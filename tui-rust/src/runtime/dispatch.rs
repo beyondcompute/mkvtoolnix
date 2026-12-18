@@ -34,6 +34,10 @@ pub trait Host {
     fn drain(&mut self, _application: &mut app::App) -> bool {
         false
     }
+
+    /// Invokes `draw` against a live terminal frame if this host owns one,
+    /// allowing one immediate paint before a blocking RPC.
+    fn draw(&mut self, _draw: &mut dyn FnMut(&mut ratatui::Frame)) {}
 }
 
 /// Handles a keystroke on the language cell using a [`Host`].

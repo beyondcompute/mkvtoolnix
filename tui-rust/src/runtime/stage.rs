@@ -2,7 +2,6 @@
 //! terminal loop and stateful TUI tests.
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
-use ratatui::layout::Rect;
 
 use crate::command::Request;
 use crate::core::client::Client;
@@ -22,6 +21,195 @@ pub struct FrameInfo {
     pub file_rows: usize,
     pub properties_rows: usize,
     pub properties_lines: usize,
+}
+
+/// User-visible progress phrase shown for 1 frame right before a blocking RPC.
+pub(crate) fn pending_label(request: &Request) -> Option<&'static str> {
+    match request {
+        Request::Mux { .. } => Some("starting mux\u{2026}"),
+        Request::Extract { .. } => Some("starting extract\u{2026}"),
+        Request::Encode { .. } => Some("starting encode\u{2026}"),
+        Request::ProbeSource { .. } => Some("inspecting audio\u{2026}"),
+        Request::AddFiles { .. }
+        | Request::AppendFiles { .. }
+        | Request::AddAttachments { .. } => Some("opening\u{2026}"),
+        Request::OpenConfig { .. } => Some("opening configuration\u{2026}"),
+        Request::ApplyCoverArt => Some("applying cover art\u{2026}"),
+        _ => None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_app_frame(
+    frame: &mut ratatui::Frame,
+    application: &mut app::App,
+    theme: &theme::Theme,
+    base_layout: &Layout,
+    keymap: &[keys::Binding],
+    dragging: Option<ui::DragFeedback>,
+    elapsed_ms: u128,
+    now_ms: u128,
+    pending: Option<&str>,
+) -> (FrameInfo, ui::Drawn) {
+    let base = Layout {
+        log_height: match application.log() {
+            app::Log::Hidden | app::Log::Line => 0,
+            app::Log::Viewer { .. } => 12,
+        },
+        ..base_layout.clone()
+    };
+    let settings = base.fitted(&application.state);
+
+    let panes = settings.split(frame.area());
+    let track_rows = ui::inner(&settings, panes.tracks)
+        .height
+        .saturating_sub(settings.tracks_header.height()) as usize;
+    let file_rows = panes
+        .files
+        .map(|area| ui::inner(&settings, area).height as usize)
+        .unwrap_or(0);
+    let properties = panes.editor.map(|area| ui::inner(&settings, area));
+    let properties_rows = properties.map(|area| area.height as usize).unwrap_or(0);
+
+    let properties_body = properties.map(|area| {
+        ui::editor::lines_for(
+            &application.state,
+            application.schema(),
+            &settings,
+            theme,
+            application.current_track(),
+            application.selected().len(),
+            area.width,
+            false,
+        )
+    });
+    let properties_lines = properties_body
+        .as_ref()
+        .map(|body| body.lines.len())
+        .unwrap_or(0);
+
+    application.set_viewport(track_rows, file_rows, properties_rows, properties_lines);
+    application.set_pane_visibility(panes.files.is_some(), panes.editor.is_some());
+    let mut property_lines = vec![None; properties_lines];
+    if let Some(body) = properties_body {
+        for (line, property) in body.properties {
+            property_lines[line] = Some(property);
+        }
+    }
+    application.set_property_lines(property_lines);
+
+    let table = ui::inner(&settings, panes.tracks);
+    application.set_editable_columns(
+        settings
+            .columns_for(table.width)
+            .into_iter()
+            .filter(|(column, _)| column.is_editable())
+            .map(|(column, _)| column)
+            .collect(),
+    );
+
+    let hints = bar_hints(application, keymap);
+
+    let view = ui::View {
+        messages: application.messages(),
+        now_ms,
+        state: &application.state,
+        facts: application.facts(),
+        schema: application.schema(),
+        layout: &settings,
+        theme,
+        focus: application.focus(),
+        row_cursor: application.tracks.cursor(),
+        file_cursor: application.files.cursor(),
+        track_offset: application.tracks.offset(),
+        file_offset: application.files.offset(),
+        properties_offset: application.properties.scroll(),
+        properties_cursor: application.property_cursor(),
+        measuring: application.spinning(),
+        mode: application.mode(),
+        muxing: application.muxing(),
+        extracting: application.extracting(),
+        encoding: application.encode_progress(),
+        cell_takes_text: application.cell_takes_text(),
+        dragging,
+        elapsed_ms,
+        cell: application.cell().map(|cell| cell.column()),
+        selected: application.selected(),
+        source_file: application.source_file(),
+        notice: application.notice().cloned(),
+        pending,
+        interrupt_armed: application.quit_armed(),
+        log: application.log(),
+        hints,
+    };
+
+    let drawn = ui::render(frame, &view);
+    (
+        FrameInfo {
+            layout: settings,
+            panes,
+            track_rows,
+            file_rows,
+            properties_rows,
+            properties_lines,
+        },
+        drawn,
+    )
+}
+
+struct StagingHost<'a, H> {
+    inner: &'a mut H,
+    theme: &'a theme::Theme,
+    base_layout: &'a Layout,
+    keymap: &'a [keys::Binding],
+    elapsed_ms: u128,
+    now_ms: u128,
+}
+
+impl<H: Host> Host for StagingHost<'_, H> {
+    fn apply(
+        &mut self,
+        application: &mut app::App,
+        request: Request,
+        reordering: &mut Option<wire::MoveCheckpoint>,
+    ) {
+        if let Some(label) = pending_label(&request) {
+            self.inner.draw(&mut |frame| {
+                let _ = draw_app_frame(
+                    frame,
+                    application,
+                    self.theme,
+                    self.base_layout,
+                    self.keymap,
+                    None,
+                    self.elapsed_ms,
+                    self.now_ms,
+                    Some(label),
+                );
+            });
+        }
+        self.inner.apply(application, request, reordering);
+    }
+
+    fn languages(&mut self, query: &str) -> Result<Vec<crate::model::Language>, String> {
+        self.inner.languages(query)
+    }
+
+    fn externalize(&mut self, application: &mut app::App, request: Request) -> Option<Request> {
+        self.inner.externalize(application, request)
+    }
+
+    fn view(&mut self, application: &mut app::App, request: Request) -> Option<Request> {
+        self.inner.view(application, request)
+    }
+
+    fn drain(&mut self, application: &mut app::App) -> bool {
+        self.inner.drain(application)
+    }
+
+    fn draw(&mut self, draw: &mut dyn FnMut(&mut ratatui::Frame)) {
+        self.inner.draw(draw);
+    }
 }
 
 /// Complete interactive TUI session state owned independently of terminal I/O.
@@ -57,75 +245,9 @@ impl Stage {
         &mut self,
         terminal: &mut ratatui::Terminal<B>,
     ) -> Result<FrameInfo, String> {
-        let base = Layout {
-            log_height: match self.app.log() {
-                app::Log::Hidden | app::Log::Line => 0,
-                app::Log::Viewer { .. } => 12,
-            },
-            ..self.base_layout.clone()
-        };
-        let settings = base.fitted(&self.app.state);
-
         if !self.pointer.is_dragging() {
             self.reordering = None;
         }
-
-        let panes = settings.split(
-            terminal
-                .size()
-                .map(|size| Rect::new(0, 0, size.width, size.height))
-                .unwrap_or_default(),
-        );
-        let track_rows = ui::inner(&settings, panes.tracks)
-            .height
-            .saturating_sub(settings.tracks_header.height()) as usize;
-        let file_rows = panes
-            .files
-            .map(|area| ui::inner(&settings, area).height as usize)
-            .unwrap_or(0);
-        let properties = panes.editor.map(|area| ui::inner(&settings, area));
-        let properties_rows = properties.map(|area| area.height as usize).unwrap_or(0);
-
-        let properties_body = properties.map(|area| {
-            ui::editor::lines_for(
-                &self.app.state,
-                self.app.schema(),
-                &settings,
-                &self.theme,
-                self.app.current_track(),
-                self.app.selected().len(),
-                area.width,
-                false,
-            )
-        });
-        let properties_lines = properties_body
-            .as_ref()
-            .map(|body| body.lines.len())
-            .unwrap_or(0);
-
-        self.app
-            .set_viewport(track_rows, file_rows, properties_rows, properties_lines);
-        self.app
-            .set_pane_visibility(panes.files.is_some(), panes.editor.is_some());
-        let mut property_lines = vec![None; properties_lines];
-        if let Some(body) = properties_body {
-            for (line, property) in body.properties {
-                property_lines[line] = Some(property);
-            }
-        }
-        self.app.set_property_lines(property_lines);
-
-        let table = ui::inner(&settings, panes.tracks);
-        self.app.set_editable_columns(
-            settings
-                .columns_for(table.width)
-                .into_iter()
-                .filter(|(column, _)| column.is_editable())
-                .map(|(column, _)| column)
-                .collect(),
-        );
-
-        let hints = bar_hints(&self.app, &self.keymap);
 
         let dragging = self.pointer.drag_request().map(|(pane, edge)| match edge {
             None => ui::DragFeedback::Held(pane),
@@ -135,39 +257,22 @@ impl Stage {
             Some(direction) => ui::DragFeedback::Blocked(pane, direction),
         });
 
-        let view = ui::View {
-            messages: self.app.messages(),
-            now_ms: self.now_ms,
-            state: &self.app.state,
-            facts: self.app.facts(),
-            schema: self.app.schema(),
-            layout: &settings,
-            theme: &self.theme,
-            focus: self.app.focus(),
-            row_cursor: self.app.tracks.cursor(),
-            file_cursor: self.app.files.cursor(),
-            track_offset: self.app.tracks.offset(),
-            file_offset: self.app.files.offset(),
-            properties_offset: self.app.properties.scroll(),
-            properties_cursor: self.app.property_cursor(),
-            measuring: self.app.spinning(),
-            mode: self.app.mode(),
-            muxing: self.app.muxing(),
-            extracting: self.app.extracting(),
-            encoding: self.app.encode_progress(),
-            cell_takes_text: self.app.cell_takes_text(),
-            dragging,
-            elapsed_ms: self.elapsed_ms,
-            cell: self.app.cell().map(|cell| cell.column()),
-            selected: self.app.selected(),
-            source_file: self.app.source_file(),
-            notice: self.app.notice().cloned(),
-            interrupt_armed: self.app.quit_armed(),
-            log: self.app.log(),
-            hints,
-        };
-
-        if let Err(error) = terminal.draw(|frame| self.drawn = ui::render(frame, &view)) {
+        let mut frame_result = None;
+        if let Err(error) = terminal.draw(|frame| {
+            let (info, drawn) = draw_app_frame(
+                frame,
+                &mut self.app,
+                &self.theme,
+                &self.base_layout,
+                &self.keymap,
+                dragging,
+                self.elapsed_ms,
+                self.now_ms,
+                None,
+            );
+            self.drawn = drawn;
+            frame_result = Some(info);
+        }) {
             return Err(error.to_string());
         }
 
@@ -180,14 +285,7 @@ impl Stage {
             self.app.set_pointer_dragging(false);
         }
 
-        Ok(FrameInfo {
-            layout: settings,
-            panes,
-            track_rows,
-            file_rows,
-            properties_rows,
-            properties_lines,
-        })
+        frame_result.ok_or_else(|| "terminal draw did not produce frame geometry".to_owned())
     }
 
     /// Drains async host notifications and drives drag-edge autoscroll when idle.
@@ -223,6 +321,15 @@ impl Stage {
     /// Routes one input event through production modal/hint/pane handlers and dispatches actions.
     pub fn step_event<H: Host>(&mut self, event: Event, host: &mut H) {
         self.app.set_pointer_dragging(self.pointer.is_dragging());
+        let mut host = StagingHost {
+            inner: host,
+            theme: &self.theme,
+            base_layout: &self.base_layout,
+            keymap: &self.keymap,
+            elapsed_ms: self.elapsed_ms,
+            now_ms: self.now_ms,
+        };
+        let host = &mut host;
         let _ = host.drain(&mut self.app);
 
         let actions: Vec<app::Action> = match event {
@@ -1002,5 +1109,140 @@ mod tests {
             crate::paths::with_separator(root.path())
         );
         assert_eq!(stage.app.saving().unwrap().name(), "final.mtxcfg");
+    }
+
+    #[test]
+    fn slow_requests_paint_one_frame_pending_banner_before_blocking_rpc() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        struct CaptureHost {
+            terminal: Terminal<TestBackend>,
+            captured_rows: Vec<(Request, Vec<String>)>,
+        }
+
+        impl Host for CaptureHost {
+            fn apply(
+                &mut self,
+                _application: &mut app::App,
+                request: Request,
+                _reordering: &mut Option<wire::MoveCheckpoint>,
+            ) {
+                let buf = self.terminal.backend().buffer();
+                let lines = (0..buf.area.height)
+                    .map(|y| {
+                        (0..buf.area.width)
+                            .map(|x| buf[(x, y)].symbol())
+                            .collect::<String>()
+                    })
+                    .collect();
+                self.captured_rows.push((request, lines));
+            }
+
+            fn languages(&mut self, _query: &str) -> Result<Vec<crate::model::Language>, String> {
+                Ok(Vec::new())
+            }
+
+            fn draw(&mut self, draw: &mut dyn FnMut(&mut ratatui::Frame)) {
+                let _ = self.terminal.draw(|frame| draw(frame));
+            }
+        }
+
+        let state: State = serde_json::from_value(serde_json::json!({
+            "files": [{"id": "f0", "fileName": "/tmp/show.mkv", "container": "Matroska"}],
+            "tracks": [{"id": "t0", "type": "audio", "file": "f0", "trackId": 0, "codec": "PCM", "copy": true}],
+            "global": {"destination": "/tmp/nonexistent-out-spinner-test.mkv"}
+        }))
+        .expect("state");
+
+        let mut app = app::App::starting_from(state, None);
+        app.learn_encoders(app::Encoders::Ready(vec![app::Encoder {
+            name: Some("libopus".to_owned()),
+            description: "Opus".to_owned(),
+            common: true,
+            lossless: false,
+        }]));
+        let mut stage = Stage::new(app, theme::Theme::dark());
+        stage.elapsed_ms = 90;
+        let mut host = CaptureHost {
+            terminal: Terminal::new(TestBackend::new(90, 24)).expect("terminal"),
+            captured_rows: Vec::new(),
+        };
+        stage.render(&mut host.terminal).expect("initial render");
+        let baseline = host
+            .terminal
+            .backend()
+            .buffer()
+            .content()
+            .to_vec();
+
+        // 1. Pressing Space toggles copy (fast RPC): no pre-RPC pending draw occurs.
+        stage.step_event(
+            Event::Key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)),
+            &mut host,
+        );
+        assert_eq!(host.captured_rows.len(), 1);
+        assert!(matches!(host.captured_rows[0].0, Request::SetCopy { .. }));
+        assert_eq!(
+            host.terminal.backend().buffer().content(),
+            baseline.as_slice(),
+            "fast request should not trigger a pre-RPC pending draw"
+        );
+
+        // 2. Pressing `m` paints `starting mux…` + spinner without mutating `app.notice`.
+        stage.step_event(
+            Event::Key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE)),
+            &mut host,
+        );
+        let (req, lines) = host.captured_rows.last().expect("mux request");
+        assert!(matches!(req, Request::Mux { .. }));
+        let spinner = crate::ui::spinner_frame(90);
+        assert!(
+            lines.iter().any(|l| l.contains(spinner) && l.contains("starting mux\u{2026}")),
+            "expected pre-RPC mux banner in:\n{}",
+            lines.join("\n")
+        );
+        assert!(stage.app.notice().is_none());
+
+        // 3. Pressing `r` paints `inspecting audio…` before probing source.
+        stage.step_event(
+            Event::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE)),
+            &mut host,
+        );
+        let (req, lines) = host.captured_rows.last().expect("probe request");
+        assert!(matches!(req, Request::ProbeSource { .. }));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains(spinner) && l.contains("inspecting audio\u{2026}")),
+            "expected pre-RPC probe banner in:\n{}",
+            lines.join("\n")
+        );
+
+        // 4. Opening re-encode modal and pressing Enter dismisses the modal AND paints `starting encode…`.
+        stage.app.open_encode(app::Source {
+            channels: Some(2),
+            bitrate_bps: Some(128_000),
+        });
+        stage.render(&mut host.terminal).expect("render modal");
+        stage.step_event(
+            Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            &mut host,
+        );
+        let (req, lines) = host.captured_rows.last().expect("encode request");
+        assert!(matches!(req, Request::Encode { .. }));
+        assert!(stage.app.mode().encoding().is_none());
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains(spinner) && l.contains("starting encode\u{2026}")),
+            "expected pre-RPC encode banner in:\n{}",
+            lines.join("\n")
+        );
+        assert!(
+            !lines.iter().any(|l| l.contains("codec") && l.contains("bitrate")),
+            "re-encode modal should already be dismissed in pre-RPC frame:\n{}",
+            lines.join("\n")
+        );
     }
 }

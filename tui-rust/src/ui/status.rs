@@ -53,6 +53,7 @@ fn posted(view: &View, message: &crate::app::Message, width: u16) -> Line<'stati
 }
 
 enum Banner<'a> {
+    Pending(&'a str),
     Alert(&'a str),
     Ok(&'a str),
     Notice(&'a str),
@@ -65,7 +66,9 @@ enum Banner<'a> {
 
 impl<'a> Banner<'a> {
     fn from_view(view: &'a View<'a>) -> Self {
-        if view.interrupt_armed
+        if let Some(pending) = view.pending {
+            Self::Pending(pending)
+        } else if view.interrupt_armed
             && let Some(notice) = &view.notice
         {
             Self::Alert(notice.text())
@@ -100,6 +103,16 @@ fn banner_line(text: &str, width: u16, style: ratatui::style::Style) -> Line<'st
     Line::from(Span::styled(format!(" {fitted} "), style))
 }
 
+fn pending_row(view: &View, label: &str, width: u16) -> Line<'static> {
+    let spin = format!(" {} ", super::spinner_frame(view.elapsed_ms));
+    let room = (width as usize).saturating_sub(display_width(&spin) + 1);
+    let fitted = super::fit(label, room);
+    Line::from(vec![
+        Span::styled(spin, view.theme.accent()),
+        Span::styled(format!("{fitted} "), view.theme.heading()),
+    ])
+}
+
 pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot> {
     if area.height == 0 || area.width == 0 {
         return Vec::new();
@@ -110,6 +123,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
     let mut lines: Vec<Line> = Vec::new();
 
     let message = match Banner::from_view(view) {
+        Banner::Pending(label) => Some(pending_row(view, label, area.width)),
         Banner::Alert(text) => Some(banner_line(text, area.width, view.theme.alert_notice())),
         Banner::Ok(text) => Some(banner_line(text, area.width, view.theme.ok_notice())),
         Banner::Notice(text) => Some(banner_line(text, area.width, view.theme.notice())),
@@ -330,7 +344,8 @@ fn status_progress_row(
     stop: &str,
 ) -> Line<'static> {
     let percent = progress.percent().unwrap_or(0).min(100);
-    let label = format!(" {verb} {percent:>3}%  ");
+    let spin = format!(" {} ", super::spinner_frame(view.elapsed_ms));
+    let label = format!("{verb} {percent:>3}%  ");
 
     let estimate = written_estimate(progress.remaining());
     let log = if single_row
@@ -342,7 +357,12 @@ fn status_progress_row(
         String::new()
     };
     let room = (width as usize).saturating_sub(
-        display_width(&label) + 5 + display_width(stop) + display_width(&log) + display_width(&estimate),
+        display_width(&spin)
+            + display_width(&label)
+            + 5
+            + display_width(stop)
+            + display_width(&log)
+            + display_width(&estimate),
     );
     let filled = room * percent as usize / 100;
 
@@ -354,6 +374,7 @@ fn status_progress_row(
     };
 
     Line::from(vec![
+        Span::styled(spin, view.theme.accent()),
         Span::styled(label, view.theme.heading()),
         Span::styled(" ".repeat(filled), view.theme.progress_fill()),
         Span::styled(
@@ -375,55 +396,35 @@ fn written_estimate(left: Option<std::time::Duration>) -> String {
 
 /// Stippled progress bar in `theme.destination` for background audio re-encoding.
 fn encoding_row(view: &View, width: u16, percent: Option<u8>, elapsed_ms: u128) -> Line<'static> {
+    let spin = format!(" {} ", super::spinner_frame(elapsed_ms));
     let label = match percent {
-        Some(percent) => format!(" encoding {:>3}%  ", percent.min(100)),
-        None => " encoding       ".to_owned(),
+        Some(percent) => format!("encoding {:>3}%  ", percent.min(100)),
+        None => "encoding       ".to_owned(),
     };
 
     let stop = key_hint(crate::app::Action::Encode, "stop");
     let estimate = written_estimate(view.encoding.remaining());
     let room = (width as usize).saturating_sub(
-        display_width(&label) + display_width(&stop) + 5 + display_width(&estimate),
+        display_width(&spin)
+            + display_width(&label)
+            + display_width(&stop)
+            + 5
+            + display_width(&estimate),
     );
 
-    let bar = match percent {
-        Some(percent) => {
-            let filled = room * (percent.min(100)) as usize / 100;
-            vec![
-                Span::styled("\u{2593}".repeat(filled), view.theme.destination()),
-                Span::styled(
-                    "\u{2591}".repeat(room.saturating_sub(filled)),
-                    view.theme.read_only(),
-                ),
-            ]
-        }
-        None => {
-            const WIDE: usize = 8;
-            if room == 0 {
-                Vec::new()
-            } else if room <= WIDE {
-                vec![Span::styled("\u{2593}".repeat(room), view.theme.destination())]
-            } else {
-                let travel = room - WIDE;
-                let at = ((elapsed_ms / 60) as usize) % (travel * 2);
-                let at = if at < travel { at } else { travel * 2 - at };
+    let filled = percent.map_or(0, |percent| room * (percent.min(100)) as usize / 100);
+    let bar = [
+        Span::styled("\u{2593}".repeat(filled), view.theme.destination()),
+        Span::styled(
+            "\u{2591}".repeat(room.saturating_sub(filled)),
+            view.theme.read_only(),
+        ),
+    ];
 
-                vec![
-                    Span::styled("\u{2591}".repeat(at), view.theme.read_only()),
-                    Span::styled("\u{2593}".repeat(WIDE), view.theme.destination()),
-                    Span::styled(
-                        "\u{2591}".repeat(room.saturating_sub(at + WIDE)),
-                        view.theme.read_only(),
-                    ),
-                ]
-            }
-        }
-    };
-
-    let mut spans = vec![Span::styled(
-        label,
-        view.theme.destination().add_modifier(Modifier::BOLD),
-    )];
+    let mut spans = vec![
+        Span::styled(spin, view.theme.destination()),
+        Span::styled(label, view.theme.destination().add_modifier(Modifier::BOLD)),
+    ];
     spans.extend(bar);
     spans.push(Span::styled(estimate, view.theme.destination()));
     spans.push(Span::styled(stop, view.theme.dim()));
@@ -985,14 +986,18 @@ mod tests {
             ..super::super::View::test_default(&state, &facts, &layout, &theme, &browsing)
         };
 
-        // Test widths where room <= 8 and room == 0 across different elapsed times
-        for width in [10, 15, 20, 25, 30, 35, 40] {
+        // Test widths where room == 0 and tight positive room across elapsed times
+        for width in [10, 15, 20, 26, 30, 35, 40] {
             for elapsed in [0, 60, 120, 180, 240, 300] {
                 let line = encoding_row(&view, width, None, elapsed);
                 let total_width: usize = line.spans.iter().map(|s| display_width(&s.content)).sum();
                 assert!(
-                    total_width <= width as usize || width < 25,
+                    total_width <= width as usize || width < 26,
                     "width {width} elapsed {elapsed} produced line width {total_width}"
+                );
+                assert!(
+                    line.spans.iter().all(|s| !s.content.contains('\u{2593}')),
+                    "indeterminate encode bar should render empty stippled track without filled block"
                 );
             }
         }
@@ -1233,5 +1238,120 @@ mod tests {
             let mux_action = crate::keys::action_for(&keymap, parse_char(&mux_key)).expect("mux action");
             assert_eq!(mux_app.act(mux_action), Some(crate::command::Request::Abort));
         }
+    }
+
+    #[test]
+    fn active_progress_rows_render_and_advance_spinner_frames() {
+        let theme = crate::theme::Theme::dark();
+        let layout = crate::layout::Layout::default();
+        let browsing = crate::app::Mode::Browsing;
+        let state = bound_for("/media/out.mkv", false, &[]);
+        let facts = crate::app::Facts::of(&state);
+
+        let spin0 = crate::ui::spinner_frame(0);
+        let spin90 = crate::ui::spinner_frame(90);
+        assert_ne!(spin0, spin90);
+
+        let view_at = |elapsed_ms, muxing, extracting, encoding| super::super::View {
+            elapsed_ms,
+            muxing,
+            extracting,
+            encoding,
+            ..super::super::View::test_default(&state, &facts, &layout, &theme, &browsing)
+        };
+
+        let mux0 = progress_row(
+            &view_at(
+                0,
+                crate::app::Muxing::Running(crate::app::RunProgress::started(Some(0))),
+                crate::app::Muxing::Idle,
+                crate::app::Encoding::Idle,
+            ),
+            80,
+            false,
+        );
+        let mux90 = progress_row(
+            &view_at(
+                90,
+                crate::app::Muxing::Running(crate::app::RunProgress::started(Some(0))),
+                crate::app::Muxing::Idle,
+                crate::app::Encoding::Idle,
+            ),
+            80,
+            false,
+        );
+        assert!(mux0.spans[0].content.contains(spin0));
+        assert!(mux90.spans[0].content.contains(spin90));
+
+        let ext0 = extracting_row(
+            &view_at(
+                0,
+                crate::app::Muxing::Idle,
+                crate::app::Muxing::Running(crate::app::RunProgress::started(Some(0))),
+                crate::app::Encoding::Idle,
+            ),
+            80,
+            false,
+        );
+        let ext90 = extracting_row(
+            &view_at(
+                90,
+                crate::app::Muxing::Idle,
+                crate::app::Muxing::Running(crate::app::RunProgress::started(Some(0))),
+                crate::app::Encoding::Idle,
+            ),
+            80,
+            false,
+        );
+        assert!(ext0.spans[0].content.contains(spin0));
+        assert!(ext90.spans[0].content.contains(spin90));
+
+        let enc_view = view_at(
+            0,
+            crate::app::Muxing::Idle,
+            crate::app::Muxing::Idle,
+            crate::app::Encoding::Idle,
+        );
+        for pct in [Some(0), None] {
+            let line0 = encoding_row(&enc_view, 80, pct, 0);
+            let line90 = encoding_row(&enc_view, 80, pct, 90);
+            assert!(line0.spans[0].content.contains(spin0), "pct={pct:?}");
+            assert!(line90.spans[0].content.contains(spin90), "pct={pct:?}");
+        }
+    }
+
+    #[test]
+    fn pending_banner_overrides_stale_alerts_without_warning_background() {
+        let theme = crate::theme::Theme::dark();
+        let layout = crate::layout::Layout::default();
+        let browsing = crate::app::Mode::Browsing;
+        let state = bound_for("/media/out.mkv", false, &[]);
+        let facts = crate::app::Facts::of(&state);
+        let view = super::super::View {
+            elapsed_ms: 90,
+            notice: Some(crate::app::Notice::Alert("stale error".to_owned())),
+            pending: Some("starting encode\u{2026}"),
+            ..super::super::View::test_default(&state, &facts, &layout, &theme, &browsing)
+        };
+
+        assert!(matches!(Banner::from_view(&view), Banner::Pending("starting encode\u{2026}")));
+
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 2)).unwrap();
+        terminal
+            .draw(|frame| {
+                render(frame, Rect::new(0, 0, 60, 2), &view);
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let row0: String = (0..60).map(|x| buf[(x, 0)].symbol()).collect();
+        assert!(row0.contains(crate::ui::spinner_frame(90)), "missing spinner: {row0}");
+        assert!(row0.contains("starting encode\u{2026}"), "missing pending label: {row0}");
+        assert!(!row0.contains("stale error"), "stale alert leaked: {row0}");
+        assert_ne!(
+            buf[(1, 0)].style().bg,
+            theme.notice().bg,
+            "pending row must not wear warning yellow background"
+        );
     }
 }
