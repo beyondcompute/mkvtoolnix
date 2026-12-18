@@ -1464,6 +1464,37 @@ fn no_state_survives_a_cursor_cell() {
         dividers_seen > 0,
         "no '┃' divider was drawn on any cursor row, so dividers were not tested"
     );
+
+    // Focused text-entry cells (e.g. `Language`) keep their accent fill inside the cell
+    // without spilling that background onto the trailing `┃` column divider.
+    for theme in [Theme::dark(), Theme::light()] {
+        let mut preview = Preview::new(state.clone())
+            .layout(layout.clone())
+            .theme(theme)
+            .row(0)
+            .cell(mkvtui::layout::Column::Language);
+        let buffer = preview.render(100, 24).buffer;
+        let expected_bg = theme
+            .editable_cell(mkvtui::theme::CursorState::Focused)
+            .bg
+            .expect("editable bg");
+        let accent_bg = theme.text_entry().bg.expect("accent bg");
+        assert_ne!(expected_bg, accent_bg);
+        let lang_y = (0..buffer.area.height)
+            .find(|&y| (0..buffer.area.width).any(|x| buffer[(x, y)].bg == accent_bg))
+            .expect("focused Language cell row");
+        let dividers: Vec<_> = (0..buffer.area.width)
+            .filter(|&x| buffer[(x, lang_y)].symbol() == "┃")
+            .collect();
+        assert!(!dividers.is_empty(), "expected dividers on Language row");
+        for x in dividers {
+            assert_eq!(
+                buffer[(x, lang_y)].bg,
+                expected_bg,
+                "divider at ({x}, {lang_y}) inherited text_entry background"
+            );
+        }
+    }
 }
 
 /// The bitrate ladder's rungs stand in the same columns whichever is marked.

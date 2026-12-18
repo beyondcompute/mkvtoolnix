@@ -233,12 +233,14 @@ fn row_for<'a>(
         }
 
         // Apply `cursor_cell` after `DIM` so `cursor_cell` can clear `DIM` before reversing.
+        let mut divider_base = cell_style;
         if cursor && view.focus == Focus::Tracks && view.cell == Some(*column) {
             cell_style = view.theme.cursor_cell(cell_style, view.cell_takes_text);
         }
 
         if held {
             cell_style = view.theme.held_row();
+            divider_base = cell_style;
         }
 
         if *column == Column::Name
@@ -261,7 +263,7 @@ fn row_for<'a>(
             spans.push(Span::styled(cell.clone(), cell_style));
             spans.push(Span::styled(
                 "┃",
-                cell_style
+                divider_base
                     .remove_modifier(Modifier::REVERSED)
                     .patch(view.theme.divider()),
             ));
