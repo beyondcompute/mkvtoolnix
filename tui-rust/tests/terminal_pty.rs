@@ -719,6 +719,53 @@ fn pty_theme_probe_delayed_ssh_and_grace_window() {
         assert!(plain.contains("OSC 11"), "expected OSC 11 source in grace window, got:\n{plain}");
         assert!(session.term_is_cooked(), "termios left raw after grace theme probe");
     }
+
+    // Subtest C: silent terminal (no OSC 11 or DA1 reply) times out promptly instead of hanging.
+    {
+        let mut session = PtySession::spawn(
+            &["--theme-probe"],
+            Vec::<(&str, &str)>::new(),
+            dir.path(),
+            false,
+        );
+        session.wait_for_raw(b"\x1b]11;?\x07\x1b[c", Duration::from_secs(5));
+        let started = Instant::now();
+        let status = session.wait_exit(Duration::from_secs(2));
+        assert!(status.success(), "silent theme-probe failed: {status:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "silent theme-probe took {:?} (expected ~120ms timeout)",
+            started.elapsed()
+        );
+        let plain = session.plain_output();
+        assert!(plain.contains("theme: Dark"), "expected Dark fallback on silent tty, got:\n{plain}");
+        assert!(plain.contains("nothing"), "expected fallback source on silent tty, got:\n{plain}");
+        assert!(session.term_is_cooked(), "termios left raw after silent theme probe");
+    }
+
+    // Subtest D: incomplete escape prefix extends grace once and still exits cleanly on timeout.
+    {
+        let mut session = PtySession::spawn(
+            &["--theme-probe"],
+            Vec::<(&str, &str)>::new(),
+            dir.path(),
+            false,
+        );
+        session.wait_for_raw(b"\x1b]11;?\x07\x1b[c", Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(50));
+        session.write_bytes(b"\x1b]11;rgb:ffff/");
+        let started = Instant::now();
+        let status = session.wait_exit(Duration::from_secs(2));
+        assert!(status.success(), "truncated-escape theme-probe failed: {status:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "truncated-escape theme-probe took {:?} (expected ~270ms)",
+            started.elapsed()
+        );
+        let plain = session.plain_output();
+        assert!(plain.contains("theme: Dark"), "expected Dark fallback on truncated OSC 11, got:\n{plain}");
+        assert!(session.term_is_cooked(), "termios left raw after truncated theme probe");
+    }
 }
 
 #[test]
@@ -790,7 +837,8 @@ elif mode == "chapters":
     assert path.endswith("chapters.conf"), path
     body = open(path).read()
     assert "Intro" in body, body
-    open(path, "w").write(body.replace("Intro", "PTY Intro"))
+    body = body.replace("Intro", "PTY Intro").rstrip("\n")
+    open(path, "w").write(body + "\nCHAPTER02=00:00:00.010\nCHAPTER02NAME=PTY Second\n")
     sys.exit(0)
 elif mode == "tags":
     assert path.endswith(".xml"), path
@@ -799,6 +847,8 @@ elif mode == "tags":
     sys.exit(0)
 elif mode == "tags_cancel":
     assert path.endswith(".xml"), path
+    body = open(path).read()
+    assert "PTYTitle" in body, f"re-edit did not carry active tag override: {{body!r}}"
     open(path, "w").write("CORRUPT_DO_NOT_USE")
     sys.exit(1)
 sys.exit(3)
@@ -839,7 +889,7 @@ sys.exit(3)
         assert!(session.try_wait().is_none(), "Ctrl+C in $EDITOR killed mkvtui");
         session.wait_until("raw mode reclaimed after $EDITOR SIGINT", Duration::from_secs(5), PtySession::term_is_raw);
 
-        // (c) Chapters edit on row 1.
+        // (c) Chapters edit on row 1 — verify the core actually adopted the override.
         std::fs::write(&mode_file, "chapters").unwrap();
         session.write_bytes(b"\x1b[B");
         thread::sleep(Duration::from_millis(80));
@@ -849,6 +899,8 @@ sys.exit(3)
                 .ok()
                 .filter(|s| s.lines().any(|l| l.starts_with("chapters|")))
         });
+        session.wait_for_plain("Override", Duration::from_secs(5));
+        session.wait_for_plain("2 entries", Duration::from_secs(5));
         session.wait_until("raw mode reclaimed after chapters edit", Duration::from_secs(5), PtySession::term_is_raw);
 
         // (d) Tags edit on row 3 (skipping the `all tags` header row) + canceled second edit.
@@ -861,6 +913,7 @@ sys.exit(3)
                 .ok()
                 .filter(|s| s.lines().any(|l| l.starts_with("tags|")))
         });
+        session.wait_for_plain("PTYTitle", Duration::from_secs(5));
         session.wait_until("raw mode reclaimed after tags edit", Duration::from_secs(5), PtySession::term_is_raw);
 
         std::fs::write(&mode_file, "tags_cancel").unwrap();

@@ -770,6 +770,71 @@ where
     }
 }
 
+#[cfg(unix)]
+fn select_readable(fd: libc::c_int, left: std::time::Duration) -> std::io::Result<()> {
+    if fd < 0 || (fd as usize) >= libc::FD_SETSIZE {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "tty fd exceeds FD_SETSIZE",
+        ));
+    }
+    // SAFETY: `fd_set` is a plain C struct of integer bitmasks; `fd` was bounds-checked above.
+    let mut readfds: libc::fd_set = unsafe { std::mem::zeroed() };
+    unsafe {
+        libc::FD_ZERO(&mut readfds);
+        libc::FD_SET(fd, &mut readfds);
+    }
+    let clamped = left.max(std::time::Duration::from_millis(1));
+    let mut timeout = libc::timeval {
+        tv_sec: clamped.as_secs().min(libc::time_t::MAX as u64) as libc::time_t,
+        tv_usec: clamped.subsec_micros() as libc::suseconds_t,
+    };
+    let ready = unsafe {
+        libc::select(
+            fd + 1,
+            &mut readfds,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut timeout,
+        )
+    };
+    if ready < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if ready == 0 {
+        return Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn wait_for_tty_readable(fd: libc::c_int, left: std::time::Duration) -> std::io::Result<()> {
+    let mut poller = libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let timeout_ms = left.as_millis().clamp(1, i32::MAX as u128) as libc::c_int;
+    // SAFETY: one initialised pollfd, and a count that matches it.
+    let ready = unsafe { libc::poll(&mut poller, 1, timeout_ms) };
+    if ready < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if ready == 0 {
+        return Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
+    }
+    if (poller.revents & libc::POLLNVAL) != 0 {
+        // On macOS (Darwin), `poll(2)` does not support `/dev/tty` and returns
+        // immediately with `POLLNVAL`. Fall back to `select(2)`, which honors
+        // the timeout on the controlling terminal device.
+        return select_readable(fd, left);
+    }
+    if (poller.revents & libc::POLLIN) == 0 {
+        return Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
+    }
+    Ok(())
+}
+
 /// Queries the terminal's background colour via OSC 11 (`\x1b]11;?\x07`).
 ///
 /// Uses a longer deadline over SSH links (`400ms` vs `120ms` locally) and extends
@@ -802,20 +867,7 @@ pub fn query_background() -> Option<Mode> {
     let grace = std::time::Duration::from_millis(150);
 
     drain_background_reply_with(deadline, grace, |chunk, left| {
-        let mut poller = libc::pollfd {
-            fd,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        let timeout_ms = left.as_millis().clamp(1, i32::MAX as u128) as libc::c_int;
-        // SAFETY: one initialised pollfd, and a count that matches it.
-        let ready = unsafe { libc::poll(&mut poller, 1, timeout_ms) };
-        if ready < 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        if ready == 0 {
-            return Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
-        }
+        wait_for_tty_readable(fd, left)?;
         terminal.read(chunk)
     })
 }
@@ -1152,8 +1204,24 @@ mod contrast {
                 assert_contrast(which, name, colour, ground, 4.5);
             }
 
-            // Non-text UI graphics (directory `■`/`↑` markers) follow WCAG 1.4.11 ≥ 3.0:1.
+            // Non-text UI graphics (directory `■`/`↑` markers and focused scrollbar thumb)
+            // follow WCAG 1.4.11 ≥ 3.0:1; idle chrome stays clearly legible against ground.
             assert_contrast(which, "directory marker", theme.directory, ground, 3.0);
+            assert_contrast(
+                which,
+                "scrollbar thumb (focused)",
+                theme.scrollbar_thumb_focused,
+                ground,
+                3.0,
+            );
+            assert_contrast(
+                which,
+                "scrollbar thumb (idle)",
+                theme.scrollbar_thumb_idle,
+                ground,
+                2.5,
+            );
+            assert_contrast(which, "idle border", theme.border_idle, ground, 1.5);
 
             for (name, style) in [
                 ("editable cell", theme.editable_cell(CursorState::None)),
@@ -1958,6 +2026,14 @@ mod tests {
                 "focused scrollbar thumb should carry BOLD in {:?} mode",
                 theme.mode()
             );
+            if theme.mode() != Mode::Plain {
+                assert_ne!(
+                    focused.fg,
+                    idle.fg,
+                    "focused and idle scrollbar thumbs must use distinct colours in {:?} mode",
+                    theme.mode()
+                );
+            }
         }
     }
 }
