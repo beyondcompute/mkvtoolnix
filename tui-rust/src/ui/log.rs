@@ -129,16 +129,106 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View, position: Option<LogPo
         .skip(offset);
 
     let mut shown: Vec<_> = lines.by_ref().take(rows).collect();
-    let older_rows = lines.take(rows).count();
+    let shown_len = shown.len();
+    let older_extra = lines.take(rows.saturating_mul(16).max(1)).count();
+    let older_rows = older_extra.min(rows);
     shown.resize_with(rows, Line::default);
     shown.reverse();
 
     frame.render_widget(Paragraph::new(shown).block(block), area);
+
+    let below = offset.saturating_add(hidden_newer);
+    let total = older_extra + shown_len + below;
+    if rows > 0 && total > rows {
+        super::scroll_track(
+            frame,
+            view.layout,
+            view.theme,
+            area,
+            0,
+            older_extra,
+            rows,
+            total,
+            false,
+        );
+    }
 
     Page {
         area,
         through,
         rows,
         older_rows,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    #[test]
+    fn message_log_draws_scrollbar_thumb_aligned_with_oldest_at_top_and_latest_at_bottom() {
+        let render_bar = |messages: &[crate::app::Message], position: Option<LogPosition>| {
+            let state = crate::model::State::default();
+            let facts = crate::app::Facts::of(&state);
+            let layout = crate::layout::Layout::default();
+            let theme = crate::theme::Theme::dark();
+            let mode = crate::app::Mode::Browsing;
+            let view = View {
+                messages,
+                now_ms: 1_000,
+                ..View::test_default(&state, &facts, &layout, &theme, &mode)
+            };
+            let mut terminal = Terminal::new(TestBackend::new(60, 8)).unwrap();
+            let mut page = None;
+            terminal
+                .draw(|frame| {
+                    page = Some(render(frame, frame.area(), &view, position));
+                })
+                .unwrap();
+            let bar: Vec<String> = (1..7)
+                .map(|y| terminal.backend().buffer()[(59, y)].symbol().to_owned())
+                .collect();
+            (bar, page.expect("page"))
+        };
+
+        // Few messages fit cleanly without a scrollbar.
+        let short = vec![crate::app::Message {
+            text: "one warning".into(),
+            severity: Severity::Warning,
+            at: 900,
+        }];
+        assert!(!render_bar(&short, None).0.iter().any(|s| s == "\u{2551}"));
+
+        // Overflowing log at latest (`None`): thumb rests at bottom, not top.
+        let many: Vec<_> = (0..12)
+            .map(|n| crate::app::Message {
+                text: format!("entry {n}"),
+                severity: Severity::Warning,
+                at: 900,
+            })
+            .collect();
+        let (latest, mut page) = render_bar(&many, None);
+        assert_ne!(latest[0], "\u{2551}", "{latest:?}");
+        assert_eq!(latest[5], "\u{2551}", "{latest:?}");
+
+        // Page up to the oldest entry using `page.older_rows`: thumb rests at top, not bottom.
+        let mut step_offset = 0usize;
+        let mut oldest = latest;
+        while page.older_rows > 0 {
+            step_offset += page.older_rows;
+            let next = render_bar(
+                &many,
+                Some(LogPosition {
+                    through: many.len(),
+                    offset: step_offset,
+                }),
+            );
+            oldest = next.0;
+            page = next.1;
+        }
+        assert_eq!(oldest[0], "\u{2551}", "{oldest:?}");
+        assert_ne!(oldest[5], "\u{2551}", "{oldest:?}");
     }
 }

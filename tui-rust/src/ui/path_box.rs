@@ -263,6 +263,20 @@ pub fn render(
         )),
         placement.area,
     );
+    if placement.shown > 0 && surface.rows.len() > placement.shown && placement.area.width >= 4 {
+        let list_header = (placement.fields + usize::from(placement.gap)) as u16;
+        super::scroll_track(
+            frame,
+            layout,
+            theme,
+            placement.area,
+            list_header,
+            placement.from,
+            placement.shown,
+            surface.rows.len(),
+            true,
+        );
+    }
     rendered
 }
 
@@ -817,5 +831,86 @@ mod tests {
             assert_eq!(crate::ui::display_width(&narrow_rendered), 24);
             assert!(!narrow_rendered.contains("attachment!"), "{which}: {narrow_rendered:?}");
         }
+    }
+
+    #[test]
+    fn overflowing_file_list_draws_scrollbar_aligned_to_list_rows() {
+        let layout = Layout::default();
+        let theme = Theme::dark();
+        let rows: Vec<Row> = (0..15)
+            .map(|n| Row {
+                order: None,
+                marked: false,
+                attachment_marked: false,
+                attachable_dim: false,
+                chosen: n == 0,
+                dim: false,
+                apart: false,
+                kind: RowKind::File,
+                badge: None,
+                shown: format!("track_{n:02}.mkv"),
+            })
+            .collect();
+
+        let render_at = |at: usize, count: usize| {
+            let shown_rows: Vec<_> = rows
+                .iter()
+                .take(count)
+                .enumerate()
+                .map(|(i, row)| Row {
+                    chosen: i == at,
+                    shown: row.shown.clone(),
+                    ..*row
+                })
+                .collect();
+            let surface = Surface {
+                title: "open".into(),
+                fields_before: vec![Field {
+                    label: Some("directory"),
+                    value: "/media".to_owned(),
+                    caret: None,
+                    dim: false,
+                }],
+                empty: String::new(),
+                rows: shown_rows.into(),
+                at,
+                error: None,
+                warning: None,
+                actions: Vec::new(),
+                footer: "esc cancel".into(),
+            };
+            let placement = Placement::of(Rect::new(0, 0, 60, 16), &surface);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 16)).unwrap();
+            let mut rendered = None;
+            terminal
+                .draw(|frame| {
+                    rendered = Some(render(frame, frame.area(), &layout, &theme, surface));
+                })
+                .unwrap();
+            let area = rendered.expect("rendered").area;
+            let right_x = area.x + area.width - 1;
+            let list_header = (placement.fields + usize::from(placement.gap)) as u16;
+            let list_start_y = area.y + 1 + list_header;
+            let above_list = (area.y + 1..list_start_y)
+                .map(|y| terminal.backend().buffer()[(right_x, y)].symbol().to_owned())
+                .collect::<Vec<_>>();
+            let list_border = (list_start_y..list_start_y + placement.shown as u16)
+                .map(|y| terminal.backend().buffer()[(right_x, y)].symbol().to_owned())
+                .collect::<Vec<_>>();
+            (above_list, list_border)
+        };
+
+        let (above_top, top) = render_at(0, 15);
+        assert!(!above_top.iter().any(|s| s == "\u{2551}"), "{above_top:?}");
+        assert_eq!(top[0], "\u{2551}", "{top:?}");
+        assert_ne!(top[top.len() - 1], "\u{2551}", "{top:?}");
+
+        let (_, bottom) = render_at(14, 15);
+        assert_ne!(bottom[0], "\u{2551}", "{bottom:?}");
+        assert_eq!(bottom[bottom.len() - 1], "\u{2551}", "{bottom:?}");
+
+        let (_, short) = render_at(0, 3);
+        assert!(!short.iter().any(|s| s == "\u{2551}"), "{short:?}");
     }
 }

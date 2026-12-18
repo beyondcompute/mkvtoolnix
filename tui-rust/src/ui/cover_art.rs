@@ -349,7 +349,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: View<'_>) -> Option<Rect> {
     let cells = usize::from(width - 2);
     let body_room = usize::from(area.height - 3); // borders and key hints
 
-    let (title, output_title_at, hint, mut lines) = match dialog.focus {
+    let (title, output_title_at, hint, mut lines, scroll) = match dialog.focus {
         Focus::Form(control) => {
             let label_width = 17.min(cells / 2);
             let remaining = cells - label_width;
@@ -415,7 +415,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: View<'_>) -> Option<Rect> {
                 }],
                 theme,
             ));
-            if lines.len() > body_room {
+            let scroll = if lines.len() > body_room {
                 let focused_row = match control {
                     Control::Selector(slot) => Slot::ALL
                         .iter()
@@ -423,20 +423,27 @@ pub fn render(frame: &mut Frame, area: Rect, view: View<'_>) -> Option<Rect> {
                         .unwrap_or(0),
                     Control::Apply => lines.len().saturating_sub(1),
                 };
-                let start = path_box::window(focused_row, lines.len(), body_room);
+                let total = lines.len();
+                let start = path_box::window(focused_row, total, body_room);
                 lines = lines.into_iter().skip(start).take(body_room).collect();
-            }
+                Some((start, body_room, total))
+            } else {
+                None
+            };
             let hint = cover_keys_row(&dialog.focus, ready);
             (
                 " cover art ".to_string(),
                 has_inline_output.then_some(label_width + field_width),
                 hint,
                 lines,
+                scroll,
             )
         }
         Focus::Choosing { slot, cursor } => {
             let choices = dialog.choices(slot, images);
+            let total = choices.len();
             let rows = body_room.min(13);
+            let shown = total.min(rows);
             let start = cursor.saturating_sub(rows.saturating_sub(1));
             let lines = choices
                 .into_iter()
@@ -485,6 +492,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: View<'_>) -> Option<Rect> {
                 None,
                 cover_keys_row(&dialog.focus, ready),
                 lines,
+                (total > shown).then_some((start, shown, total)),
             )
         }
     };
@@ -504,6 +512,11 @@ pub fn render(frame: &mut Frame, area: Rect, view: View<'_>) -> Option<Rect> {
     let block = super::titled_block(layout, theme, Span::styled(title, theme.heading()), true);
     frame.render_widget(Clear, panel);
     frame.render_widget(Paragraph::new(lines).block(block), panel);
+    if let Some((offset, shown, total)) = scroll
+        && panel.width >= 4
+    {
+        super::scroll_track(frame, layout, theme, panel, 0, offset, shown, total, true);
+    }
     if let Some(at) = output_title_at {
         let title = Line::styled(" renamed to ", theme.heading());
         // Keep a border cell between the heading and the right corner.
@@ -722,5 +735,53 @@ mod tests {
                 "BackTab with {modifiers:?} must navigate up in choices"
             );
         }
+    }
+
+    #[test]
+    fn choosing_modal_draws_scrollbar_only_when_choices_overflow() {
+        let layout = Layout::default();
+        let theme = Theme::dark();
+        let render_right = |image_count: usize| {
+            let images: Vec<Image> = (0..image_count)
+                .map(|i| Image {
+                    id: ImageId(i + 1),
+                    name: "img.png",
+                })
+                .collect();
+            let output_names = [None, None, None, None];
+            let mut dialog = Dialog::open(CoverArt::default(), ImageId(0));
+            dialog.focus = Focus::Choosing {
+                slot: Slot::Poster,
+                cursor: 0,
+            };
+            let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            let mut panel = None;
+            terminal
+                .draw(|frame| {
+                    panel = render(
+                        frame,
+                        frame.area(),
+                        View {
+                            dialog: &dialog,
+                            images: &images,
+                            output_names: &output_names,
+                            renames: &[],
+                            theme: &theme,
+                            layout: &layout,
+                            error: None,
+                            ready: true,
+                        },
+                    );
+                })
+                .unwrap();
+            let panel = panel.expect("cover art panel");
+            let right_x = panel.x + panel.width - 1;
+            (panel.y + 1..panel.y + panel.height - 1)
+                .map(|y| terminal.backend().buffer()[(right_x, y)].symbol().to_owned())
+                .collect::<Vec<_>>()
+        };
+
+        assert!(!render_right(2).iter().any(|s| s == "\u{2551}"));
+        assert!(render_right(16).iter().any(|s| s == "\u{2551}"));
     }
 }
