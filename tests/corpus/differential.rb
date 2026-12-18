@@ -277,11 +277,17 @@ SCENARIOS = [
   [ "appended file migrates onto a parent that has appends",
     %w{A.001.wav A.002.wav B.001.wav B.002.wav}, [ %w{move up 1.0} ] ],
   [ "remove an appended file",               %w{Clip.001.wav Clip.002.wav Clip.003.wav}, [ %w{remove 0.0} ] ],
+
+  # Mixed top-level + appended selection moving down exercises sortTracks()'s
+  # stable_partition (top-level band must move before appended band even after
+  # reversing for downward order).
+  [ "move mixed appended and top-level tracks down",
+    %w{A.001.wav A.002.wav B.wav C.wav}, [ %w{movetracks down 0.0 1} ] ],
 ]
 
 # Drop legality. Target "root" means "make these top-level"; "N.M" is the Mth
 # track appended to top-level track N.
-DROP_INPUTS = %w{A.001.wav A.002.wav B.001.wav C.ger.srt}.freeze
+DROP_INPUTS = %w{A.001.wav A.002.wav A.003.wav B.001.wav B.002.wav C.001.srt C.002.srt}.freeze
 
 DROP_SCENARIOS = [
   [ "top-level track to the root",            "root", %w{0}     ],
@@ -294,6 +300,9 @@ DROP_SCENARIOS = [
   [ "mixed appended and top-level",           "root", %w{0 0.0} ],
   [ "onto an appended track",                 "0.0",  %w{1}     ],
   [ "subtitle track to the root",             "root", %w{2}     ],
+  [ "two appended tracks from same parent onto audio",       "1", %w{0.0 0.1} ],
+  [ "two appended tracks from different parents onto audio", "0", %w{0.0 1.0} ],
+  [ "two appended tracks of different types onto audio",     "0", %w{0.0 2.0} ],
 ]
 
 [ CORE, HARNESS ].each do |bin|

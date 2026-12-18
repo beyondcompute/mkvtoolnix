@@ -1,6 +1,8 @@
 #include "common/common_pch.h"
 
+#include <chrono>
 #include <optional>
+#include <thread>
 
 #include <QFile>
 #include <QFileInfo>
@@ -49,6 +51,28 @@ testFaultIndex(char const *name) {
   bool ok        = false;
   auto const val = raw.toULongLong(&ok);
   return ok ? std::optional<std::size_t>{static_cast<std::size_t>(val)} : std::nullopt;
+}
+
+void
+waitForTestPublishGate(char const *envName) {
+  if (!qEnvironmentVariableIsSet("MTXCORE_TEST_MODE"))
+    return;
+
+  auto const gate = qEnvironmentVariable(envName);
+  if (gate.isEmpty())
+    return;
+
+  auto const parts = gate.split(QLatin1Char{'|'});
+  if ((parts.size() != 2) || parts[0].isEmpty() || parts[1].isEmpty())
+    return;
+
+  QFile ready{parts[0]};
+  if (ready.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    ready.close();
+
+  auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+  while (!QFile::exists(parts[1]) && (std::chrono::steady_clock::now() < deadline))
+    std::this_thread::sleep_for(std::chrono::milliseconds{10});
 }
 
 struct PromotedOutput {
@@ -521,12 +545,16 @@ MuxOutput::publish(bool overwrite,
       break;
     }
 
+    waitForTestPublishGate("MTXCORE_TEST_PUBLISH_GATE_PRE_CHECK");
+
     auto approval = approvals.value(approvalPath(output.destination)).toString();
     if (output.hadDestination && !overwrite && (approval != fileIdentity(output.destination))) {
       report(QY("The destination changed after overwrite was approved: %1").arg(output.destination), false);
       failed = true;
       break;
     }
+
+    waitForTestPublishGate("MTXCORE_TEST_PUBLISH_GATE_PRE_BACKUP");
 
     // Keep the previous output recoverable until the replacement is in place.
     // This is especially important for split jobs: if output three fails, the

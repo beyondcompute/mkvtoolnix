@@ -775,11 +775,13 @@ enum Action {
         idxs: Vec<usize>,
         up: bool,
         reversed: bool,
+        prefer_mixed: bool,
     },
     CanDrop {
         idxs: Vec<usize>,
         target: DropTarget,
         reversed: bool,
+        prefer_appended: bool,
     },
 }
 
@@ -853,17 +855,25 @@ fn action_strategy() -> impl Strategy<Value = Action> {
             prop::collection::vec(0usize..64usize, 1..=3),
             any::<bool>(),
             any::<bool>(),
+            any::<bool>(),
         )
-            .prop_map(|(idxs, up, reversed)| Action::MoveTracks { idxs, up, reversed }),
+            .prop_map(|(idxs, up, reversed, prefer_mixed)| Action::MoveTracks {
+                idxs,
+                up,
+                reversed,
+                prefer_mixed,
+            }),
         4 => (
             prop::collection::vec(0usize..64usize, 1..=3),
             prop_oneof![Just(DropTarget::Root), (0usize..64usize).prop_map(DropTarget::Track)],
             any::<bool>(),
+            any::<bool>(),
         )
-            .prop_map(|(idxs, target, reversed)| Action::CanDrop {
+            .prop_map(|(idxs, target, reversed, prefer_appended)| Action::CanDrop {
                 idxs,
                 target,
                 reversed,
+                prefer_appended,
             }),
         1 => init_kind_strategy().prop_map(|init| Action::NewSession { init }),
     ]
@@ -1113,11 +1123,38 @@ fn run_case(
                 cov.move_files += 1;
                 assert_configs_equal(core, harness, fixtures, seq, &ctx, &history, cov)?;
             }
-            Action::MoveTracks { idxs, up, reversed } => {
+            Action::MoveTracks {
+                idxs,
+                up,
+                reversed,
+                prefer_mixed,
+            } => {
                 if maps.tracks.is_empty() {
                     continue;
                 }
-                let chosen = pick_unique_indices(maps.tracks.len(), idxs, *reversed);
+                let chosen = if *prefer_mixed {
+                    let appended: Vec<usize> = maps
+                        .tracks
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, t)| t.appended.then_some(i))
+                        .collect();
+                    let top_level: Vec<usize> = maps
+                        .tracks
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, t)| (!t.appended).then_some(i))
+                        .collect();
+                    if !appended.is_empty() && !top_level.is_empty() {
+                        let a = appended[idxs[0] % appended.len()];
+                        let t = top_level[idxs.get(1).copied().unwrap_or(0) % top_level.len()];
+                        if *reversed { vec![t, a] } else { vec![a, t] }
+                    } else {
+                        pick_unique_indices(maps.tracks.len(), idxs, *reversed)
+                    }
+                } else {
+                    pick_unique_indices(maps.tracks.len(), idxs, *reversed)
+                };
                 if triggers_known_qt_track_mover_bug(&maps.tracks, &chosen, *up) {
                     cov.skipped_qt_move_quirks += 1;
                     continue;
@@ -1159,11 +1196,39 @@ fn run_case(
                 idxs,
                 target,
                 reversed,
+                prefer_appended,
             } => {
                 if maps.tracks.is_empty() {
                     continue;
                 }
-                let chosen = pick_unique_indices(maps.tracks.len(), idxs, *reversed);
+                let chosen = if *prefer_appended {
+                    let appended: Vec<usize> = maps
+                        .tracks
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, t)| t.appended.then_some(i))
+                        .collect();
+                    if appended.len() >= 2 {
+                        let mut picked = Vec::new();
+                        for &raw in idxs {
+                            let idx = appended[raw % appended.len()];
+                            if !picked.contains(&idx) {
+                                picked.push(idx);
+                            }
+                        }
+                        if picked.len() == 1 {
+                            picked.push(appended[(idxs[0] + 1) % appended.len()]);
+                        }
+                        if *reversed {
+                            picked.reverse();
+                        }
+                        picked
+                    } else {
+                        pick_unique_indices(maps.tracks.len(), idxs, *reversed)
+                    }
+                } else {
+                    pick_unique_indices(maps.tracks.len(), idxs, *reversed)
+                };
                 if *reversed && chosen.len() > 1 {
                     cov.reversed_selections += 1;
                 }

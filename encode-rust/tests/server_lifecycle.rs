@@ -388,6 +388,43 @@ fn busy_rejection_and_failure_cleanup() {
     assert_eq!(std::fs::read_to_string(&existing).unwrap(), "keep this");
     let (_, _, state) = sidecar.call("encode.state", json!({}));
     assert_eq!(state["result"]["encoding"], false);
+
+    // Destination created *after* pre-flight while ffmpeg is encoding must be
+    // refused at publish time (without clobbering) and staging must be cleaned up.
+    let release = dir.path().join("publish_race.release");
+    let raced = dir.path().join("raced.mka");
+    sidecar.set_script(&format!(
+        "write\nprogress 500000\nwait {} 10\nexit 0\n",
+        release.display()
+    ));
+    let since_race = sidecar.transcript.len();
+    let (_, _, start_race) = sidecar.run_encode(&src, &raced, Some(120_000));
+    assert_eq!(start_race["result"]["started"], true, "{start_race}");
+    sidecar.wait_for_notification_since("encode.progress", since_race);
+    assert_eq!(staging_dirs(dir.path()).len(), 1);
+
+    std::fs::write(&raced, "concurrent writer payload").expect("create raced destination");
+    std::fs::write(&release, "").expect("release fake-ffmpeg");
+
+    let (_, fin_race) = sidecar.wait_for_notification_since("encode.finished", since_race);
+    assert_eq!(fin_race["params"]["status"], "failed", "{fin_race}");
+    assert!(
+        fin_race["params"]["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("already exists")),
+        "expected already-exists publish error, got {fin_race}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&raced).unwrap(),
+        "concurrent writer payload",
+        "publish clobbered destination created during encode"
+    );
+    assert!(
+        staging_dirs(dir.path()).is_empty(),
+        "staging directory leaked after publish collision"
+    );
+    let (_, _, state) = sidecar.call("encode.state", json!({}));
+    assert_eq!(state["result"]["encoding"], false);
 }
 
 #[test]

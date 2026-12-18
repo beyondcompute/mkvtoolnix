@@ -872,20 +872,64 @@ scenario "a running mux freezes the configuration it is writing" do |c, tmp_dir|
     #sleep 30
     #GUI#progress 100%
   SCRIPT
-  before = c.result("merge.open", "path" => fixture(tmp_dir, "appended.mtxcfg"))
+  before   = c.result("merge.open", "path" => fixture(tmp_dir, "appended.mtxcfg"))
   appended = before["files"].find { |file| file["appended"] }
+  first_f  = before["files"].first["id"]
+  first_t  = before["tracks"].first["id"]
+  extra    = write_wav(File.join(tmp_dir, "extra.wav"), 2_400)
+  att_path = File.join(tmp_dir, "note.txt")
+  File.write(att_path, "attachment")
   c.result("merge.run")
 
-  [
-    [ "merge.new", {} ],
-    [ "merge.open", { "path" => fixture(tmp_dir, "input.mtxcfg") } ],
-    [ "merge.set", { "key" => "destination", "value" => File.join(tmp_dir, "different.mkv") } ],
-    [ "merge.removeFiles", { "files" => [ before["files"].first["id"] ] } ],
-    [ "merge.unappendFiles", { "files" => [ appended["id"] ] } ],
-  ].each do |method, params|
+  # Every mutating (RefuseWhileBusy) RPC must be rejected while a mux is running.
+  busy_calls = [
+    [ "merge.new",                 {} ],
+    [ "merge.open",                { "path" => fixture(tmp_dir, "input.mtxcfg") } ],
+    [ "merge.save",                { "path" => File.join(tmp_dir, "blocked.mtxcfg") } ],
+    [ "merge.addFiles",            { "paths" => [ extra ] } ],
+    [ "merge.installEncodedTrack", { "track" => first_t, "path" => extra } ],
+    [ "merge.appendFiles",         { "paths" => [ extra ], "target" => first_f } ],
+    [ "merge.unappendFiles",       { "files" => [ appended["id"] ] } ],
+    [ "merge.removeFiles",         { "files" => [ first_f ] } ],
+    [ "merge.moveFiles",           { "files" => [ first_f ], "direction" => "down" } ],
+    [ "merge.moveTracks",          { "tracks" => [ first_t ], "direction" => "down" } ],
+    [ "merge.addAttachments",      { "paths" => [ att_path ] } ],
+    [ "merge.removeAttachments",   { "attachments" => [ "a0" ] } ],
+    [ "merge.applyCoverArt",       { "choices" => [ nil, nil, nil, nil ], "preview" => { "names" => [ nil, nil, nil, nil ], "renames" => [] } } ],
+    [ "merge.replaceMetadata",     { "track" => first_t, "path" => att_path } ],
+    [ "merge.setCopy",             { "tracks" => [ first_t ], "copy" => false } ],
+    [ "merge.setTrack",            { "tracks" => [ first_t ], "props" => { "name" => "blocked" } } ],
+    [ "merge.editTracks",          { "edits" => [ { "kind" => "copy", "track" => first_t, "copy" => false } ] } ],
+    [ "merge.set",                 { "key" => "destination", "value" => File.join(tmp_dir, "different.mkv") } ],
+    [ "merge.undo",                {} ],
+    [ "merge.redo",                {} ],
+  ]
+
+  # Cross-check against rpc_request.h / rpc_request.cpp so newly added RefuseWhileBusy
+  # commands cannot slip past busy-guard testing.
+  req_h   = File.read(File.join(ROOT_DIR, "src", "mkvtoolnix-core", "rpc_request.h"))
+  req_cpp = File.read(File.join(ROOT_DIR, "src", "mkvtoolnix-core", "rpc_request.cpp"))
+  refuse_structs = req_h.scan(/struct\s+(\w+)\s*\{[^}]*BusyPolicy::RefuseWhileBusy/m).flatten
+  struct_to_method = {}
+  starts = req_cpp.enum_for(:scan, /if \(method == Q\("([a-zA-Z.]+)"\)\)/).map { [Regexp.last_match(1), Regexp.last_match.begin(0)] }
+  starts.each_with_index do |(method, from), idx|
+    to = starts[idx + 1]&.last || req_cpp.length
+    block = req_cpp[from...to]
+    refuse_structs.each do |st|
+      struct_to_method[st] = method if block.match?(/\b#{Regexp.escape(st)}\s*\{/)
+    end
+  end
+  declared_busy = struct_to_method.values.uniq.sort
+  tested_busy   = busy_calls.map(&:first).sort
+  expect(declared_busy == tested_busy,
+         "busy-guard test list drifted from rpc_request.h RefuseWhileBusy declarations: declared=#{declared_busy.inspect}, tested=#{tested_busy.inspect}")
+
+  busy_calls.each do |method, params|
     reply = c.call(method, params)
     expect(reply["error"], "#{method} changed a configuration while it was being muxed")
-    expect(reply["error"]["message"].include?("cannot be changed"), "#{method} returned the wrong refusal: #{reply.inspect}")
+    msg = reply["error"]["message"].to_s
+    expect(msg.include?("cannot be changed") || msg.include?("mux is running"),
+           "#{method} returned the wrong refusal: #{reply.inspect}")
   end
 
   after = c.result("merge.state")
@@ -1761,19 +1805,21 @@ scenario "each method reads the parameters it is documented to take" do |_c, _tm
   end
 
   # What the documentation promises, from the tables: `merge.appendFiles {paths?, files?, target}`.
-  # A trailing `?` marks one that is optional.
+  # A trailing `?` marks one that is optional. Zero-argument methods (no `{...}`)
+  # still enter `doc_params` with an empty hash so handlers that start reading
+  # undocumented parameters are caught too.
   doc_params = {}
   doc.lines.grep(/^\| `/).each do |row|
     method = row[/`([a-z]+\.[a-zA-Z]+)/, 1]
     next unless method
 
+    doc_params[method] ||= {}
     raw = row[/`[a-z]+\.[a-zA-Z]+ \{([^}]*)\}/, 1]
     next unless raw
 
     raw.split(",").map(&:strip).reject(&:empty?).each do |param|
       name = param.delete("?")
       opt  = param.end_with?("?")
-      doc_params[method] ||= {}
       doc_params[method][name] = opt
     end
   end
@@ -8537,7 +8583,24 @@ scenario "Matroska track-binding verification refuses voided TrackUID when saved
   expect(["ok", "warnings"].include?(legacy_fin["status"]) && legacy_fin["errors"] == 0 && File.file?(legacy_out),
          "expected legacy project mux with matching type/codec to succeed: #{legacy_fin.inspect}")
 
-  # Legacy project must still refuse track type/codec mismatches.
+  # Legacy project must still refuse same-type codec mismatches (Audio A_PCM/INT/LIT -> Audio A_PCM/FLOAT/IEEE).
+  float_samples = ([0.0] * 4_800).pack("e*")
+  float_wav     = File.join(tmp_dir, "float32.wav")
+  File.binwrite(float_wav,
+                [ "RIFF", 36 + float_samples.bytesize, "WAVEfmt ", 16, 3, 2, 48_000, 48_000 * 8, 8, 32, "data", float_samples.bytesize ]
+                  .pack("a4Va8VvvVVvva4V") + float_samples)
+  float_mka = File.join(tmp_dir, "float32.mka")
+  expect(system(MKVMERGE, "-q", "-o", float_mka, float_wav), "mkvmerge float32.mka failed")
+
+  File.binwrite(orig_mka, File.binread(float_mka))
+  codec_err = c.call("merge.verifyTrack", "track" => legacy_t0["id"])["error"]
+  expect(codec_err && codec_err["code"] == -32602 && codec_err["message"].include?("no longer matches the expected codec"),
+         "expected legacy project to refuse same-type codec mismatch, got #{codec_err.inspect}")
+  run_codec_err = c.call("merge.run")["error"]
+  expect(run_codec_err && run_codec_err["code"] == -32602 && run_codec_err["message"].include?("no longer matches the expected codec"),
+         "expected legacy project merge.run to refuse same-type codec mismatch, got #{run_codec_err.inspect}")
+
+  # Legacy project must still refuse track type mismatches.
   File.binwrite(orig_mka, File.binread(sub_mkv))
   mismatch_err = c.call("merge.verifyTrack", "track" => legacy_t0["id"])["error"]
   expect(mismatch_err && mismatch_err["code"] == -32602 && mismatch_err["message"].include?("no longer a audio track"),
@@ -8902,47 +8965,74 @@ scenario "paused active writer rejects colliding and non-colliding merge.save, a
     "#{st.dev}:#{st.ino}:#{st.size}:#{st.mtime.tv_sec}:#{st.mtime.tv_nsec}|#{st.ctime.tv_sec}:#{st.ctime.tv_nsec}"
   end
 
-  job_dest = File.join(tmp_dir, "approved_job_dest.mkv")
-  File.binwrite(job_dest, "ORIGINAL_APPROVED_DEST")
-  c.result("merge.set", "key" => "destination", "value" => job_dest)
-  before_jobs = Dir.glob(File.join(tmp_dir, "jobQueue", "*.mtxcfg"))
-  job         = c.result("jobs.add", "description" => "In-flight dest check", "startNow" => true)
-  job_file    = (Dir.glob(File.join(tmp_dir, "jobQueue", "*.mtxcfg")) - before_jobs).first
-  expect(job_file && File.file?(job_file), "expected queued job file in #{tmp_dir}/jobQueue")
-  job_data = JSON.parse(File.read(job_file))
-  job_data["approvedOutputFiles"] = [
-    { "path" => approval_path.call(job_dest), "identity" => file_identity.call(job_dest) }
-  ]
-  File.write(job_file, JSON.generate(job_data))
+  # Approved job destination replaced by a concurrent writer in flight:
+  # verify pre-loop refusal plus BOTH post-precheck TOCTOU promotion guards
+  # (pre-rename identity check and post-rename ctime-stripped backup check).
+  [
+    [ "before_publish", nil,                                       "already exists" ],
+    [ "pre_check",      "MTXCORE_TEST_PUBLISH_GATE_PRE_CHECK",     "changed after overwrite was approved" ],
+    [ "pre_backup",     "MTXCORE_TEST_PUBLISH_GATE_PRE_BACKUP",    "changed after overwrite was approved" ],
+  ].each do |phase, gate_env, expected_error|
+    job_dest = File.join(tmp_dir, "approved_job_dest_#{phase}.mkv")
+    File.binwrite(job_dest, "ORIGINAL_APPROVED_DEST_#{phase}")
+    c.result("merge.set", "key" => "destination", "value" => job_dest)
+    before_jobs = Dir.glob(File.join(tmp_dir, "jobQueue", "*.mtxcfg"))
+    job         = c.result("jobs.add", "description" => "In-flight dest check (#{phase})", "startNow" => true)
+    job_file    = (Dir.glob(File.join(tmp_dir, "jobQueue", "*.mtxcfg")) - before_jobs).first
+    expect(job_file && File.file?(job_file), "expected queued job file in #{tmp_dir}/jobQueue")
+    job_data = JSON.parse(File.read(job_file))
+    job_data["approvedOutputFiles"] = [
+      { "path" => approval_path.call(job_dest), "identity" => file_identity.call(job_dest) }
+    ]
+    File.write(job_file, JSON.generate(job_data))
 
-  started2 = File.join(tmp_dir, "job.started")
-  release2 = File.join(tmp_dir, "job.release")
-  with_fake_mux(tmp_dir, <<~SCRIPT)
-    #exit 0
-    #GUI#progress 0%
-    #touch #{started2}
-    #wait #{release2} 10
-    #GUI#progress 100%
-  SCRIPT
+    started2 = File.join(tmp_dir, "job_#{phase}.started")
+    release2 = File.join(tmp_dir, "job_#{phase}.release")
+    with_fake_mux(tmp_dir, <<~SCRIPT)
+      #exit 0
+      #GUI#progress 0%
+      #touch #{started2}
+      #wait #{release2} 10
+      #GUI#progress 100%
+    SCRIPT
 
-  # Spawn a fresh core session so JobQueue loads the edited approvedOutputFiles from disk.
-  c_job = start_client(tmp_dir)
-  begin
-    run_thread = Thread.new { c_job.result("jobs.runPending") }
-    wait_for_file(started2)
-    File.binwrite(job_dest, "CONCURRENT_WRITER_REPLACED_PAYLOAD_XYZ")
-    File.write(release2, "")
-    run_thread.value
+    extra_env = {}
+    gate_ready = gate_release = nil
+    if gate_env
+      gate_ready   = File.join(tmp_dir, "gate_#{phase}.ready")
+      gate_release = File.join(tmp_dir, "gate_#{phase}.release")
+      extra_env[gate_env] = "#{gate_ready}|#{gate_release}"
+    end
 
-    ran_job = c_job.result("jobs.list")["jobs"].find { |j| j["uuid"] == job["uuid"] }
-    expect(ran_job && ran_job["status"] == "failed",
-           "expected queued job to fail when approved destination changed in flight: #{ran_job.inspect}")
-    expect(File.binread(job_dest) == "CONCURRENT_WRITER_REPLACED_PAYLOAD_XYZ",
-           "publish overwrote concurrent writer replacement at #{job_dest}")
-    expect(Dir.glob(File.join(tmp_dir, ".mkvtoolnix-core-*")).empty?,
-           "working dir litter left after failed approved publish")
-  ensure
-    c_job.close
+    replaced_payload = "CONCURRENT_WRITER_REPLACED_#{phase}_XYZ"
+    c_job = start_client(tmp_dir, extra_env)
+    begin
+      run_thread = Thread.new { c_job.result("jobs.runPending") }
+      wait_for_file(started2)
+      if gate_env
+        File.write(release2, "")
+        wait_for_file(gate_ready)
+        File.binwrite(job_dest, replaced_payload)
+        File.write(gate_release, "")
+      else
+        File.binwrite(job_dest, replaced_payload)
+        File.write(release2, "")
+      end
+      run_thread.value
+
+      ran_job = c_job.result("jobs.list")["jobs"].find { |j| j["uuid"] == job["uuid"] }
+      expect(ran_job && ran_job["status"] == "failed",
+             "#{phase}: expected queued job to fail when approved destination changed in flight: #{ran_job.inspect}")
+      persisted_errors = Array(JSON.parse(File.read(job_file))["errors"])
+      expect(persisted_errors.any? { |e| e.include?(expected_error) },
+             "#{phase}: expected error matching #{expected_error.inspect}, got #{persisted_errors.inspect}")
+      expect(File.binread(job_dest) == replaced_payload,
+             "#{phase}: publish overwrote concurrent writer replacement at #{job_dest}")
+      expect(Dir.glob(File.join(tmp_dir, ".mkvtoolnix-core-*")).empty?,
+             "#{phase}: working dir litter left after failed approved publish")
+    ensure
+      c_job.close
+    end
   end
 end
 

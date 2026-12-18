@@ -359,3 +359,103 @@ fn every_handled_notification_is_documented() {
         );
     }
 }
+
+fn object_keys(value: &Value, label: &str) -> BTreeSet<String> {
+    value
+        .as_object()
+        .unwrap_or_else(|| panic!("{label} must serialise as a JSON object, got {value}"))
+        .keys()
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn nested_request_and_reply_shapes_match_protocol_contracts() {
+    let apply = serde_json::to_value(wire::ApplyCoverArt {
+        choices: [
+            Some(wire::CoverSource::Image { image: "a0".to_owned() }),
+            Some(wire::CoverSource::Generate { generate: true }),
+            Some(wire::CoverSource::Path { path: "Back.png".to_owned() }),
+            None,
+        ],
+        preview: wire::CoverPlan {
+            names: [
+                Some("cover.png".to_owned()),
+                Some("small_cover.png".to_owned()),
+                Some("cover_back.png".to_owned()),
+                None,
+            ],
+            renames: vec![wire::CoverRename {
+                from: "cover.png".to_owned(),
+                to: "old_cover.png".to_owned(),
+            }],
+        },
+    })
+    .expect("serialise ApplyCoverArt");
+
+    assert_eq!(
+        object_keys(&apply["preview"], "ApplyCoverArt.preview"),
+        BTreeSet::from(["names".to_owned(), "renames".to_owned()])
+    );
+    assert_eq!(
+        object_keys(&apply["preview"]["renames"][0], "CoverRename"),
+        BTreeSet::from(["from".to_owned(), "to".to_owned()])
+    );
+    assert_eq!(
+        object_keys(&apply["choices"][0], "CoverSource::Image"),
+        BTreeSet::from(["image".to_owned()])
+    );
+    assert_eq!(
+        object_keys(&apply["choices"][1], "CoverSource::Generate"),
+        BTreeSet::from(["generate".to_owned()])
+    );
+    assert_eq!(
+        object_keys(&apply["choices"][2], "CoverSource::Path"),
+        BTreeSet::from(["path".to_owned()])
+    );
+
+    // Roundtrip a core reply payload through CoverCatalog and CoverPlan to catch field drift.
+    let catalog: wire::CoverCatalog = serde_json::from_value(serde_json::json!({
+        "images": [{ "id": "a0", "name": "cover.png", "path": "/tmp/cover.png" }],
+        "slots": [{ "image": "a0" }, null, null, null]
+    }))
+    .expect("deserialise CoverCatalog");
+    assert_eq!(catalog.images.len(), 1);
+    assert_eq!(catalog.images[0].id, "a0");
+    assert_eq!(catalog.images[0].name, "cover.png");
+    assert_eq!(catalog.images[0].path.as_deref(), Some("/tmp/cover.png"));
+
+    let plan: wire::CoverPlan = serde_json::from_value(serde_json::json!({
+        "names": ["cover.png", null, null, null],
+        "renames": [{ "from": "cover.png", "to": "cover (2).png" }]
+    }))
+    .expect("deserialise CoverPlan");
+    assert_eq!(plan.renames.len(), 1);
+    assert_eq!(plan.renames[0].from, "cover.png");
+    assert_eq!(plan.renames[0].to, "cover (2).png");
+
+    let edits = serde_json::to_value(wire::EditTracks {
+        edits: vec![
+            wire::TrackEdit::Copy { track: "t0".to_owned(), copy: false },
+            wire::TrackEdit::Property {
+                track: "t1".to_owned(),
+                key: "language".to_owned(),
+                value: Value::String("de".to_owned()),
+            },
+        ],
+    })
+    .expect("serialise EditTracks");
+    assert_eq!(
+        object_keys(&edits["edits"][0], "TrackEdit::Copy"),
+        BTreeSet::from(["kind".to_owned(), "track".to_owned(), "copy".to_owned()])
+    );
+    assert_eq!(
+        object_keys(&edits["edits"][1], "TrackEdit::Property"),
+        BTreeSet::from([
+            "kind".to_owned(),
+            "track".to_owned(),
+            "key".to_owned(),
+            "value".to_owned()
+        ])
+    );
+}

@@ -1802,6 +1802,7 @@ fn build_live_fixtures() -> Option<(tempfile::TempDir, Vec<String>)> {
 
     let c1 = wav_for("Clip.001.wav");
     let c2 = wav_for("Clip.002.wav");
+    let c3 = wav_for("Clip.003.wav");
     let srt = dir.path().join("Sub.ger.srt");
     common::write_srt(&srt);
 
@@ -1848,6 +1849,7 @@ fn build_live_fixtures() -> Option<(tempfile::TempDir, Vec<String>)> {
         mkv.to_string_lossy().into_owned(),
         c1.to_string_lossy().into_owned(),
         c2.to_string_lossy().into_owned(),
+        c3.to_string_lossy().into_owned(),
         srt.to_string_lossy().into_owned(),
     ];
     Some((dir, paths))
@@ -1918,7 +1920,7 @@ fn live_step_strategy() -> impl Strategy<Value = LiveStep> {
         6 => key.prop_map(|(c, m)| LiveStep::Key(c, m)),
         2 => (0usize..8).prop_map(LiveStep::HintClick),
         2 => (0u8..3, 0usize..8).prop_map(|(p, r)| LiveStep::PaneClick(p, r)),
-        2 => (0u8..2, 0usize..4, any::<bool>(), 1usize..=4).prop_map(|(pane, start_row, down, span)| {
+        2 => (0u8..2, 0usize..8, any::<bool>(), 1usize..=6).prop_map(|(pane, start_row, down, span)| {
             LiveStep::MonotonicDrag { pane, start_row, down, span }
         }),
         1 => (70u16..130, 18u16..36).prop_map(|(w, h)| LiveStep::Resize(w, h)),
@@ -1990,7 +1992,7 @@ fn tui_stage_live_core_invariants() {
         let paths: Vec<String> = if variant == 0 {
             fixtures.clone()
         } else {
-            vec![fixtures[0].clone(), fixtures[3].clone()]
+            vec![fixtures[0].clone(), fixtures[4].clone()]
         };
         let state = c_ref
             .ask(wire::NewConfig { paths })

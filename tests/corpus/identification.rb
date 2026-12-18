@@ -117,7 +117,33 @@ scenario "a track with no bit depth in its bitstream reports none" do |tmp_dir|
   expect(!properties.key?("video_bit_depth"), "an audio track reported #{properties['video_bit_depth'].inspect}")
 end
 
-scenario "the schema is versioned in step with the properties it describes" do |_tmp_dir|
+def validate_schema_keys(value, schema_node, path)
+  return unless schema_node.is_a?(Hash)
+
+  case value
+  when Hash
+    if schema_node["additionalProperties"] == false
+      allowed  = (schema_node["properties"] || {}).keys
+      patterns = (schema_node["patternProperties"] || {}).keys.map { |re| Regexp.new(re) }
+      unlisted = value.keys.reject { |k| allowed.include?(k) || patterns.any? { |re| re.match?(k) } }
+      expect(unlisted.empty?, "#{path}: unlisted key(s) #{unlisted.inspect} violate additionalProperties: false")
+    end
+
+    props    = schema_node["properties"] || {}
+    patterns = (schema_node["patternProperties"] || {}).transform_keys { |re| Regexp.new(re) }
+    value.each do |key, child|
+      child_schema = props[key] || patterns.find { |re, _| re.match?(key) }&.last
+      validate_schema_keys(child, child_schema, "#{path}.#{key}") if child_schema
+    end
+  when Array
+    item_schema = schema_node["items"]
+    return unless item_schema.is_a?(Hash)
+
+    value.each_with_index { |elem, idx| validate_schema_keys(elem, item_schema, "#{path}[#{idx}]") }
+  end
+end
+
+scenario "the schema is versioned in step with the properties it describes" do |tmp_dir|
   # The mistake this catches: adding a property and forgetting the schema. Every
   # track property block is `additionalProperties: false`, so an unlisted key
   # makes mkvmerge's own output invalid against its own published schema.
@@ -131,8 +157,26 @@ scenario "the schema is versioned in step with the properties it describes" do |
   properties = schema["properties"]["tracks"]["items"]["properties"]["properties"]["properties"]
   expect(properties.key?("video_bit_depth"), "the schema for v#{version} does not describe video_bit_depth")
 
-  reported = identify(fixture("bitdepth-avc-10.h264"))["identification_format_version"]
-  expect(reported == version.to_i, "mkvmerge reports format version #{reported}, the header says #{version}")
+  wav = File.join(tmp_dir, "schema-audio.wav")
+  File.binwrite(wav, [ "RIFF", 36 + 4800, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 4_800 ]
+                       .pack("a4Va8VvvVVvva4V") + ("\0" * 4_800))
+  mkv = remux(tmp_dir, fixture("bitdepth-avc-10.h264"), "schema-avc-10.mkv")
+
+  samples = [
+    fixture("bitdepth-avc-8.h264"),
+    fixture("bitdepth-avc-10.h264"),
+    fixture("bitdepth-hevc-10.hevc"),
+    fixture("bitdepth-avc-10.mp4"),
+    fixture("bitdepth-hevc-10.mp4"),
+    mkv,
+    wav,
+  ]
+  samples.each do |sample|
+    identified = identify(sample)
+    reported   = identified["identification_format_version"]
+    expect(reported == version.to_i, "#{File.basename(sample)}: mkvmerge reports format version #{reported}, header says #{version}")
+    validate_schema_keys(identified, schema, File.basename(sample))
+  end
 end
 
 # ---------------------------------------------------------------------------

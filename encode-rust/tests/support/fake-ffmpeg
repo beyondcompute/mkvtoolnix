@@ -17,10 +17,11 @@
 #
 # Behaviour is read from MTX_FAKE_FFMPEG, a script of directives, one per line:
 #
-#   write            create the output file, with a few bytes in it
-#   progress <us>    emit one -progress block reporting that microsecond
-#   sleep <seconds>  wait, so there is something to interrupt
-#   exit <code>      stop with that status
+#   write                   create the output file, with a few bytes in it
+#   progress <us>           emit one -progress block reporting that microsecond
+#   sleep <seconds>         wait, so there is something to interrupt
+#   wait <path> <seconds>   wait until <path> appears (up to <seconds>)
+#   exit <code>             stop with that status
 #
 # Anything the sidecar asks that is not a run -- `-version`, `-encoders` -- is
 # answered plainly, since it probes before it offers.
@@ -83,6 +84,11 @@ File.readlines(script, chomp: true).each do |line|
 
   when "sleep"
     sleep argument.to_f
+
+  when "wait"
+    gate_path, max_secs = argument.split(" ", 2)
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + (max_secs ? max_secs.to_f : 10.0)
+    sleep 0.01 until File.exist?(gate_path) || Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
 
   when "exit"
     exit argument.to_i

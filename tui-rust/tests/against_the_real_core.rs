@@ -2784,3 +2784,103 @@ while True:
 
     client.shutdown();
 }
+
+#[test]
+fn cover_art_catalog_preview_and_apply_roundtrip_against_core() {
+    use mkvtui::wire;
+
+    // Valid minimal 1x1 red RGB PNG.
+    const TINY_PNG: &[u8] = &[
+        0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, b'I', b'H', b'D',
+        b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, b'I', b'D', b'A', b'T', 0x08, 0xd7, 0x63, 0xf8,
+        0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00,
+        0x00, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+    ];
+
+    let scratch = tempfile::tempdir().expect("tempdir");
+    let Some(mut client) = common::connect_core(scratch.path()) else {
+        return;
+    };
+
+    let wav = scratch.path().join("song.wav");
+    common::write_wav(&wav, 2_400);
+    let first_cover = scratch.path().join("cover.png");
+    let replacement_cover = scratch.path().join("poster.png");
+    std::fs::write(&first_cover, TINY_PNG).expect("write first cover");
+    std::fs::write(&replacement_cover, TINY_PNG).expect("write replacement cover");
+
+    let added = client
+        .ask(wire::AddFiles {
+            paths: vec![wav.to_string_lossy().into_owned()],
+            select: None,
+            attachments: vec![first_cover.to_string_lossy().into_owned()],
+        })
+        .expect("add wav + cover.png");
+    assert!(
+        added.state.tracks.iter().any(|t| t.kind == "attachment" && t.name_display() == "cover.png"),
+        "expected cover.png attachment in initial state"
+    );
+
+    let catalog = client
+        .ask(wire::CoverArtContext {})
+        .expect("merge.coverArt");
+    assert_eq!(catalog.images.len(), 1);
+    assert_eq!(catalog.images[0].name, "cover.png");
+    assert!(
+        matches!(catalog.slots[0], Some(wire::CoverSource::Image { .. })),
+        "existing cover.png should populate slot 0: {:?}",
+        catalog.slots
+    );
+
+    // Replace slot 0 with a new disk image so the preview includes a non-empty `renames` list.
+    let choices = [
+        Some(wire::CoverSource::Path {
+            path: replacement_cover.to_string_lossy().into_owned(),
+        }),
+        None,
+        None,
+        None,
+    ];
+    let preview = client
+        .ask(wire::PreviewCoverArt {
+            choices: choices.clone(),
+        })
+        .expect("merge.previewCoverArt");
+    assert_eq!(preview.names[0].as_deref(), Some("cover.png"));
+    assert!(
+        !preview.renames.is_empty(),
+        "replacing existing cover.png must report a displaced rename: {preview:?}"
+    );
+    assert_eq!(preview.renames[0].from, "cover.png");
+
+    let applied = client
+        .ask(wire::ApplyCoverArt {
+            choices,
+            preview: preview.clone(),
+        })
+        .expect("merge.applyCoverArt");
+    let att_names: Vec<String> = applied
+        .tracks
+        .iter()
+        .filter(|t| t.kind == "attachment")
+        .map(mkvtui::model::Track::name_display)
+        .collect();
+    assert!(
+        att_names.iter().any(|n| n == "cover.png")
+            && att_names.iter().any(|n| n == &preview.renames[0].to),
+        "applied cover art should contain new cover.png and displaced rename: {att_names:?}"
+    );
+    assert!(applied.undo.can, "applyCoverArt must be undoable");
+
+    let undone = client.ask(wire::Undo {}).expect("undo applyCoverArt");
+    let undone_names: Vec<String> = undone
+        .tracks
+        .iter()
+        .filter(|t| t.kind == "attachment")
+        .map(mkvtui::model::Track::name_display)
+        .collect();
+    assert_eq!(undone_names, vec!["cover.png".to_owned()]);
+
+    client.shutdown();
+}

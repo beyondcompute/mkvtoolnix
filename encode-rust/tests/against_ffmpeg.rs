@@ -1024,6 +1024,90 @@ fn ogg_opus_preserves_positive_start_offset() {
 }
 
 #[test]
+fn mpeg_ts_preserves_positive_audio_relative_start_offset() {
+    let mut sidecar = Sidecar::start();
+    if !require_ffmpeg(&mut sidecar) {
+        return;
+    }
+
+    let dir = ScratchDir::new("mpegts-sync-offset");
+    let source = dir.path().join("delayed_audio.ts");
+    assert!(
+        run_ffmpeg(
+            &[
+                "-f", "lavfi", "-i", "color=c=black:s=64x64:r=25:d=3",
+                "-itsoffset", "1.5", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=1.5",
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-c:v", "mpeg2video", "-c:a", "ac3", "-b:a", "192k",
+                "-f", "mpegts",
+            ],
+            &source,
+        ),
+        "could not build delayed-audio MPEG-TS fixture"
+    );
+
+    let probe = Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "format=start_time:stream=codec_type,id,start_time", "-of", "json"])
+        .arg(&source)
+        .output()
+        .expect("ffprobe should run");
+    assert!(probe.status.success());
+    let parsed: Value = serde_json::from_slice(&probe.stdout).expect("ffprobe json");
+    let fmt_start = parsed["format"]["start_time"]
+        .as_str()
+        .and_then(|s| s.parse::<f64>().ok())
+        .expect("format start_time");
+    let audio_stream = parsed["streams"]
+        .as_array()
+        .and_then(|s| s.iter().find(|st| st["codec_type"].as_str() == Some("audio")))
+        .expect("audio stream in MPEG-TS");
+    let audio_start = audio_stream["start_time"]
+        .as_str()
+        .and_then(|s| s.parse::<f64>().ok())
+        .expect("audio start_time");
+    let expected_offset = audio_start - fmt_start;
+    assert!(
+        expected_offset > 1.0,
+        "expected delayed MPEG-TS audio relative offset > 1.0s, got {expected_offset}s (audio={audio_start}, fmt={fmt_start})"
+    );
+    let pid = u64::from_str_radix(
+        audio_stream["id"].as_str().expect("hex PID").trim_start_matches("0x"),
+        16,
+    )
+    .expect("valid hex PID");
+
+    let out = dir.path().join("reencoded_ts_audio.mka");
+    let run = sidecar.call(
+        "encode.run",
+        json!({
+            "source": source.to_string_lossy(),
+            "selector": { "kind": "mpeg-ts", "streamId": pid },
+            "output": out.to_string_lossy(),
+            "codec": "libopus",
+            "bitrate": "96k"
+        }),
+    );
+    assert!(run["result"]["started"].as_bool().unwrap_or(false), "{run}");
+    assert_eq!(sidecar.wait_for("encode.finished")["params"]["status"], "ok");
+
+    let out_probe = Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "stream=start_time", "-of", "json"])
+        .arg(&out)
+        .output()
+        .expect("ffprobe output should run");
+    assert!(out_probe.status.success());
+    let out_parsed: Value = serde_json::from_slice(&out_probe.stdout).expect("ffprobe out json");
+    let out_start = out_parsed["streams"][0]["start_time"]
+        .as_str()
+        .and_then(|s| s.parse::<f64>().ok())
+        .expect("output start_time");
+    assert!(
+        (out_start - expected_offset).abs() < 0.05,
+        "MPEG-TS audio sync offset lost on re-encode: expected ~{expected_offset:.3}s, got {out_start:.3}s"
+    );
+}
+
+#[test]
 fn mpeg_ts_stream_identity_resolves_second_pid_past_unselected_first() {
     let mut sidecar = Sidecar::start();
     if !require_ffmpeg(&mut sidecar) {
