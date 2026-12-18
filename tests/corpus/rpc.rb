@@ -227,6 +227,23 @@ def bare_mkv(tmp_dir, name, seconds, extra = [])
   target
 end
 
+def write_timed_srt(path, line)
+  FileUtils.mkdir_p(File.dirname(path))
+  File.write(path, "1\n00:00:00,000 --> 00:00:01,000\n#{line}\n\n")
+  path
+end
+
+def run_mux_and_verify(client, dest)
+  client.result("merge.set", "key" => "destination", "value" => dest)
+  client.result("merge.run", "overwrite" => true)
+  finished = client.wait_for_notification("merge.finished")
+  status = finished.fetch("params").fetch("status")
+  expect(status == "ok", "mux failed: #{finished.inspect}")
+  out, st = Open3.capture2(MKVMERGE, "-J", dest)
+  expect(st.success?, "mkvmerge -J failed on #{dest}")
+  JSON.parse(out)
+end
+
 # Canned identification, the way the corpus does it: fake-mkvmerge reads
 # <case dir>/identify/<basename>.json, and MTXCORE_FAKE_CASE_DIR points at the
 # scratch directory.
@@ -928,7 +945,7 @@ scenario "a running mux freezes the configuration it is writing" do |c, tmp_dir|
     reply = c.call(method, params)
     expect(reply["error"], "#{method} changed a configuration while it was being muxed")
     msg = reply["error"]["message"].to_s
-    expect(msg.include?("cannot be changed") || msg.include?("mux is running"),
+    expect(reply["error"]["code"] == -32602 && (msg.include?("cannot be changed") || msg.include?("mux is running")),
            "#{method} returned the wrong refusal: #{reply.inspect}")
   end
 
@@ -4361,6 +4378,45 @@ scenario "moving appended tracks preserves boundary order, syncs copy on migrati
   expect(migrated["copy"] == false, "migrated appended track did not inherit new parent copy=false: #{migrated.inspect}")
 end
 
+scenario "moving cross-parent appended tracks preserves deterministic order regardless of selection order" do |c, tmp_dir|
+  wav_a = write_wav(File.join(tmp_dir, "A.wav"), 4_800)
+  wav_b = write_wav(File.join(tmp_dir, "B.wav"), 4_800)
+  srt_x = write_timed_srt(File.join(tmp_dir, "X.srt"), "X")
+  srt_y = write_timed_srt(File.join(tmp_dir, "Y.srt"), "Y")
+  srt_z = write_timed_srt(File.join(tmp_dir, "Z.srt"), "Z")
+
+  s = c.result("merge.addFiles", "paths" => [ wav_a ])
+  f_a = s["files"].last.fetch("id")
+  s = c.result("merge.appendFiles", "target" => f_a, "paths" => [ srt_x ])
+  s = c.result("merge.addFiles", "paths" => [ wav_b ])
+  f_b = s["files"].last.fetch("id")
+  s = c.result("merge.appendFiles", "target" => f_b, "paths" => [ srt_y ])
+  s = c.result("merge.addFiles", "paths" => [ srt_z ])
+
+  file_id_for = ->(st, suffix) { st["files"].find { |f| f["fileName"].end_with?(suffix) }.fetch("id") }
+  track_for   = ->(st, fid)    { st["tracks"].find { |t| t["file"] == fid && %w[audio subtitles].include?(t["type"]) } }
+
+  f_x = file_id_for.call(s, "X.srt")
+  f_y = file_id_for.call(s, "Y.srt")
+  f_z = file_id_for.call(s, "Z.srt")
+  t_x = track_for.call(s, f_x)
+  t_y = track_for.call(s, f_y)
+  t_z = track_for.call(s, f_z)
+  expect(!t_x["copy"] && !t_y["copy"] && t_x["appendedTo"] != t_y["appendedTo"],
+         "expected unchecked cross-parent X/Y precondition: X=#{t_x.inspect} Y=#{t_y.inspect}")
+
+  [ [ t_x["id"], t_y["id"] ], [ t_y["id"], t_x["id"] ] ].each_with_index do |pair, pass|
+    moved = c.result("merge.moveTracks", "tracks" => pair, "direction" => "down")
+    mx = moved["tracks"].find { |t| t["id"] == t_x["id"] }
+    my = moved["tracks"].find { |t| t["id"] == t_y["id"] }
+    children_under_z = moved["tracks"].select { |t| t["appendedTo"] == t_z["id"] }.map { |t| t["id"] }
+    expect(mx["copy"] && my["copy"] && mx["appendedTo"] == t_z["id"] && my["appendedTo"] == t_z["id"] &&
+           children_under_z == [ t_x["id"], t_y["id"] ],
+           "pass #{pass} (#{pair.inspect}) gave unexpected cross-parent order under Z: #{children_under_z.inspect}")
+    c.result("merge.undo") if pass.zero?
+  end
+end
+
 scenario "viewing a >64 KiB UTF-8 text attachment succeeds when a multi-byte character straddles the peek boundary" do |c, tmp_dir|
   source = bare_mkv(tmp_dir, "Film.mka", 1)
   text_path = File.join(tmp_dir, "notes.txt")
@@ -4703,6 +4759,12 @@ scenario "appended track with mismatched parent type cannot be enabled directly 
   expect(parent_audio && appended_audio && appended_sub, "expected audio + appended audio/sub: #{s2["tracks"].inspect}")
   expect(appended_sub["copy"] == false, "mismatched appended subtitle should start excluded")
 
+  verdict = c.result("merge.canDrop",
+                     "tracks" => [ appended_sub["id"], appended_audio["id"] ],
+                     "target" => parent_audio["id"])
+  expect(verdict["allowed"] == false && verdict["reason"] == "appended-of-different-types",
+         "wrong mixed-type drop verdict under one parent: #{verdict.inspect}")
+
   # Direct enable of mismatched child via setCopy or editTracks must stay excluded.
   c.result("merge.setCopy", "tracks" => [ appended_sub["id"] ], "copy" => true)
   c.result("merge.editTracks", "edits" => [ { "kind" => "copy", "track" => appended_sub["id"], "copy" => true } ])
@@ -4878,6 +4940,20 @@ scenario "installEncodedTrack inherits edited metadata and flags while undo rest
   redone = c.result("merge.redo")
   expect(redone["moved"] && redone.values_at("files", "tracks", "global", "undo", "redo") == installed.values_at("files", "tracks", "global", "undo", "redo"),
          "one redo did not restore the replacement, its IDs, and the installed project")
+
+  flagged = File.join(tmp_dir, "flagged.mka")
+  expect(system(MKVMERGE, "-q", "-o", flagged, "--commentary-flag", "0:yes", source),
+         "could not build flagged source")
+  st_flag = c.result("merge.new", "paths" => [ flagged ])
+  orig_flag = st_flag["tracks"].find { |t| t["type"] == "audio" }
+  expect(orig_flag["commentary"] == true, "source commentary flag missing: #{orig_flag.inspect}")
+  inst_flag = c.result("merge.installEncodedTrack", "track" => orig_flag["id"], "path" => encoded)
+  row_flag = inst_flag["state"]["tracks"].find { |t| t["id"] == inst_flag["track"] }
+  probe_flag = run_mux_and_verify(c, File.join(tmp_dir, "comment.mka"))
+  audio_flag = probe_flag["tracks"].select { |t| t["type"] == "audio" }
+  expect(row_flag["commentary"] == true && audio_flag.size == 1 &&
+         audio_flag.first.dig("properties", "flag_commentary") == true,
+         "commentary flag lost on replacement: row=#{row_flag.inspect} probe=#{audio_flag.inspect}")
 end
 
 scenario "split destination overwrite check matches NFD and NFC forms on macOS" do |c, tmp_dir|
@@ -5679,6 +5755,19 @@ scenario "installEncodedTrack compensates residual Matroska start offset and com
   after_legacy = c.result("merge.state")
   expect(after_legacy["tracks"] == opened_legacy["tracks"] && after_legacy["undo"] == opened_legacy["undo"],
          "failed installEncodedTrack mutated state or undo: #{after_legacy.inspect}")
+
+  # 7. Compensate a replacement that starts later than its source (0 ms + 500 ms -> 2000 ms => -1500 ms net).
+  st_rev = c.result("merge.new", "paths" => [ repl_zero ])
+  oid_rev = st_rev["tracks"].find { |t| t["type"] == "audio" }.fetch("id")
+  c.result("merge.setTrack", "tracks" => [ oid_rev ], "props" => { "delay" => "500" })
+  inst_rev = c.result("merge.installEncodedTrack", "track" => oid_rev, "path" => src_2s)
+  row_rev = inst_rev["state"]["tracks"].find { |t| t["id"] == inst_rev["track"] }
+  probe_rev = run_mux_and_verify(c, File.join(tmp_dir, "reverse.mka"))
+  audio_rev = probe_rev["tracks"].select { |t| t["type"] == "audio" }
+  ts_rev = audio_rev.first&.dig("properties", "minimum_timestamp")
+  expect(audio_rev.size == 1 && ts_rev && (ts_rev - 500_000_000).abs <= 5_000_000,
+         "late replacement should start at 500 ms, got #{ts_rev.inspect} ns")
+  expect(row_rev["delay"] == "-1500", "expected -1500 ms delay, got #{row_rev.inspect}")
 end
 
 scenario "installEncodedTrack preserves unchecked and overridden track tags and verifies final muxed tags" do |c, tmp_dir|
@@ -6249,7 +6338,7 @@ scenario "installEncodedTrack preserves checked nested and repeated Matroska tra
     actors = track_tags.flat_map { |tag| tag.elements.to_a("Simple[Name='ACTOR']") }
     jane = actors.find { |s| s.elements["String"]&.text == "Jane" }
     john = actors.find { |s| s.elements["String"]&.text == "John" }
-    alex = jane&.elements["Simple[Name='CHARACTER']/String"]&.text
+    alex = jane && jane.elements["Simple[Name='CHARACTER']/String"]&.text
     has_stats = track_tags.any? { |tag| tag.elements["Simple[Name='BPS']"] }
     expect(actors.size == 2 && jane && john && alex == "Alex" && has_stats,
            "#{label}: expected Jane(CHARACTER=Alex), John, and track stats:\n#{xml_text}")
@@ -6622,7 +6711,7 @@ scenario "failed authored tag export aborts installEncodedTrack cleanly and plai
   actors = track_tags.flat_map { |tag| tag.elements.to_a("Simple[Name='ACTOR']") }
   jane = actors.find { |s| s.elements["String"]&.text == "Jane" }
   john = actors.find { |s| s.elements["String"]&.text == "John" }
-  alex = jane&.elements["Simple[Name='CHARACTER']/String"]&.text
+  alex = jane && jane.elements["Simple[Name='CHARACTER']/String"]&.text
   expect(actors.size == 2 && jane && john && alex == "Alex",
          "expected Jane(CHARACTER=Alex) and John after plain save+restart:\n#{File.read(extracted_xml)}")
 end
@@ -9010,10 +9099,24 @@ scenario "paused active writer rejects colliding and non-colliding merge.save, a
       run_thread = Thread.new { c_job.result("jobs.runPending") }
       wait_for_file(started2)
       if gate_env
-        File.write(release2, "")
-        wait_for_file(gate_ready)
-        File.binwrite(job_dest, replaced_payload)
-        File.write(gate_release, "")
+        begin
+          File.write(release2, "")
+          wait_for_file(gate_ready)
+          if phase == "pre_check" && !Gem.win_platform?
+            st = File.lstat(job_dest)
+            before = file_identity.call(job_dest)
+            replaced_payload = "b" * st.size
+            File.binwrite(job_dest, replaced_payload)
+            File.utime(st.atime, st.mtime, job_dest)
+            after = file_identity.call(job_dest)
+            expect(before != after && before.split("|").first == after.split("|").first,
+                   "fixture must change only ctime in the approval identity: before=#{before.inspect} after=#{after.inspect}")
+          else
+            File.binwrite(job_dest, replaced_payload)
+          end
+        ensure
+          File.write(gate_release, "") if gate_release && !File.exist?(gate_release)
+        end
       else
         File.binwrite(job_dest, replaced_payload)
         File.write(release2, "")
@@ -9073,18 +9176,20 @@ scenario "split-mux publish failure at index 1 rolls back cleanly for both fresh
 end
 
 scenario "split-mux restore failure preserves backup path, INDEX=0 rolls back, and clean retry recovers",
-         { "MTXCORE_TEST_FAIL_PUBLISH_INDEX" => "1", "MTXCORE_TEST_FAIL_RESTORE_INDEX" => "0" } do |c, tmp_dir|
+         { "MTXCORE_TEST_FAIL_PUBLISH_INDEX" => "2", "MTXCORE_TEST_FAIL_RESTORE_INDEX" => "1" } do |c, tmp_dir|
   with_fake_mux(tmp_dir, <<~SCRIPT)
     #exit 0
     #GUI#progress 0%
-    #split part-001.mkv part-002.mkv
+    #split part-001.mkv part-002.mkv part-003.mkv
     #GUI#progress 100%
   SCRIPT
 
   part1 = File.join(tmp_dir, "part-001.mkv")
   part2 = File.join(tmp_dir, "part-002.mkv")
-  File.binwrite(part1, "KEEP_001_BACKUP")
-  File.binwrite(part2, "KEEP_002_RESTORED")
+  part3 = File.join(tmp_dir, "part-003.mkv")
+  File.binwrite(part1, "KEEP_001_RESTORED")
+  File.binwrite(part2, "KEEP_002_BACKUP")
+  File.binwrite(part3, "KEEP_003_RESTORED")
 
   c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
   c.result("merge.set", "key" => "split-mode", "value" => "size")
@@ -9094,8 +9199,8 @@ scenario "split-mux restore failure preserves backup path, INDEX=0 rolls back, a
 
   fin_rest = c.wait_for_notification("merge.finished")["params"]
   expect(fin_rest["status"] == "failed", "expected restore-failure split mux to fail: #{fin_rest.inspect}")
-  expect(!File.exist?(part1) && File.binread(part2) == "KEEP_002_RESTORED",
-         "unexpected state after index-0 restore failure: p1=#{File.exist?(part1)}")
+  expect(File.binread(part3) == "KEEP_003_RESTORED" && !File.exist?(part2) && File.binread(part1) == "KEEP_001_RESTORED",
+         "rollback stopped early or damaged adjacent parts: p1=#{File.binread(part1).inspect} p2=#{File.exist?(part2)} p3=#{File.binread(part3).inspect}")
 
   restore_line = c.notifications
                   .select { |n| n["method"] == "merge.line" }
@@ -9103,9 +9208,19 @@ scenario "split-mux restore failure preserves backup path, INDEX=0 rolls back, a
                   .find { |line| line.include?("The previous output could not be restored and is still available at:") }
   expect(restore_line, "expected backup path message on restore failure")
   backup_path = restore_line.split("still available at: ", 2).last.strip
-  expect(File.file?(backup_path) && File.binread(backup_path) == "KEEP_001_BACKUP",
+  expect(File.file?(backup_path) && File.binread(backup_path) == "KEEP_002_BACKUP",
          "preserved backup missing or corrupted at #{backup_path.inspect}")
+  expect(Dir.glob(File.join(tmp_dir, ".mkvtoolnix-core-backup-*")) == [ backup_path ],
+         "unexpected backup files in #{tmp_dir}: #{Dir.glob(File.join(tmp_dir, '.mkvtoolnix-core-backup-*')).inspect}")
   FileUtils.rm_f(backup_path)
+  FileUtils.rm_f(part3)
+
+  with_fake_mux(tmp_dir, <<~SCRIPT)
+    #exit 0
+    #GUI#progress 0%
+    #split part-001.mkv part-002.mkv
+    #GUI#progress 100%
+  SCRIPT
 
   # Index-0 publish failure keeps both existing files untouched.
   File.binwrite(part1, "KEEP_001_BACKUP")
@@ -9367,12 +9482,6 @@ scenario "moveCheckpoint drag returning to origin preserves previous edit bounda
   expect(fu2["global"]["title"] == "", "second file undo must remove PREVIOUS title: #{fu2['global'].inspect}")
 end
 
-def write_timed_srt(path, line)
-  FileUtils.mkdir_p(File.dirname(path))
-  File.write(path, "1\n00:00:00,000 --> 00:00:01,000\n#{line}\n\n")
-  path
-end
-
 def with_isolated_profile(tmp_dir, subdir, ini_body)
   scratch = File.join(tmp_dir, subdir)
   FileUtils.mkdir_p(scratch)
@@ -9391,17 +9500,6 @@ def with_isolated_profile(tmp_dir, subdir, ini_body)
   yield client
 ensure
   client&.close
-end
-
-def run_mux_and_verify(client, dest)
-  client.result("merge.set", "key" => "destination", "value" => dest)
-  client.result("merge.run", "overwrite" => true)
-  finished = client.wait_for_notification("merge.finished")
-  status = finished.fetch("params").fetch("status")
-  expect(status == "ok", "mux failed: #{finished.inspect}")
-  out, st = Open3.capture2(MKVMERGE, "-J", dest)
-  expect(st.success?, "mkvmerge -J failed on #{dest}")
-  JSON.parse(out)
 end
 
 scenario "add preserves caller order for unrelated inputs even with sequence reconstruction enabled" do |c, tmp_dir|
@@ -9551,6 +9649,73 @@ scenario "sequence reconstruction off, mixed dirs, ambiguous duplicates, and sor
     expect(unsorted_state["global"]["destination"].end_with?("/part.9.mka"),
            "expected part.9.mka when part.9 stays first, got #{unsorted_state['global']['destination'].inspect}")
   end
+end
+
+scenario "validate and mux refuse multiple tracks from the same input file appended to one output track" do |c, tmp_dir|
+  w1 = write_wav(File.join(tmp_dir, "s1.wav"), 192_000)
+  w2 = write_wav(File.join(tmp_dir, "s2.wav"), 192_000)
+  parent_mka  = bare_mkv(tmp_dir, "parent.mka", 1)
+  third_mka   = bare_mkv(tmp_dir, "third.mka", 1)
+  child_mka   = File.join(tmp_dir, "child.mka")
+  parent2_mka = File.join(tmp_dir, "parent2.mka")
+  expect(system(MKVMERGE, "-q", "-o", child_mka, w1, w2, out: File::NULL, err: File::NULL), "build child.mka")
+  expect(system(MKVMERGE, "-q", "-o", parent2_mka, w1, w2, out: File::NULL, err: File::NULL), "build parent2.mka")
+
+  expect_rejected = ->(label, dest_path) do
+    v = c.result("merge.validate")
+    expect(v["ok"] == false && v["error"].to_s.include?("multiple tracks appended to the same output track"),
+           "#{label}: expected merge.validate refusal, got #{v.inspect}")
+    reply = c.call("merge.run", "overwrite" => true)
+    err = reply["error"]
+    expect(err && err["code"] == -32602 && err["message"].to_s.include?("multiple tracks appended to the same output track"),
+           "#{label}: expected -32602 refusal on merge.run, got #{reply.inspect}")
+    expect(!File.exist?(dest_path), "#{label}: refused merge.run wrote #{dest_path}")
+  end
+
+  # Case A: 1-track parent + 2-track child (both child tracks end up copied under the single output track).
+  s1 = c.result("merge.new", "paths" => [ parent_mka ])
+  parent_file_id  = s1["files"].first.fetch("id")
+  parent_track_id = s1["tracks"].find { |t| t["type"] == "audio" }.fetch("id")
+  out_bad = File.join(tmp_dir, "bad_repeat.mka")
+  c.result("merge.set", "key" => "destination", "value" => out_bad)
+  s2 = c.result("merge.appendFiles", "target" => parent_file_id, "paths" => [ child_mka ])
+  child_tracks = s2["tracks"].select { |t| t["appended"] && t["type"] == "audio" }.map { |t| t["id"] }
+  expect(child_tracks.size == 2, "expected 2 appended child audio tracks: #{s2['tracks'].inspect}")
+
+  expect_rejected.call("Case A initial", out_bad)
+
+  # Toggling parent copy off and back on still produces the invalid chain.
+  c.result("merge.setCopy", "tracks" => [ parent_track_id ], "copy" => false)
+  c.result("merge.setCopy", "tracks" => [ parent_track_id ], "copy" => true)
+  expect_rejected.call("Case A after parent toggle", out_bad)
+
+  # Case B: Append third.mka (1 track) and move it up once -> chain is child[0], third[0], child[1].
+  s3 = c.result("merge.appendFiles", "target" => parent_file_id, "paths" => [ third_mka ])
+  third_track_id = s3["tracks"].select { |t| t["appended"] && t["type"] == "audio" }.last.fetch("id")
+  c.result("merge.moveTracks", "tracks" => [ third_track_id ], "direction" => "up")
+  expect_rejected.call("Case B non-adjacent repeat", out_bad)
+
+  # Control 1: Unchecking child[0] leaves parent + third[0] + child[1] -> valid ~3s single output track.
+  c.result("merge.setCopy", "tracks" => [ child_tracks.first ], "copy" => false)
+  v_ok1 = c.result("merge.validate")
+  expect(v_ok1["ok"] == true, "Control 1 expected validate ok after unchecking duplicate, got #{v_ok1.inspect}")
+  probed_3s = run_mux_and_verify(c, File.join(tmp_dir, "ctrl_3s.mka"))
+  audio_3s = probed_3s["tracks"].select { |t| t["type"] == "audio" }
+  dur_3s = probed_3s.dig("container", "properties", "duration")
+  expect(audio_3s.size == 1 && dur_3s && (dur_3s - 3_000_000_000).abs <= 150_000_000,
+         "Control 1 expected 1 audio track ~3s, got tracks=#{audio_3s.size} dur=#{dur_3s.inspect}")
+
+  # Control 2: 2-track parent + 2-track child pairs 1:1 across output tracks -> valid ~2s 2-track mux.
+  s_p2 = c.result("merge.new", "paths" => [ parent2_mka ])
+  p2_id = s_p2["files"].first.fetch("id")
+  c.result("merge.appendFiles", "target" => p2_id, "paths" => [ child_mka ])
+  v_ok2 = c.result("merge.validate")
+  expect(v_ok2["ok"] == true, "Control 2 expected validate ok for 2+2 pairing, got #{v_ok2.inspect}")
+  probed_2s = run_mux_and_verify(c, File.join(tmp_dir, "ctrl_2s.mka"))
+  audio_2s = probed_2s["tracks"].select { |t| t["type"] == "audio" }
+  dur_2s = probed_2s.dig("container", "properties", "duration")
+  expect(audio_2s.size == 2 && dur_2s && (dur_2s - 2_000_000_000).abs <= 150_000_000,
+         "Control 2 expected 2 audio tracks ~2s, got tracks=#{audio_2s.size} dur=#{dur_2s.inspect}")
 end
 
 puts

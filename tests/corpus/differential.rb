@@ -302,7 +302,7 @@ DROP_SCENARIOS = [
   [ "subtitle track to the root",             "root", %w{2}     ],
   [ "two appended tracks from same parent onto audio",       "1", %w{0.0 0.1} ],
   [ "two appended tracks from different parents onto audio", "0", %w{0.0 1.0} ],
-  [ "two appended tracks of different types onto audio",     "0", %w{0.0 2.0} ],
+  [ "two appended tracks of different parents and types onto audio", "0", %w{0.0 2.0} ],
 ]
 
 [ CORE, HARNESS ].each do |bin|

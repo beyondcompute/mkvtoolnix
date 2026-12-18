@@ -264,6 +264,61 @@ fn a_pass_through_copies_the_stream() {
         progress.windows(2).all(|pair| pair[0] <= pair[1]),
         "progress went backwards: {progress:?}"
     );
+
+    let packet_hashes = |path: &Path| -> Vec<String> {
+        let probe = Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_packets",
+                "-show_entries",
+                "packet=data_hash",
+                "-show_data_hash",
+                "sha256",
+                "-of",
+                "json",
+            ])
+            .arg(path)
+            .output()
+            .expect("ffprobe packet hashes should run");
+        assert!(
+            probe.status.success(),
+            "ffprobe failed on {} ({}): {}",
+            path.display(),
+            probe.status,
+            String::from_utf8_lossy(&probe.stderr)
+        );
+        let parsed: Value = serde_json::from_slice(&probe.stdout).expect("ffprobe packet json");
+        let packets = parsed["packets"].as_array().expect("packets array");
+        assert!(
+            packets.len() > 1,
+            "expected more than one packet in {}: got {}",
+            path.display(),
+            packets.len()
+        );
+        packets
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let hash = p["data_hash"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("packet {i} in {} missing data_hash: {p}", path.display()));
+                assert!(!hash.is_empty(), "empty data_hash at packet {i}");
+                hash.to_owned()
+            })
+            .collect()
+    };
+
+    let expected_hashes = packet_hashes(&source);
+    let actual_hashes = packet_hashes(&output);
+    assert_eq!(
+        actual_hashes, expected_hashes,
+        "stream-copied packets did not match source packet hashes ({} vs {} packets)",
+        actual_hashes.len(),
+        expected_hashes.len()
+    );
 }
 
 #[test]
