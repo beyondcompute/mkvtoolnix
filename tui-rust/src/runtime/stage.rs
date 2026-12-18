@@ -409,11 +409,40 @@ impl Stage {
 
                 if self.app.mode().encoding().is_some() {
                     match mouse.kind {
-                        MouseEventKind::ScrollDown => {
-                            self.app.step_encode(true);
+                        MouseEventKind::Down(MouseButton::Left) => {
+                            if let Some(hit) = self
+                                .drawn
+                                .encode
+                                .as_ref()
+                                .and_then(|box_| box_.hit(mouse.column, mouse.row))
+                            {
+                                match hit {
+                                    crate::ui::encode::Hit::Row(panel, index) => {
+                                        self.app.click_encode(panel, index);
+                                    }
+                                    crate::ui::encode::Hit::Panel(panel) => {
+                                        self.app.focus_encode_panel(panel);
+                                    }
+                                }
+                            }
                         }
-                        MouseEventKind::ScrollUp => {
-                            self.app.step_encode(false);
+                        MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+                            let down = matches!(mouse.kind, MouseEventKind::ScrollDown);
+                            if let Some(panel) = self
+                                .drawn
+                                .encode
+                                .as_ref()
+                                .and_then(|box_| box_.panel_at(mouse.column, mouse.row))
+                            {
+                                self.app.wheel_encode(panel, down);
+                            } else if self
+                                .drawn
+                                .encode
+                                .as_ref()
+                                .is_some_and(|box_| box_.contains(mouse.column, mouse.row))
+                            {
+                                self.app.step_encode(down);
+                            }
                         }
                         _ => {}
                     }

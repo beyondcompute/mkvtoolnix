@@ -251,6 +251,7 @@ fn sent() -> Vec<(&'static str, &'static str, Value)> {
                 output: "b.mka".to_owned(),
                 codec: Some("libopus".to_owned()),
                 bitrate: Some("192k".to_owned()),
+                channels: Some(2),
                 duration_ms: Some(10_000),
             }
         ),

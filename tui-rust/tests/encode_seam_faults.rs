@@ -300,6 +300,7 @@ fn busy_guard_failed_encode_and_malformed_finish_leave_stage_usable() {
         track: track_id,
         codec: Some("libopus".to_owned()),
         bitrate: None,
+        channels: None,
     });
     assert_eq!(h.stage.app.message(), Some("an encode is already running"));
     assert_eq!(h.stage.app.pending_encode().cloned(), pending_before);

@@ -1473,3 +1473,124 @@ fn malformed_legacy_and_ambiguous_selectors_are_refused() {
     assert_eq!(mixed_run["error"]["code"], -32602, "{mixed_run}");
     assert!(!out.exists());
 }
+
+#[test]
+fn downmixing_surround_to_stereo_and_51_works_and_refuses_invalid_targets() {
+    let mut sidecar = Sidecar::start();
+    if !require_ffmpeg(&mut sidecar) {
+        return;
+    }
+
+    let dir = ScratchDir::new("downmix");
+    let src_71 = dir.path().join("surround71.mka");
+    assert!(
+        run_ffmpeg(
+            &["-f", "lavfi", "-i", "anullsrc=r=48000:cl=7.1", "-t", "0.3", "-c:a", "flac"],
+            &src_71,
+        ),
+        "could not build 7.1 FLAC fixture"
+    );
+
+    // 7.1 -> 5.1 lossless FLAC downmix.
+    let out_51 = dir.path().join("out51.mka");
+    let run_51 = sidecar.call(
+        "encode.run",
+        json!({
+            "source": src_71.to_string_lossy(),
+            "selector": { "kind": "audio-ordinal", "index": 0 },
+            "output": out_51.to_string_lossy(),
+            "codec": "flac",
+            "channels": 6
+        }),
+    );
+    assert!(run_51["result"]["started"].as_bool().unwrap_or(false), "{run_51}");
+    let finished_51 = sidecar.wait_for("encode.finished");
+    assert_eq!(finished_51["params"]["status"], "ok", "{finished_51}");
+    let probed_51 = sidecar.call(
+        "encode.source",
+        json!({
+            "source": out_51.to_string_lossy(),
+            "selector": { "kind": "audio-ordinal", "index": 0 }
+        }),
+    );
+    assert_eq!(probed_51["result"]["channels"], 6, "{probed_51}");
+
+    // 5.1 -> stereo libopus downmix.
+    let out_stereo = dir.path().join("out20.mka");
+    let run_stereo = sidecar.call(
+        "encode.run",
+        json!({
+            "source": out_51.to_string_lossy(),
+            "selector": { "kind": "audio-ordinal", "index": 0 },
+            "output": out_stereo.to_string_lossy(),
+            "codec": "libopus",
+            "bitrate": "128k",
+            "channels": 2
+        }),
+    );
+    assert!(
+        run_stereo["result"]["started"].as_bool().unwrap_or(false),
+        "{run_stereo}"
+    );
+    let finished_stereo = sidecar.wait_for("encode.finished");
+    assert_eq!(finished_stereo["params"]["status"], "ok", "{finished_stereo}");
+    let probed_stereo = sidecar.call(
+        "encode.source",
+        json!({
+            "source": out_stereo.to_string_lossy(),
+            "selector": { "kind": "audio-ordinal", "index": 0 }
+        }),
+    );
+    assert_eq!(probed_stereo["result"]["channels"], 2, "{probed_stereo}");
+
+    // Stereo -> mono libopus downmix.
+    let out_mono = dir.path().join("out10.mka");
+    let run_mono = sidecar.call(
+        "encode.run",
+        json!({
+            "source": out_stereo.to_string_lossy(),
+            "selector": { "kind": "audio-ordinal", "index": 0 },
+            "output": out_mono.to_string_lossy(),
+            "codec": "libopus",
+            "bitrate": "64k",
+            "channels": 1
+        }),
+    );
+    assert!(run_mono["result"]["started"].as_bool().unwrap_or(false), "{run_mono}");
+    let finished_mono = sidecar.wait_for("encode.finished");
+    assert_eq!(finished_mono["params"]["status"], "ok", "{finished_mono}");
+    let probed_mono = sidecar.call(
+        "encode.source",
+        json!({
+            "source": out_mono.to_string_lossy(),
+            "selector": { "kind": "audio-ordinal", "index": 0 }
+        }),
+    );
+    assert_eq!(probed_mono["result"]["channels"], 1, "{probed_mono}");
+
+    // Same-channel, upmix, and unsupported channel targets are refused before spawning ffmpeg.
+    let refused_out = dir.path().join("refused.mka");
+    for (src, channels) in [
+        (&out_mono, 1),
+        (&out_stereo, 2),
+        (&out_stereo, 6),
+        (&src_71, 4),
+    ] {
+        let err = sidecar.call(
+            "encode.run",
+            json!({
+                "source": src.to_string_lossy(),
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": refused_out.to_string_lossy(),
+                "codec": "libopus",
+                "bitrate": "128k",
+                "channels": channels
+            }),
+        );
+        assert!(
+            err.get("error").is_some(),
+            "expected error for channels={channels}: {err}"
+        );
+        assert!(!refused_out.exists());
+    }
+}

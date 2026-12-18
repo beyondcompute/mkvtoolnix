@@ -356,7 +356,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<Page> {
         Paragraph::new(shown).block(super::titled_block(
             view.layout,
             view.theme,
-            Line::from(Span::styled(" keys ", view.theme.heading())),
+            Line::from(Span::styled("keys", view.theme.heading())),
             true,
         )),
         panel,

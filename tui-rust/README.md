@@ -35,10 +35,16 @@ Mouse clicks, row drags and scrollbars work throughout.
 - **Language cell (`lang`):** Just start typing to filter languages
   (lowercase letters search instead of running shortcuts); `Up`/`Down` pick a
   match, `Enter` or moving off commits and `Esc` cancels.
-- **Re-encode audio (`r`):** On an audio track, opens the
-  `ffmpeg`-backed encoder box (`Up`/`Down` codec, `Left`/`Right` bitrate —
-  omitted for lossless, `a` toggle shortlist/all, `Enter` start, `Esc` cancel)
-  and swaps the encoded track in as one undo step
+- **Re-encode audio (`r`):** On an audio track, opens the three-column
+  `ffmpeg`-backed encoder box (`Left`/`Right` or `Tab`/`Shift-Tab` switch
+  between `codec`, `bitrate`, and `channels` panels; `Up`/`Down` or click
+  selects; preselects the matching codec and exact source bitrate when keeping
+  source channels, caps downmix bitrates at total source bitrate and encoder
+  limits on the standard ladder, and preserves a chosen bitrate across panel
+  changes; `channels` downmixes `5.1` / `stereo` / `mono`; `a` toggles
+  shortlist/all; `Enter` starts; `Esc` cancels; shows a `from → to` summary
+  with a dedicated `lossy → lossless` warning line below) and swaps the encoded
+  track in as one undo step
   ([mtx-encode](../encode-rust/README.md),
   [re-encoding decisions](../doc/frontend-decoupling/decisions.md#re-encoding-ffmpeg-sidecar)).
 - **Extract (`e`):** Extracts a container’s text subtitle track (`SubRip/SRT`,

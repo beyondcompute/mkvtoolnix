@@ -332,7 +332,7 @@ fn dispatch_with_gate(
             // "passthrough" is announced separately from "encode": a build that
             // can copy a stream but has no encoders is still useful, and a
             // front-end should be able to tell.
-            capabilities: ["encode", "passthrough", "notifications"]
+            capabilities: ["encode", "passthrough", "notifications", "downmix"]
                 .map(str::to_owned)
                 .to_vec(),
         }),
@@ -487,6 +487,7 @@ fn start(
         output: target.into(),
         codec,
         bitrate: asked.bitrate.clone(),
+        target_channels: asked.channels,
         duration_ms: asked.duration_ms.or(about.duration_ms),
         output_ts_offset_us: about.output_ts_offset_us,
     };

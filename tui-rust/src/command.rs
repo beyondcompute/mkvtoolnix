@@ -108,6 +108,7 @@ pub enum Request {
         track: String,
         codec: Option<String>,
         bitrate: Option<String>,
+        channels: Option<u16>,
     },
     /// Abort the active re-encode job.
     AbortEncode,

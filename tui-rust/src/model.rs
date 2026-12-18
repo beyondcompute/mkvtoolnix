@@ -357,6 +357,22 @@ pub fn superscript(number: usize) -> &'static str {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TrackIndex(pub usize);
 
+/// Normalized audio codec family used to match a track against FFmpeg encoders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioCodec {
+    Opus,
+    Flac,
+    Aac,
+    Mp3,
+    Alac,
+    Ac3,
+    Eac3,
+    Vorbis,
+    Dts,
+    TrueHd,
+    Pcm,
+}
+
 /// Projected output size across all copied streams and attachments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Projection {
@@ -406,6 +422,14 @@ pub struct Track {
     metadata_values: Option<Vec<(String, String)>>,
     metadata_unread: Option<String>,
     what: What,
+}
+
+/// Broad compression class of an audio track used for re-encode warnings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioQuality {
+    Lossy,
+    Lossless,
+    Unknown,
 }
 
 /// Kind-specific fields of a [`Track`], populated once during deserialisation.
@@ -778,6 +802,147 @@ impl Track {
                 codec_id,
                 "A_FLAC" | "A_ALAC" | "A_TRUEHD" | "A_MLP" | "A_TTA1" | "A_WAVPACK4"
             )
+    }
+
+    /// Classifies an audio track as lossy, lossless, or unknown from `codec_id`
+    /// and its display name. Checks lossless cues before `A_DTS` / `dts` so
+    /// DTS-HD Master Audio (which still carries `codec_id == "A_DTS"`) is not
+    /// misclassified as lossy.
+    pub fn audio_quality(&self) -> AudioQuality {
+        let codec_id = self
+            .properties
+            .get("codec_id")
+            .and_then(serde_json::Value::as_str);
+        let lower = self.codec_display().to_ascii_lowercase();
+
+        if self.has_a_real_bit_depth()
+            || matches!(codec_id, Some("A_APE" | "A_MAC"))
+            || [
+                "master audio",
+                "dts-hd ma",
+                "lossless",
+                "truehd",
+                "mlp",
+                "flac",
+                "alac",
+                "pcm",
+                "wavpack",
+                "monkey's audio",
+                "monkeys audio",
+            ]
+            .iter()
+            .any(|needle| lower.contains(needle))
+        {
+            return AudioQuality::Lossless;
+        }
+
+        if let Some(id) = codec_id
+            && (id.starts_with("A_AAC")
+                || id.starts_with("A_REAL/")
+                || matches!(
+                    id,
+                    "A_OPUS"
+                        | "A_VORBIS"
+                        | "A_AC3"
+                        | "A_EAC3"
+                        | "A_DTS"
+                        | "A_MP2"
+                        | "A_MPEG/L1"
+                        | "A_MPEG/L2"
+                        | "A_MPEG/L3"
+                        | "A_QUICKTIME/QDM2"
+                        | "A_ATRAC/AT1"
+                        | "mp4a"
+                ))
+        {
+            return AudioQuality::Lossy;
+        }
+
+        if [
+            "aac",
+            "ac-3",
+            "ac3",
+            "e-ac-3",
+            "eac3",
+            "dolby digital",
+            "opus",
+            "vorbis",
+            "mp3",
+            "mp2",
+            "mpeg audio",
+            "dts",
+            "wma",
+        ]
+        .iter()
+        .any(|needle| lower.contains(needle))
+        {
+            return AudioQuality::Lossy;
+        }
+
+        AudioQuality::Unknown
+    }
+
+    /// Normalizes a track's codec family from `codec_id` or its display string
+    /// for matching against FFmpeg encoder names.
+    pub fn audio_codec(&self) -> Option<AudioCodec> {
+        let codec_id = self
+            .properties
+            .get("codec_id")
+            .and_then(serde_json::Value::as_str);
+
+        if let Some(id) = codec_id {
+            if id.starts_with("A_AAC") || id == "mp4a" {
+                return Some(AudioCodec::Aac);
+            }
+            if id.starts_with("A_PCM") {
+                return Some(AudioCodec::Pcm);
+            }
+            match id {
+                "A_OPUS" => return Some(AudioCodec::Opus),
+                "A_FLAC" => return Some(AudioCodec::Flac),
+                "A_MPEG/L3" => return Some(AudioCodec::Mp3),
+                "A_ALAC" => return Some(AudioCodec::Alac),
+                "A_AC3" => return Some(AudioCodec::Ac3),
+                "A_EAC3" => return Some(AudioCodec::Eac3),
+                "A_VORBIS" => return Some(AudioCodec::Vorbis),
+                "A_DTS" => return Some(AudioCodec::Dts),
+                "A_TRUEHD" | "A_MLP" => return Some(AudioCodec::TrueHd),
+                _ => {}
+            }
+        }
+
+        let lower = self.codec_display().to_ascii_lowercase();
+        if lower.contains("e-ac-3")
+            || lower.contains("eac3")
+            || lower.contains("dolby digital plus")
+        {
+            Some(AudioCodec::Eac3)
+        } else if lower.contains("ac-3")
+            || lower.contains("ac3")
+            || lower.contains("dolby digital")
+        {
+            Some(AudioCodec::Ac3)
+        } else if lower.contains("truehd") || lower.contains("mlp") {
+            Some(AudioCodec::TrueHd)
+        } else if lower.contains("opus") {
+            Some(AudioCodec::Opus)
+        } else if lower.contains("flac") {
+            Some(AudioCodec::Flac)
+        } else if lower.contains("alac") {
+            Some(AudioCodec::Alac)
+        } else if lower.contains("mp3") {
+            Some(AudioCodec::Mp3)
+        } else if lower.contains("vorbis") {
+            Some(AudioCodec::Vorbis)
+        } else if lower.contains("dts") {
+            Some(AudioCodec::Dts)
+        } else if lower.contains("aac") {
+            Some(AudioCodec::Aac)
+        } else if lower.contains("pcm") {
+            Some(AudioCodec::Pcm)
+        } else {
+            None
+        }
     }
 
     /// Short description combining track kind with its name or language (or attachment filename).
@@ -2419,5 +2584,138 @@ mod tests {
                 "discardsFootage=true (measured={measured}) must suppress projection"
             );
         }
+    }
+
+    #[test]
+    fn audio_quality_distinguishes_dts_hd_ma_from_lossy_codecs() {
+        let track_with = |codec: &str, codec_id: Option<&str>| -> Track {
+            let mut props = std::collections::BTreeMap::new();
+            if let Some(id) = codec_id {
+                props.insert("codec_id".to_owned(), serde_json::json!(id));
+            }
+            let raw = serde_json::json!({
+                "id": "t0",
+                "type": "audio",
+                "file": "f0",
+                "codec": codec,
+                "properties": props,
+            });
+            serde_json::from_value(raw).expect("track")
+        };
+
+        assert_eq!(
+            track_with("DTS-HD Master Audio", Some("A_DTS")).audio_quality(),
+            AudioQuality::Lossless
+        );
+        assert_eq!(
+            track_with("DTS-HD High Resolution Audio", Some("A_DTS")).audio_quality(),
+            AudioQuality::Lossy
+        );
+        assert_eq!(
+            track_with("DTS", Some("A_DTS")).audio_quality(),
+            AudioQuality::Lossy
+        );
+        assert_eq!(
+            track_with("FLAC", Some("A_FLAC")).audio_quality(),
+            AudioQuality::Lossless
+        );
+        assert_eq!(
+            track_with("TrueHD Atmos", Some("A_TRUEHD")).audio_quality(),
+            AudioQuality::Lossless
+        );
+        assert_eq!(
+            track_with("Opus", None).audio_quality(),
+            AudioQuality::Lossy
+        );
+        assert_eq!(
+            track_with("AAC", Some("A_AAC/MPEG4/LC")).audio_quality(),
+            AudioQuality::Lossy
+        );
+        assert_eq!(
+            track_with("Proprietary Audio", Some("A_FUTURE")).audio_quality(),
+            AudioQuality::Unknown
+        );
+    }
+
+    #[test]
+    fn audio_codec_identifies_matroska_ids_and_display_fallbacks() {
+        let track_with = |codec: &str, codec_id: Option<&str>| -> Track {
+            let mut props = std::collections::BTreeMap::new();
+            if let Some(id) = codec_id {
+                props.insert("codec_id".to_owned(), serde_json::json!(id));
+            }
+            let raw = serde_json::json!({
+                "id": "t0",
+                "type": "audio",
+                "file": "f0",
+                "codec": codec,
+                "properties": props,
+            });
+            serde_json::from_value(raw).expect("track")
+        };
+
+        assert_eq!(
+            track_with("Opus", Some("A_OPUS")).audio_codec(),
+            Some(AudioCodec::Opus)
+        );
+        assert_eq!(
+            track_with("FLAC", Some("A_FLAC")).audio_codec(),
+            Some(AudioCodec::Flac)
+        );
+        assert_eq!(
+            track_with("AAC", Some("A_AAC/MPEG4/LC")).audio_codec(),
+            Some(AudioCodec::Aac)
+        );
+        assert_eq!(
+            track_with("MP3", Some("A_MPEG/L3")).audio_codec(),
+            Some(AudioCodec::Mp3)
+        );
+        assert_eq!(
+            track_with("ALAC", Some("A_ALAC")).audio_codec(),
+            Some(AudioCodec::Alac)
+        );
+        assert_eq!(
+            track_with("AC-3", Some("A_AC3")).audio_codec(),
+            Some(AudioCodec::Ac3)
+        );
+        assert_eq!(
+            track_with("E-AC-3", Some("A_EAC3")).audio_codec(),
+            Some(AudioCodec::Eac3)
+        );
+        assert_eq!(
+            track_with("Vorbis", Some("A_VORBIS")).audio_codec(),
+            Some(AudioCodec::Vorbis)
+        );
+        assert_eq!(
+            track_with("DTS-HD Master Audio", Some("A_DTS")).audio_codec(),
+            Some(AudioCodec::Dts)
+        );
+        assert_eq!(
+            track_with("TrueHD", Some("A_TRUEHD")).audio_codec(),
+            Some(AudioCodec::TrueHd)
+        );
+        assert_eq!(
+            track_with("PCM", Some("A_PCM/INT/LIT")).audio_codec(),
+            Some(AudioCodec::Pcm)
+        );
+
+        // Display fallbacks (including distinguishing E-AC-3 from AC-3).
+        assert_eq!(
+            track_with("Dolby Digital Plus", None).audio_codec(),
+            Some(AudioCodec::Eac3)
+        );
+        assert_eq!(
+            track_with("Dolby Digital", None).audio_codec(),
+            Some(AudioCodec::Ac3)
+        );
+        assert_eq!(
+            track_with("E-AC-3", None).audio_codec(),
+            Some(AudioCodec::Eac3)
+        );
+        assert_eq!(
+            track_with("AC-3", None).audio_codec(),
+            Some(AudioCodec::Ac3)
+        );
+        assert_eq!(track_with("Unknown Codec", None).audio_codec(), None);
     }
 }

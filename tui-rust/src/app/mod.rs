@@ -22,8 +22,8 @@ pub use actions::{Action, Direction, Focus, Pane, Rank, Scope, Side};
 pub use dialogs::{Confirm, Help, confirm_keys_row, help_keys_row};
 pub use editing::{Editing, Intent, Next, Prompt, Typing, takes_a_language_character};
 pub use encoding::{
-    ENCODE_KEYS, Encode, EncodeAction, EncodeBinding, Encoder, Encoders, Encoding, Pending,
-    Source, encode_keys_row, widest_encode_keys_row,
+    ENCODE_KEYS, Encode, EncodeAction, EncodeBinding, EncodePanel, Encoder, Encoders, Encoding,
+    Pending, Source, encode_keys_row, encode_keys_row_within, widest_encode_keys_row,
 };
 pub use log::{Log, LogPosition, Message, Severity};
 pub use opening::{EntryRole, ImagePickerOutcome, Opening, Opens, opening_keys_row};

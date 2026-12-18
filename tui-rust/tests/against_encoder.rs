@@ -96,6 +96,7 @@ fn sidecar_discovery_shortlist_and_progress_without_duration_hint() {
             output: target.to_string_lossy().into_owned(),
             codec: Some("libopus".to_owned()),
             bitrate: Some("64k".to_owned()),
+            channels: None,
             duration_ms: None,
         })
         .expect("the encode started");

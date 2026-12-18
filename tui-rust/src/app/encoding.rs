@@ -111,6 +111,7 @@ pub struct Encoder {
 pub struct CodecLimits {
     pub max_channels: Option<u16>,
     pub max_bitrate_kbps: Option<u32>,
+    pub max_kbps_per_channel: Option<u32>,
 }
 
 impl CodecLimits {
@@ -119,25 +120,67 @@ impl CodecLimits {
             "libmp3lame" | "mp3" => Self {
                 max_channels: Some(2),
                 max_bitrate_kbps: Some(320),
+                max_kbps_per_channel: None,
             },
             "ac3" | "ac3_fixed" => Self {
                 max_channels: Some(6),
                 max_bitrate_kbps: Some(640),
+                max_kbps_per_channel: None,
             },
             "eac3" => Self {
                 max_channels: Some(6),
                 max_bitrate_kbps: None,
+                max_kbps_per_channel: None,
             },
             "aac_at" => Self {
                 max_channels: Some(8),
                 max_bitrate_kbps: None,
+                max_kbps_per_channel: None,
             },
             "libopus" => Self {
                 max_channels: Some(8),
                 max_bitrate_kbps: Some(510),
+                max_kbps_per_channel: Some(256),
+            },
+            "libvorbis" | "vorbis" => Self {
+                max_channels: Some(8),
+                max_bitrate_kbps: Some(500),
+                max_kbps_per_channel: Some(250),
             },
             _ => Self::default(),
         }
+    }
+
+    pub fn max_bitrate_for(self, channels: u16) -> Option<u32> {
+        let per_ch = self
+            .max_kbps_per_channel
+            .map(|kbps| kbps.saturating_mul(u32::from(channels.max(1))));
+        match (self.max_bitrate_kbps, per_ch) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
+}
+
+fn encoder_audio_codec(name: &str) -> Option<crate::model::AudioCodec> {
+    use crate::model::AudioCodec;
+    if name.starts_with("pcm_") {
+        return Some(AudioCodec::Pcm);
+    }
+    match name {
+        "libopus" | "opus" => Some(AudioCodec::Opus),
+        "flac" => Some(AudioCodec::Flac),
+        "aac" | "aac_at" | "libfdk_aac" => Some(AudioCodec::Aac),
+        "libmp3lame" | "mp3" => Some(AudioCodec::Mp3),
+        "alac" | "alac_at" => Some(AudioCodec::Alac),
+        "ac3" | "ac3_fixed" => Some(AudioCodec::Ac3),
+        "eac3" => Some(AudioCodec::Eac3),
+        "libvorbis" | "vorbis" => Some(AudioCodec::Vorbis),
+        "dca" => Some(AudioCodec::Dts),
+        "truehd" => Some(AudioCodec::TrueHd),
+        _ => None,
     }
 }
 
@@ -163,14 +206,15 @@ impl Source {
     pub fn ladder_for(&self, limits: CodecLimits) -> Vec<u32> {
         const PER_CHANNEL: [u32; 6] = [32, 48, 64, 80, 96, 128];
 
-        let channels = u32::from(self.effective_channels(limits));
+        let effective_ch = self.effective_channels(limits);
+        let channels = u32::from(effective_ch);
         let mut values: Vec<u32> = PER_CHANNEL.iter().map(|each| each * channels).collect();
 
         let source_cap = self
             .bitrate_bps
             .filter(|bits| *bits > 0)
             .map(|bits| u32::try_from(bits / 1000).unwrap_or(u32::MAX));
-        let cap = match (source_cap, limits.max_bitrate_kbps) {
+        let cap = match (source_cap, limits.max_bitrate_for(effective_ch)) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (Some(a), None) => Some(a),
             (None, Some(b)) => Some(b),
@@ -214,6 +258,14 @@ impl Source {
     }
 }
 
+/// Which column inside the re-encode dialog currently holds keyboard focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EncodePanel {
+    Codec,
+    Bitrate,
+    Channels,
+}
+
 /// State of the re-encode settings dialog for a single audio track.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Encode {
@@ -222,9 +274,30 @@ pub struct Encode {
     pub(super) every: Vec<Encoder>,
     pub(super) all: bool,
     pub(super) at: usize,
+    pub(super) panel: EncodePanel,
     pub(super) source: Source,
+    pub(super) source_codec: Option<crate::model::AudioCodec>,
+    pub(super) source_quality: crate::model::AudioQuality,
+    pub(super) bitrate_touched: bool,
+    pub(super) downmix: Option<u16>,
     pub(super) bitrates: Vec<u32>,
     pub(super) bitrate_at: usize,
+}
+
+fn channel_count_label(channels: u16) -> String {
+    match channels {
+        1 => "mono".to_owned(),
+        n => format!("{n} ch"),
+    }
+}
+
+fn bitrate_with_per_channel(kbps: u32, channels: u16) -> String {
+    if channels <= 1 {
+        format!("{kbps}k")
+    } else {
+        let per_ch = u32::from(channels);
+        format!("{kbps}k ({}k/ch)", (kbps + per_ch / 2) / per_ch)
+    }
 }
 
 impl Encode {
@@ -253,28 +326,250 @@ impl Encode {
         self.all
     }
 
-    fn codec_limits(&self) -> CodecLimits {
+    fn effective_limits_for(&self, name: &str, downmix: Option<u16>) -> CodecLimits {
+        let mut limits = CodecLimits::of(name);
+        if let Some(ch) = downmix {
+            limits.max_channels = Some(limits.max_channels.map_or(ch, |cap| cap.min(ch)));
+        }
+        limits
+    }
+
+    fn effective_limits(&self) -> CodecLimits {
         self.choices()
             .get(self.at)
             .and_then(|choice| choice.name.as_deref())
-            .map(CodecLimits::of)
+            .map(|name| self.effective_limits_for(name, self.downmix))
             .unwrap_or_default()
     }
 
-    fn refresh_ladder(&mut self) {
-        let lossy = self
+    /// Valid explicit downmix targets for this source: `None` preserves source
+    /// channels; adds `5.1` (when `> 6` ch), `stereo` (when `> 2` ch), and `mono` (when `> 1` ch).
+    pub fn channel_options(&self) -> Vec<Option<u16>> {
+        let src = self.source.channels();
+        let mut opts = vec![None];
+        if src > 6 {
+            opts.push(Some(6));
+        }
+        if src > 2 {
+            opts.push(Some(2));
+        }
+        if src > 1 {
+            opts.push(Some(1));
+        }
+        opts
+    }
+
+    /// Channel options valid for the currently selected encoder, or empty for stream copy.
+    pub fn active_channel_options(&self) -> Vec<Option<u16>> {
+        let Some(name) = self
             .choices()
             .get(self.at)
-            .is_some_and(|choice| choice.name.is_some() && !choice.lossless);
-        if !lossy {
+            .and_then(|choice| choice.name.as_deref())
+        else {
+            return Vec::new();
+        };
+        let active_cap = CodecLimits::of(name).max_channels;
+        self.channel_options()
+            .into_iter()
+            .filter(|opt| match (opt, active_cap) {
+                (Some(ch), Some(cap)) => *ch <= cap,
+                _ => true,
+            })
+            .collect()
+    }
+
+    pub fn has_downmix(&self) -> bool {
+        self.active_channel_options().len() > 1
+    }
+
+    pub fn channel_at(&self) -> usize {
+        let current = self.selected_channels();
+        self.active_channel_options()
+            .iter()
+            .position(|opt| *opt == current)
+            .unwrap_or(0)
+    }
+
+    pub fn panel(&self) -> EncodePanel {
+        self.panel
+    }
+
+    pub fn enabled_panels(&self) -> Vec<EncodePanel> {
+        let mut panels = vec![EncodePanel::Codec];
+        if self.takes_bitrate() {
+            panels.push(EncodePanel::Bitrate);
+        }
+        if self.has_downmix() {
+            panels.push(EncodePanel::Channels);
+        }
+        panels
+    }
+
+    fn clamp_panel(&mut self) {
+        if !self.enabled_panels().contains(&self.panel) {
+            self.panel = EncodePanel::Codec;
+        }
+    }
+
+    fn move_panel(&mut self, right: bool) {
+        let panels = self.enabled_panels();
+        let Some(at) = panels.iter().position(|p| *p == self.panel) else {
+            self.panel = EncodePanel::Codec;
+            return;
+        };
+        let next = if right {
+            (at + 1).min(panels.len().saturating_sub(1))
+        } else {
+            at.saturating_sub(1)
+        };
+        self.panel = panels[next];
+    }
+
+    fn cycle_panel(&mut self, forward: bool) {
+        let panels = self.enabled_panels();
+        if panels.len() <= 1 {
             return;
         }
-        let limits = self.codec_limits();
-        let next = self.source.ladder_for(limits);
-        if next != self.bitrates {
-            self.bitrates = next;
-            self.bitrate_at = self.source.default_rung_for(limits);
+        let Some(at) = panels.iter().position(|p| *p == self.panel) else {
+            self.panel = panels[0];
+            return;
+        };
+        let next = if forward {
+            (at + 1) % panels.len()
+        } else {
+            (at + panels.len() - 1) % panels.len()
+        };
+        self.panel = panels[next];
+    }
+
+    /// Target channel count implied by the current downmix selection, or `None`
+    /// when preserving source channels or on pass-through copy.
+    pub fn selected_channels(&self) -> Option<u16> {
+        let choice = *self.choices().get(self.at)?;
+        let name = choice.name.as_deref()?;
+        let limits = CodecLimits::of(name);
+        self.downmix
+            .map(|ch| limits.max_channels.map_or(ch, |cap| cap.min(ch)))
+    }
+
+    pub fn channel_option_label(&self, option: Option<u16>) -> String {
+        match option {
+            None => format!("keep ({})", channel_count_label(self.source.channels())),
+            Some(6) => "5.1".to_owned(),
+            Some(2) => "stereo".to_owned(),
+            Some(1) => "mono".to_owned(),
+            Some(n) => format!("{n} ch"),
         }
+    }
+
+    pub fn widest_channels_width(&self) -> usize {
+        self.channel_options()
+            .into_iter()
+            .map(|opt| crate::layout::display_width(&self.channel_option_label(opt)))
+            .max()
+            .unwrap_or(0)
+    }
+
+    pub fn effective_channels(&self) -> u16 {
+        self.source.effective_channels(self.effective_limits())
+    }
+
+    pub fn source_bitrate_kbps(&self) -> Option<u32> {
+        self.source
+            .bitrate_bps
+            .filter(|bits| *bits > 0)
+            .map(|bits| u32::try_from(bits / 1000).unwrap_or(u32::MAX))
+    }
+
+    pub fn is_current_codec(&self, name: Option<&str>) -> bool {
+        self.source_codec.is_some() && name.and_then(encoder_audio_codec) == self.source_codec
+    }
+
+    fn ladder_for_limits(&self, limits: CodecLimits) -> Vec<u32> {
+        let mut values = self.source.ladder_for(limits);
+        let eff_ch = self.source.effective_channels(limits);
+        let keeping_channels = eff_ch == self.source.channels();
+        if keeping_channels
+            && self.source_quality == crate::model::AudioQuality::Lossy
+            && let Some(src) = self.source_bitrate_kbps()
+            && src >= 32
+            && limits.max_bitrate_for(eff_ch).is_none_or(|cap| src <= cap)
+            && !values.contains(&src)
+        {
+            values.push(src);
+            values.sort_unstable();
+        }
+        values
+    }
+
+    pub fn bitrate_footnote_lines(&self) -> Vec<String> {
+        let src_kbps = self.source_bitrate_kbps();
+        let channels = self.effective_channels();
+        let full_top = 128 * u32::from(channels).max(1);
+        let limits = self.effective_limits();
+
+        if let Some(&top) = self.bitrates.last()
+            && top < full_top
+        {
+            if let Some(cap) = limits.max_bitrate_for(channels)
+                && src_kbps.is_none_or(|src| cap < src)
+                && top <= cap
+            {
+                return vec!["capped at".to_owned(), format!("codec {cap}k")];
+            }
+            if let Some(src) = src_kbps
+                && top <= src
+            {
+                return vec!["capped at".to_owned(), format!("source {src}k")];
+            }
+        }
+
+        Vec::new()
+    }
+
+    fn refresh_ladder(&mut self) {
+        let active_name = self
+            .choices()
+            .get(self.at)
+            .and_then(|choice| {
+                (choice.name.is_some() && !choice.lossless).then_some(choice.name.as_deref())
+            })
+            .flatten()
+            .map(str::to_owned);
+        let Some(name) = active_name else {
+            return;
+        };
+
+        let limits = self.effective_limits();
+        let next = self.ladder_for_limits(limits);
+        let prev_kbps = self.bitrates.get(self.bitrate_at).copied();
+        let eff_ch = self.source.effective_channels(limits);
+
+        self.bitrate_at = if self.bitrate_touched
+            && let Some(prev) = prev_kbps
+        {
+            next.iter()
+                .position(|rung| *rung == prev)
+                .unwrap_or_else(|| {
+                    next.iter()
+                        .enumerate()
+                        .min_by_key(|(_, rung)| (rung.abs_diff(prev), **rung))
+                        .map_or(0, |(idx, _)| idx)
+                })
+        } else if self.is_current_codec(Some(&name))
+            && self.source_quality == crate::model::AudioQuality::Lossy
+            && let Some(src) = self.source_bitrate_kbps()
+            && let Some(at) = next.iter().position(|rung| *rung == src)
+        {
+            at
+        } else {
+            let wanted = 64 * u32::from(eff_ch);
+            next.iter()
+                .position(|rung| *rung == wanted)
+                .or_else(|| next.iter().rposition(|rung| *rung <= wanted))
+                .unwrap_or_else(|| next.len().saturating_sub(1))
+        };
+        self.bitrates = next;
     }
 
     /// Toggles between the common shortlist and all encoders, preserving the selected codec by name.
@@ -300,6 +595,7 @@ impl Encode {
             })
             .unwrap_or(0);
         self.refresh_ladder();
+        self.clamp_panel();
     }
 
     pub fn at(&self) -> usize {
@@ -319,7 +615,111 @@ impl Encode {
     }
 
     pub fn note_for(&self, rung: u32) -> String {
-        self.note_for_limits(rung, self.codec_limits(), &self.bitrates)
+        self.note_for_limits(rung, self.effective_limits(), &self.bitrates)
+    }
+
+    pub fn has_any_warning(&self) -> bool {
+        self.source_quality == crate::model::AudioQuality::Lossy
+            && self
+                .every
+                .iter()
+                .any(|choice| choice.name.is_some() && choice.lossless)
+    }
+
+    fn warning_text_lossless(&self) -> String {
+        " \u{25b2} lossy \u{2192} lossless inflates size without recovering quality ".to_owned()
+    }
+
+    fn warning_for(&self, choice: &Encoder) -> Option<String> {
+        if self.source_quality == crate::model::AudioQuality::Lossy
+            && choice.name.is_some()
+            && choice.lossless
+        {
+            Some(self.warning_text_lossless())
+        } else {
+            None
+        }
+    }
+
+    pub fn warning(&self) -> Option<String> {
+        let choice = *self.choices().get(self.at)?;
+        self.warning_for(choice)
+    }
+
+    pub fn source_summary(&self) -> String {
+        let src_ch = self.source.channels();
+        let ch = channel_count_label(src_ch);
+        let rate = match (self.source_bitrate_kbps(), self.source_quality) {
+            (Some(kbps), crate::model::AudioQuality::Lossless) => Some(format!("{kbps}k")),
+            (Some(kbps), _) => Some(bitrate_with_per_channel(kbps, src_ch)),
+            (None, crate::model::AudioQuality::Lossless) => Some("lossless".to_owned()),
+            (None, _) => None,
+        };
+        match rate {
+            Some(rate) => format!("{} \u{b7} {rate} \u{b7} {ch}", self.subject),
+            None => format!("{} \u{b7} {ch}", self.subject),
+        }
+    }
+
+    pub fn target_summary(&self) -> String {
+        let Some(choice) = self.choices().get(self.at).copied() else {
+            return "copy".to_owned();
+        };
+        let eff_ch = self.effective_channels();
+        let ch = channel_count_label(eff_ch);
+        match choice.name.as_deref() {
+            None => "copy".to_owned(),
+            Some(name) if choice.lossless => format!("{name} \u{b7} lossless \u{b7} {ch}"),
+            Some(name) => {
+                let rate = bitrate_with_per_channel(self.bitrate(), eff_ch);
+                format!("{name} \u{b7} {rate} \u{b7} {ch}")
+            }
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        format!("{}  \u{2192}  {}", self.source_summary(), self.target_summary())
+    }
+
+    pub fn widest_summary_line(&self) -> String {
+        let from = self.source_summary();
+        let mut best_summary = format!("{from}  \u{2192}  copy");
+        let mut best_w = crate::layout::display_width(&best_summary);
+
+        for choice in &self.every {
+            for opt in self.channel_options() {
+                let to = match choice.name.as_deref() {
+                    None => "copy".to_owned(),
+                    Some(name) => {
+                        let limits = self.effective_limits_for(name, opt);
+                        let eff_ch = self.source.effective_channels(limits);
+                        let ch = channel_count_label(eff_ch);
+                        if choice.lossless {
+                            format!("{name} \u{b7} lossless \u{b7} {ch}")
+                        } else {
+                            let top = self.ladder_for_limits(limits).last().copied().unwrap_or(0);
+                            let rate = bitrate_with_per_channel(top, eff_ch);
+                            format!("{name} \u{b7} {rate} \u{b7} {ch}")
+                        }
+                    }
+                };
+                let candidate = format!("{from}  \u{2192}  {to}");
+                let w = crate::layout::display_width(&candidate);
+                if w > best_w {
+                    best_w = w;
+                    best_summary = candidate;
+                }
+            }
+        }
+
+        best_summary
+    }
+
+    pub fn widest_warning(&self) -> String {
+        if !self.has_any_warning() {
+            return String::new();
+        }
+        self.warning_text_lossless()
     }
 
     fn note_for_limits(&self, rung: u32, limits: CodecLimits, rungs: &[u32]) -> String {
@@ -362,26 +762,28 @@ impl Encode {
             if choice.lossless {
                 continue;
             }
-            let limits = CodecLimits::of(name);
-            let rungs = self.source.ladder_for(limits);
-            if rungs.is_empty() {
-                continue;
-            }
-            let ribbon: String = rungs
-                .iter()
-                .map(|rung| format!(" {rung} "))
-                .collect::<Vec<_>>()
-                .join("");
-            let note = rungs
-                .iter()
-                .map(|rung| self.note_for_limits(*rung, limits, &rungs))
-                .max_by_key(|note| crate::layout::display_width(note))
-                .unwrap_or_default();
-            let candidate = format!(" {ribbon}   {note}");
-            let len = crate::layout::display_width(&candidate);
-            if len > best_len {
-                best_len = len;
-                widest = candidate;
+            for opt in self.channel_options() {
+                let limits = self.effective_limits_for(name, opt);
+                let rungs = self.ladder_for_limits(limits);
+                if rungs.is_empty() {
+                    continue;
+                }
+                let ribbon: String = rungs
+                    .iter()
+                    .map(|rung| format!(" {rung} "))
+                    .collect::<Vec<_>>()
+                    .join("");
+                let note = rungs
+                    .iter()
+                    .map(|rung| self.note_for_limits(*rung, limits, &rungs))
+                    .max_by_key(|note| crate::layout::display_width(note))
+                    .unwrap_or_default();
+                let candidate = format!(" {ribbon}   {note}");
+                let len = crate::layout::display_width(&candidate);
+                if len > best_len {
+                    best_len = len;
+                    widest = candidate;
+                }
             }
         }
         widest
@@ -422,22 +824,116 @@ impl Encode {
             false => self.at.saturating_sub(1),
         };
         self.refresh_ladder();
+        self.clamp_panel();
     }
 
-    fn jump(&mut self, end: bool) {
-        let shown = self.choices().len();
-        self.at = if end { shown.saturating_sub(1) } else { 0 };
-        self.refresh_ladder();
+    fn step_panel(&mut self, panel: EncodePanel, down: bool) -> bool {
+        match panel {
+            EncodePanel::Codec => {
+                self.step(down);
+                true
+            }
+            EncodePanel::Bitrate => {
+                if !self.takes_bitrate() {
+                    return false;
+                }
+                self.step_rate(down);
+                true
+            }
+            EncodePanel::Channels => {
+                let opts = self.active_channel_options();
+                if opts.len() <= 1 {
+                    return false;
+                }
+                let at = self.channel_at();
+                let next = if down {
+                    (at + 1).min(opts.len() - 1)
+                } else {
+                    at.saturating_sub(1)
+                };
+                self.downmix = opts[next];
+                self.refresh_ladder();
+                true
+            }
+        }
     }
 
-    fn page(&mut self, down: bool) {
+    fn jump_active(&mut self, end: bool) {
+        match self.panel {
+            EncodePanel::Codec => {
+                let shown = self.choices().len();
+                self.at = if end { shown.saturating_sub(1) } else { 0 };
+                self.refresh_ladder();
+                self.clamp_panel();
+            }
+            EncodePanel::Bitrate => {
+                if self.takes_bitrate() {
+                    self.bitrate_at = if end {
+                        self.bitrates.len().saturating_sub(1)
+                    } else {
+                        0
+                    };
+                    self.bitrate_touched = true;
+                }
+            }
+            EncodePanel::Channels => {
+                let opts = self.active_channel_options();
+                if opts.len() > 1 {
+                    self.downmix = if end { opts[opts.len() - 1] } else { opts[0] };
+                    self.refresh_ladder();
+                }
+            }
+        }
+    }
+
+    fn page_active(&mut self, down: bool) {
         const PAGE: usize = 10;
-        let shown = self.choices().len();
-        self.at = match down {
-            true => (self.at + PAGE).min(shown.saturating_sub(1)),
-            false => self.at.saturating_sub(PAGE),
-        };
-        self.refresh_ladder();
+        match self.panel {
+            EncodePanel::Codec => {
+                let shown = self.choices().len();
+                self.at = match down {
+                    true => (self.at + PAGE).min(shown.saturating_sub(1)),
+                    false => self.at.saturating_sub(PAGE),
+                };
+                self.refresh_ladder();
+                self.clamp_panel();
+            }
+            EncodePanel::Bitrate | EncodePanel::Channels => self.jump_active(down),
+        }
+    }
+
+    fn select(&mut self, panel: EncodePanel, index: usize) -> bool {
+        match panel {
+            EncodePanel::Codec => {
+                if index >= self.choices().len() {
+                    return false;
+                }
+                self.panel = EncodePanel::Codec;
+                self.at = index;
+                self.refresh_ladder();
+                self.clamp_panel();
+                true
+            }
+            EncodePanel::Bitrate => {
+                if !self.takes_bitrate() || index >= self.bitrates.len() {
+                    return false;
+                }
+                self.panel = EncodePanel::Bitrate;
+                self.bitrate_at = index;
+                self.bitrate_touched = true;
+                true
+            }
+            EncodePanel::Channels => {
+                let opts = self.active_channel_options();
+                if opts.len() <= 1 || index >= opts.len() {
+                    return false;
+                }
+                self.panel = EncodePanel::Channels;
+                self.downmix = opts[index];
+                self.refresh_ladder();
+                true
+            }
+        }
     }
 
     pub(crate) fn step_rate(&mut self, right: bool) {
@@ -449,6 +945,7 @@ impl Encode {
             true => (self.bitrate_at + 1).min(self.bitrates.len().saturating_sub(1)),
             false => self.bitrate_at.saturating_sub(1),
         };
+        self.bitrate_touched = true;
     }
 }
 
@@ -458,7 +955,8 @@ pub enum EncodeAction {
     Move(bool),
     Jump(bool),
     Page(bool),
-    Rate(bool),
+    Cross(bool),
+    CyclePanel(bool),
     Widen,
     Start,
     Cancel,
@@ -467,7 +965,7 @@ pub enum EncodeAction {
 impl EncodeAction {
     fn available(self, setup: &Encode) -> bool {
         match self {
-            Self::Rate(_) => setup.takes_bitrate(),
+            Self::Cross(_) | Self::CyclePanel(_) => setup.enabled_panels().len() > 1,
             Self::Widen => {
                 setup.has_more()
                     && setup
@@ -489,8 +987,18 @@ pub const ENCODE_KEYS: &[EncodeBinding] = &[
         Some("arrows"),
     ),
     surface_plain(crossterm::event::KeyCode::Down, EncodeAction::Move(true), None),
-    surface_plain(crossterm::event::KeyCode::Left, EncodeAction::Rate(false), None),
-    surface_plain(crossterm::event::KeyCode::Right, EncodeAction::Rate(true), None),
+    surface_plain(crossterm::event::KeyCode::Left, EncodeAction::Cross(false), None),
+    surface_plain(crossterm::event::KeyCode::Right, EncodeAction::Cross(true), None),
+    surface_plain(
+        crossterm::event::KeyCode::Tab,
+        EncodeAction::CyclePanel(true),
+        Some("tab"),
+    ),
+    surface_plain(
+        crossterm::event::KeyCode::BackTab,
+        EncodeAction::CyclePanel(false),
+        None,
+    ),
     surface_plain(crossterm::event::KeyCode::Home, EncodeAction::Jump(false), None),
     surface_plain(crossterm::event::KeyCode::End, EncodeAction::Jump(true), None),
     surface_plain(crossterm::event::KeyCode::PageUp, EncodeAction::Page(false), None),
@@ -516,7 +1024,8 @@ const WIDEN_BACK: &str = "shortlist";
 
 fn encode_label(action: EncodeAction, showing_all: bool) -> Option<&'static str> {
     Some(match action {
-        EncodeAction::Move(false) => "choose",
+        EncodeAction::Move(false) => "move",
+        EncodeAction::CyclePanel(true) => "panel",
         EncodeAction::Widen if showing_all => WIDEN_BACK,
         EncodeAction::Widen => "all codecs",
         EncodeAction::Start => "start",
@@ -524,17 +1033,36 @@ fn encode_label(action: EncodeAction, showing_all: bool) -> Option<&'static str>
         EncodeAction::Move(true)
         | EncodeAction::Jump(_)
         | EncodeAction::Page(_)
-        | EncodeAction::Rate(_) => return None,
+        | EncodeAction::Cross(_)
+        | EncodeAction::CyclePanel(false) => return None,
     })
 }
 
 pub fn encode_keys_row(setup: &Encode) -> String {
-    surface_keys_row(ENCODE_KEYS, |action| {
-        action
-            .available(setup)
-            .then(|| encode_label(action, setup.showing_all()))
-            .flatten()
-    })
+    encode_keys_row_within(setup, usize::MAX)
+}
+
+/// Renders the re-encode footer hints within `max_width` cells by shedding
+/// optional hints before ever clipping `enter start` / `esc cancel`.
+pub fn encode_keys_row_within(setup: &Encode, max_width: usize) -> String {
+    for tier in 0..=4u8 {
+        let row = surface_keys_row(ENCODE_KEYS, |action| {
+            let keep = match tier {
+                0 => true,
+                1 => !matches!(action, EncodeAction::Widen),
+                2 => !matches!(action, EncodeAction::Widen | EncodeAction::CyclePanel(_)),
+                3 => matches!(action, EncodeAction::Start | EncodeAction::Cancel),
+                _ => matches!(action, EncodeAction::Cancel),
+            };
+            (keep && action.available(setup))
+                .then(|| encode_label(action, setup.showing_all()))
+                .flatten()
+        });
+        if crate::layout::display_width(&row) <= max_width {
+            return row;
+        }
+    }
+    "esc cancel".to_owned()
 }
 
 pub fn widest_encode_keys_row() -> String {
@@ -679,16 +1207,13 @@ impl App {
             return;
         };
 
-        let language = track
-            .stream()
-            .map(|stream| stream.language().to_owned())
-            .unwrap_or_default();
         let codec = track.codec_display();
-        let subject = match (language.is_empty(), codec.is_empty()) {
-            (false, false) => format!("{language} \u{b7} {codec}"),
-            (false, true) => language,
-            (true, false) => codec,
-            (true, true) => track.id.clone(),
+        let source_codec = track.audio_codec();
+        let source_quality = track.audio_quality();
+        let subject = if codec.is_empty() {
+            track.id.clone()
+        } else {
+            codec
         };
 
         let every = self.encoders.ready().unwrap_or_default().to_vec();
@@ -700,10 +1225,20 @@ impl App {
             every,
             all,
             at: 0,
+            panel: EncodePanel::Codec,
+            source_codec,
+            source_quality,
+            bitrate_touched: false,
+            downmix: None,
             bitrates: source.ladder(),
             bitrate_at: source.default_rung(),
             source,
         };
+        encode.at = encode
+            .choices()
+            .iter()
+            .position(|choice| encode.is_current_codec(choice.name.as_deref()))
+            .unwrap_or(0);
         encode.refresh_ladder();
         self.mode = Mode::Encoding(encode);
     }
@@ -730,20 +1265,29 @@ impl App {
 
         match action {
             EncodeAction::Move(down) => {
-                self.step_encode(down);
+                if let Mode::Encoding(setup) = &mut self.mode {
+                    setup.step_panel(setup.panel, down);
+                }
             }
             EncodeAction::Jump(end) => {
                 if let Mode::Encoding(setup) = &mut self.mode {
-                    setup.jump(end);
+                    setup.jump_active(end);
                 }
             }
             EncodeAction::Page(down) => {
                 if let Mode::Encoding(setup) = &mut self.mode {
-                    setup.page(down);
+                    setup.page_active(down);
                 }
             }
-            EncodeAction::Rate(right) => {
-                self.rate_encode(right);
+            EncodeAction::Cross(right) => {
+                if let Mode::Encoding(setup) = &mut self.mode {
+                    setup.move_panel(right);
+                }
+            }
+            EncodeAction::CyclePanel(forward) => {
+                if let Mode::Encoding(setup) = &mut self.mode {
+                    setup.cycle_panel(forward);
+                }
             }
             EncodeAction::Widen => {
                 self.widen_encode();
@@ -775,6 +1319,30 @@ impl App {
         }
     }
 
+    pub fn click_encode(&mut self, panel: EncodePanel, index: usize) -> bool {
+        match &mut self.mode {
+            Mode::Encoding(setup) => setup.select(panel, index),
+            _ => false,
+        }
+    }
+
+    pub fn focus_encode_panel(&mut self, panel: EncodePanel) -> bool {
+        match &mut self.mode {
+            Mode::Encoding(setup) if setup.enabled_panels().contains(&panel) => {
+                setup.panel = panel;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn wheel_encode(&mut self, panel: EncodePanel, down: bool) -> bool {
+        match &mut self.mode {
+            Mode::Encoding(setup) => setup.step_panel(panel, down),
+            _ => false,
+        }
+    }
+
     pub fn stop_encoding(&mut self) {
         self.mode = Mode::Browsing;
     }
@@ -786,11 +1354,13 @@ impl App {
         let codec = setup.choices().get(setup.at)?.name.clone();
         let takes = setup.takes_bitrate();
         let bitrate = takes.then(|| format!("{}k", setup.bitrate()));
+        let channels = setup.selected_channels();
 
         Some(Request::Encode {
             track: setup.track,
             bitrate,
             codec,
+            channels,
         })
     }
 }
@@ -1003,7 +1573,8 @@ mod tests {
             Some(Request::Encode {
                 track: "t2".to_owned(),
                 codec: Some("flac".to_owned()),
-                bitrate: None
+                bitrate: None,
+                channels: None,
             }),
             "and it sends no bitrate"
         );
@@ -1060,7 +1631,8 @@ mod tests {
             Some(Request::Encode {
                 track: "t2".to_owned(),
                 codec: Some("flac".to_owned()),
-                bitrate: None
+                bitrate: None,
+                channels: None,
             }),
             "a bitrate was sent for a lossless encoder"
         );
@@ -1072,28 +1644,31 @@ mod tests {
 
         let mut app = at_audio(ffmpeg());
         app.open_encode(five_one());
-        // No travelling first: the rate belongs to whichever codec is chosen, and the keys that set it are live the moment one is.
         assert!(app.encoding().expect("the box").takes_bitrate());
-        // The default is already the top rung here: 64k a channel is 384k, and a 448k source leaves no room above it.
+        assert_eq!(app.encoding().expect("the box").panel(), EncodePanel::Codec);
         let was = app.encoding().unwrap().bitrate();
 
-        // Sideways, because the ladder is drawn sideways.
-        app.key_in_encode(KeyCode::Left, KeyModifiers::NONE);
+        // Right moves focus from Codec to Bitrate without altering values, then Up/Down step rungs.
+        app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(app.encoding().unwrap().panel(), EncodePanel::Bitrate);
+        assert_eq!(app.encoding().unwrap().bitrate(), was);
+
+        app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
         assert!(
             app.encoding().unwrap().bitrate() < was,
-            "left did not go down the ladder"
+            "up in Bitrate did not go down the ladder"
         );
 
-        app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
         assert_eq!(
             app.encoding().unwrap().bitrate(),
             was,
-            "and right came back"
+            "and down came back"
         );
 
         // The ends hold.
         for _ in 0..20 {
-            app.key_in_encode(KeyCode::Left, KeyModifiers::NONE);
+            app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
         }
         assert_eq!(
             app.encoding().unwrap().bitrate(),
@@ -1101,9 +1676,11 @@ mod tests {
             "the bottom rung is 32k a channel"
         );
 
-        // Up and down belong to the codec list and never touch the rate.
+        // Left returns to Codec without altering the chosen bitrate or codec.
         let held = app.encoding().expect("the box").bitrate();
         let on = app.encoding().expect("the box").at();
+        app.key_in_encode(KeyCode::Left, KeyModifiers::NONE);
+        assert_eq!(app.encoding().expect("the box").panel(), EncodePanel::Codec);
         app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
         let setup = app.encoding().expect("the box");
         assert_ne!(setup.at(), on, "down moves through the codecs");
@@ -1112,21 +1689,20 @@ mod tests {
 
     #[test]
     fn choosing_a_codec_and_then_its_rate_keeps_the_codec() {
-        // The whole job of this box, and the thing it could not do.
         use crossterm::event::{KeyCode, KeyModifiers};
 
         let mut app = at_audio(ffmpeg());
         app.open_encode(five_one());
 
-        // libopus leads the shortlist, and it is lossy, so it has a rate.
         let wanted = app
             .encoding()
             .and_then(|setup| setup.choices().get(setup.at()).and_then(|c| c.name.clone()))
             .expect("a named encoder");
         assert_eq!(wanted, "libopus", "the fixture's first encoder");
 
-        // And down a rung, with no journey in between: left and right set the rate of whatever the list is on.
-        app.key_in_encode(KeyCode::Left, KeyModifiers::NONE);
+        // Tab to Bitrate, step down a rung, and start with Enter.
+        app.key_in_encode(KeyCode::Tab, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
 
         let request = app.key_in_encode(KeyCode::Enter, KeyModifiers::NONE);
         let Some(Request::Encode { codec, bitrate, .. }) = request else {
@@ -1327,15 +1903,28 @@ mod tests {
             "enter starts the job from the codec: {from_the_codec:?}"
         );
 
-        // And from the rate, with the same key meaning the same thing.
+        // And from the rate and channels panels, with the same key meaning the same thing.
         let mut app = at_audio(ffmpeg());
         app.open_encode(five_one());
-        app.key_in_encode(KeyCode::Left, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
 
         let from_the_rate = app.key_in_encode(KeyCode::Enter, KeyModifiers::NONE);
         assert!(
             matches!(from_the_rate, Some(Request::Encode { .. })),
             "and after setting a rate: {from_the_rate:?}"
+        );
+
+        let mut app = at_audio(ffmpeg());
+        app.open_encode(five_one());
+        app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(app.encoding().unwrap().panel(), EncodePanel::Channels);
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
+        let from_the_channels = app.key_in_encode(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(
+            matches!(from_the_channels, Some(Request::Encode { channels: Some(2), .. })),
+            "enter starts the job from Channels: {from_the_channels:?}"
         );
     }
 
@@ -1533,6 +2122,11 @@ mod tests {
             }],
             all: false,
             at: 0,
+            panel: EncodePanel::Codec,
+            source_codec: None,
+            source_quality: crate::model::AudioQuality::Lossy,
+            bitrate_touched: false,
+            downmix: None,
             bitrates: low.ladder(),
             bitrate_at: low.default_rung(),
             source: low,
@@ -1607,12 +2201,397 @@ mod tests {
         mkv_app.learn_encoders(incompatible);
         assert_eq!(mkv_app.effect_of(Action::Encode), Effect::Local);
         assert_eq!(mkv_app.act(Action::Encode), None);
+            assert!(
+                mkv_app
+                    .message()
+                    .is_some_and(|msg| msg.contains("protocol 1")),
+                "expected refusal naming incompatible protocol on Matroska: {:?}",
+                mkv_app.message()
+            );
+        }
+
+    #[test]
+    fn downmix_cycles_channels_rescales_ladder_and_clears_on_passthrough() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        // 7.1 source offers keep -> 5.1 -> stereo -> mono.
+        // `libopus` caps bitrate at 510 kbps, so 8 ch default lands on 384k ([256, 384]),
+        // 5.1 lands on 384k, stereo lands on 128k, mono lands on 64k.
+        let mut app = at_audio(ffmpeg());
+        app.open_encode(Source {
+            channels: Some(8),
+            bitrate_bps: Some(1_500_000),
+        });
+        let setup = app.encoding().expect("box");
+        assert_eq!(
+            setup.channel_options(),
+            vec![None, Some(6), Some(2), Some(1)]
+        );
+        assert_eq!(setup.selected_channels(), None);
+        assert_eq!(setup.bitrate(), 384);
+
+        // Tab through Codec -> Bitrate -> Channels, and BackTab wraps cleanly.
+        app.key_in_encode(KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(app.encoding().expect("box").panel(), EncodePanel::Bitrate);
+        app.key_in_encode(KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(app.encoding().expect("box").panel(), EncodePanel::Channels);
+        app.key_in_encode(KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(app.encoding().expect("box").panel(), EncodePanel::Codec);
+        app.key_in_encode(KeyCode::BackTab, KeyModifiers::SHIFT);
+        assert_eq!(app.encoding().expect("box").panel(), EncodePanel::Channels);
+        app.key_in_encode(KeyCode::BackTab, KeyModifiers::NONE);
+        assert_eq!(app.encoding().expect("box").panel(), EncodePanel::Bitrate);
+        app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(app.encoding().expect("box").panel(), EncodePanel::Channels);
+
+        // Move down through 5.1 -> stereo -> mono inside Channels.
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
+        let setup = app.encoding().expect("box");
+        assert_eq!(setup.selected_channels(), Some(6));
+        assert_eq!(setup.rungs(), &[192, 288, 384, 480]);
+        assert_eq!(setup.bitrate(), 384);
+
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
+        let setup = app.encoding().expect("box");
+        assert_eq!(setup.selected_channels(), Some(2));
+        assert_eq!(setup.rungs(), &[64, 96, 128, 160, 192, 256]);
+        assert_eq!(setup.bitrate(), 128);
+
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
+        let setup = app.encoding().expect("box");
+        assert_eq!(setup.selected_channels(), Some(1));
+        assert_eq!(setup.rungs(), &[32, 48, 64, 80, 96, 128]);
+        assert_eq!(setup.bitrate(), 64);
+
+        assert_eq!(
+            app.commit_encode(),
+            Some(Request::Encode {
+                track: "t2".to_owned(),
+                codec: Some("libopus".to_owned()),
+                bitrate: Some("64k".to_owned()),
+                channels: Some(1),
+            })
+        );
+
+        // Uncapped codec (`aac`) steps 512k -> 384k -> 128k -> 64k cleanly across 8 -> 6 -> 2 -> 1 ch.
+        app.open_encode(Source {
+            channels: Some(8),
+            bitrate_bps: Some(1_500_000),
+        });
+        app.step_encode(true);
+        app.step_encode(true);
+        assert_eq!(
+            app.encoding().expect("box").choices()[app.encoding().expect("box").at()]
+                .name
+                .as_deref(),
+            Some("aac")
+        );
+        assert_eq!(app.encoding().expect("box").bitrate(), 512, "8 ch * 64k uncapped");
+        app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(app.encoding().expect("box").bitrate(), 384, "6 ch * 64k uncapped");
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(app.encoding().expect("box").bitrate(), 128, "2 ch * 64k uncapped");
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(app.encoding().expect("box").bitrate(), 64, "1 ch * 64k uncapped");
+
+        // Lossless FLAC skips Bitrate (`Right` goes Codec <-> Channels).
+        app.open_encode(five_one());
+        app.step_encode(true);
+        assert_eq!(
+            app.encoding().expect("box").enabled_panels(),
+            vec![EncodePanel::Codec, EncodePanel::Channels]
+        );
+        app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(app.encoding().expect("box").panel(), EncodePanel::Channels);
+        app.key_in_encode(KeyCode::Left, KeyModifiers::NONE);
+        assert_eq!(app.encoding().expect("box").panel(), EncodePanel::Codec);
+
+        // On `libmp3lame` (max 2 ch), 7.1 omits 5.1 and leaves [keep, stereo, mono].
+        let mut mp3_app = at_audio(Encoders::Ready(vec![Encoder {
+            name: Some("libmp3lame".into()),
+            description: "MP3".into(),
+            common: true,
+            lossless: false,
+        }]));
+        mp3_app.open_encode(Source {
+            channels: Some(8),
+            bitrate_bps: Some(1_500_000),
+        });
+        assert_eq!(
+            mp3_app.encoding().expect("box").active_channel_options(),
+            vec![None, Some(2), Some(1)]
+        );
+        mp3_app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        mp3_app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        mp3_app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(mp3_app.encoding().expect("box").selected_channels(), Some(2));
+        mp3_app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(mp3_app.encoding().expect("box").selected_channels(), Some(1));
+        mp3_app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
+        mp3_app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(mp3_app.encoding().expect("box").selected_channels(), None);
+
+        // Pass-through disables both Bitrate & Channels and clears channels on commit.
+        let mut pass_app = at_audio(Encoders::Ready(vec![
+            Encoder {
+                name: None,
+                description: "keep original stream".into(),
+                common: true,
+                lossless: false,
+            },
+            Encoder {
+                name: Some("libopus".into()),
+                description: "Opus".into(),
+                common: true,
+                lossless: false,
+            },
+        ]));
+        pass_app.open_encode(Source {
+            channels: Some(6),
+            bitrate_bps: Some(448_000),
+        });
+        assert!(pass_app.click_encode(EncodePanel::Codec, 1));
+        assert!(pass_app.click_encode(EncodePanel::Channels, 1));
+        assert_eq!(pass_app.encoding().expect("box").panel(), EncodePanel::Channels);
+        assert_eq!(pass_app.encoding().expect("box").selected_channels(), Some(2));
+        assert!(pass_app.wheel_encode(EncodePanel::Bitrate, false));
+        assert_eq!(pass_app.encoding().expect("box").panel(), EncodePanel::Channels);
+        pass_app.step_encode(false);
+        assert_eq!(pass_app.encoding().expect("box").panel(), EncodePanel::Codec);
+        assert_eq!(pass_app.encoding().expect("box").selected_channels(), None);
+        assert_eq!(
+            pass_app.commit_encode(),
+            Some(Request::Encode {
+                track: "t2".to_owned(),
+                codec: None,
+                bitrate: None,
+                channels: None,
+            })
+        );
+
+        // Stereo source allows downmix to mono; 1 ch mono source disables Channels.
+        let mut stereo = at_audio(ffmpeg());
+        stereo.open_encode(Source {
+            channels: Some(2),
+            bitrate_bps: Some(320_000),
+        });
+        assert_eq!(
+            stereo.encoding().expect("box").active_channel_options(),
+            vec![None, Some(1)]
+        );
+        let mut mono = at_audio(ffmpeg());
+        mono.open_encode(Source {
+            channels: Some(1),
+            bitrate_bps: Some(128_000),
+        });
+        assert!(!mono.encoding().expect("box").has_downmix());
+        assert_eq!(
+            mono.encoding().expect("box").enabled_panels(),
+            vec![EncodePanel::Codec, EncodePanel::Bitrate]
+        );
+    }
+
+    #[test]
+    fn lossy_source_warns_only_for_lossless_targets() {
+        let state_for = |codec: &str, codec_id: &str, channels: u16| -> crate::model::State {
+            serde_json::from_value(serde_json::json!({
+                "files": [{ "id": "f0", "fileName": "/tmp/film.mkv", "container": "Matroska" }],
+                "tracks": [{
+                    "id": "t0",
+                    "type": "audio",
+                    "file": "f0",
+                    "trackId": 1,
+                    "codec": codec,
+                    "copy": true,
+                    "properties": { "codec_id": codec_id, "audio_channels": channels }
+                }]
+            }))
+            .expect("state")
+        };
+
+        // Lossy 5.1 AC-3 (448k): lossy targets (libopus) do NOT warn; lossless (flac) warns.
+        let mut lossy_app = App::new(state_for("AC-3", "A_AC3", 6));
+        lossy_app.learn_encoders(ffmpeg());
+        lossy_app.open_encode(five_one());
+        let s = lossy_app.encoding().expect("box");
+        assert!(s.has_any_warning());
+        assert_eq!(
+            s.summary(),
+            "AC-3 \u{b7} 448k (75k/ch) \u{b7} 6 ch  \u{2192}  libopus \u{b7} 384k (64k/ch) \u{b7} 6 ch"
+        );
+        assert_eq!(s.rungs(), &[192, 288, 384, 448]);
+        assert_eq!(
+            s.bitrate_footnote_lines(),
+            vec!["capped at".to_owned(), "source 448k".to_owned()]
+        );
+        assert_eq!(s.warning(), None);
+
+        // Switching to FLAC warns about inflating size.
+        lossy_app.step_encode(true);
+        let flac_s = lossy_app.encoding().expect("box");
+        assert_eq!(
+            flac_s.summary(),
+            "AC-3 \u{b7} 448k (75k/ch) \u{b7} 6 ch  \u{2192}  flac \u{b7} lossless \u{b7} 6 ch"
+        );
         assert!(
-            mkv_app
-                .message()
-                .is_some_and(|msg| msg.contains("protocol 1")),
-            "expected refusal naming incompatible protocol on Matroska: {:?}",
-            mkv_app.message()
+            flac_s
+                .warning()
+                .as_deref()
+                .is_some_and(|w| w.contains("inflates size")),
+            "{:?}",
+            flac_s.warning()
+        );
+
+        // Lossless DTS-HD Master Audio (A_DTS!) has NO warning at all.
+        let mut ma_app = App::new(state_for("DTS-HD Master Audio", "A_DTS", 6));
+        ma_app.learn_encoders(ffmpeg());
+        ma_app.open_encode(five_one());
+        let ma = ma_app.encoding().expect("box");
+        assert!(!ma.has_any_warning());
+        assert_eq!(ma.warning(), None);
+    }
+
+    #[test]
+    fn current_codec_and_bitrate_are_highlighted_preselected_and_never_jump() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "files": [{ "id": "f0", "fileName": "/tmp/film.mkv", "container": "Matroska" }],
+            "tracks": [{
+                "id": "t0",
+                "type": "audio",
+                "file": "f0",
+                "trackId": 1,
+                "codec": "AC-3",
+                "copy": true,
+                "properties": { "codec_id": "A_AC3", "audio_channels": 6 }
+            }]
+        }))
+        .expect("state");
+
+        let encoders = Encoders::Ready(vec![
+            Encoder {
+                name: Some("libopus".into()),
+                description: "Opus".into(),
+                common: true,
+                lossless: false,
+            },
+            Encoder {
+                name: Some("ac3".into()),
+                description: "ATSC A/52A (AC-3)".into(),
+                common: true,
+                lossless: false,
+            },
+        ]);
+
+        let mut app = App::new(state);
+        app.learn_encoders(encoders);
+        app.open_encode(Source {
+            channels: Some(6),
+            bitrate_bps: Some(448_000),
+        });
+
+        // Opening directly preselects matching codec `ac3` (at == 1) and its 448k bitrate;
+        // downmixing to stereo uses standard rungs capped by total source bitrate without injecting 448k.
+        let ac3 = app.encoding().expect("box");
+        assert!(!ac3.is_current_codec(Some("libopus")));
+        assert!(ac3.is_current_codec(Some("ac3")));
+        assert_eq!(ac3.at(), 1);
+        assert_eq!(ac3.bitrate(), 448);
+        assert_eq!(ac3.rungs(), &[192, 288, 384, 448]);
+
+        app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
+        let ac3_stereo = app.encoding().expect("box");
+        assert_eq!(ac3_stereo.selected_channels(), Some(2));
+        assert_eq!(ac3_stereo.rungs(), &[64, 96, 128, 160, 192, 256]);
+        assert_eq!(ac3_stereo.bitrate(), 128);
+        assert!(ac3_stereo.bitrate_footnote_lines().is_empty());
+
+        // Moving to libopus mono respects 256k/ch hard limit (drops 448k, defaults 64k).
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Left, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Left, KeyModifiers::NONE);
+        app.step_encode(false);
+        let opus_mono = app.encoding().expect("box");
+        assert_eq!(opus_mono.at(), 0);
+        assert_eq!(opus_mono.selected_channels(), Some(1));
+        assert!(!opus_mono.rungs().contains(&448));
+        assert_eq!(opus_mono.bitrate(), 64);
+
+        // Manually choosing 192k on 5.1 preserves 192k on stereo downmix; choosing 288k snaps to nearest (256k).
+        app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(app.encoding().expect("box").selected_channels(), None);
+        app.key_in_encode(KeyCode::Left, KeyModifiers::NONE);
+        // Set 192k (bottom rung) manually.
+        for _ in 0..6 {
+            app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
+        }
+        assert_eq!(app.encoding().expect("box").bitrate(), 192);
+        app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(
+            app.encoding().expect("box").bitrate(),
+            192,
+            "downmixing to stereo must keep chosen 192k"
+        );
+
+        // Select 288k on 5.1 -> stereo must snap to nearest rung (256k), not jump to 128k.
+        app.key_in_encode(KeyCode::Up, KeyModifiers::NONE); // back to keep (6 ch)
+        app.key_in_encode(KeyCode::Left, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE); // 288k
+        assert_eq!(app.encoding().expect("box").bitrate(), 288);
+        app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE); // stereo
+        assert_eq!(app.encoding().expect("box").bitrate(), 256);
+
+        // Stereo 96k -> mono still caps at total source (96k), while stereo 192k -> mono caps at 128k uncapped.
+        app.open_encode(Source {
+            channels: Some(2),
+            bitrate_bps: Some(96_000),
+        });
+        app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE); // mono
+        let mono_96 = app.encoding().expect("box");
+        assert_eq!(mono_96.selected_channels(), Some(1));
+        assert_eq!(mono_96.rungs(), &[32, 48, 64, 80, 96]);
+        assert_eq!(
+            mono_96.bitrate_footnote_lines(),
+            vec!["capped at".to_owned(), "source 96k".to_owned()]
+        );
+
+        app.open_encode(Source {
+            channels: Some(2),
+            bitrate_bps: Some(192_000),
+        });
+        app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE); // mono
+        let mono_192 = app.encoding().expect("box");
+        assert_eq!(mono_192.selected_channels(), Some(1));
+        assert_eq!(mono_192.rungs(), &[32, 48, 64, 80, 96, 128]);
+        assert!(mono_192.bitrate_footnote_lines().is_empty());
+        assert!(mono_192.summary().contains("64k \u{b7} mono"), "{}", mono_192.summary());
+        assert!(!mono_192.summary().contains("1 ch"), "{}", mono_192.summary());
+        assert!(!mono_192.summary().contains("(64k/ch)"), "{}", mono_192.summary());
+
+        // Mono source shows `keep (mono)` and omits `(Nk/ch)` on the source side.
+        app.open_encode(Source {
+            channels: Some(1),
+            bitrate_bps: Some(96_000),
+        });
+        let src_mono = app.encoding().expect("box");
+        assert_eq!(src_mono.channel_option_label(None), "keep (mono)");
+        assert_eq!(
+            src_mono.source_summary(),
+            "AC-3 \u{b7} 96k \u{b7} mono"
         );
     }
 }

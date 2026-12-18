@@ -416,14 +416,14 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
     let setup = harness.app.encoding().expect("the box is still open");
     assert!(setup.takes_bitrate(), "this encoder should offer a rate");
 
-    // The ladder is walked sideways, through the real key path -- which is the
-    // half of this that a unit test on `Encode` cannot reach.
+    // Enter the Bitrate panel via Right, step Up to a lower rung, then Enter to encode.
     let was = harness.app.encoding().expect("the box").bitrate();
-    harness.key(KeyCode::Left);
+    harness.key(KeyCode::Right);
+    harness.key(KeyCode::Up);
     let stepped = harness.app.encoding().expect("the box").bitrate();
     assert!(
         stepped < was,
-        "left did not move along the ladder: {was}k then {stepped}k"
+        "up in Bitrate did not move down the ladder: {was}k then {stepped}k"
     );
 
     // The codec asked for is still the codec chosen. Reaching the rate used to
@@ -1552,4 +1552,132 @@ fn two_tone_differential_reencode_move_edit_and_reopen() {
         80_000,
         "reopened mux 440 Hz",
     );
+}
+
+#[test]
+fn reencode_downmix_51_to_stereo_and_71_to_51_through_tui() {
+    let scratch = scratch();
+    let src_71 = scratch.path().join("source71.mka");
+    if !run_ffmpeg(
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=7.1",
+            "-t",
+            "1",
+            "-c:a",
+            "flac",
+        ],
+        &src_71,
+        "ffmpeg could not create 7.1 FLAC fixture",
+    ) {
+        return;
+    }
+
+    let drive_downmix = |harness: &mut Harness, codec_name: &str, expected_ch: u64, dest: &Path| {
+        let track_id = harness
+            .app
+            .state
+            .tracks
+            .iter()
+            .find(|t| t.kind == "audio")
+            .expect("audio track")
+            .id
+            .clone();
+
+        harness.act(Action::Encode);
+        assert!(harness.app.encoding().is_some(), "encode dialog did not open");
+
+        if !harness
+            .app
+            .encoding()
+            .expect("dialog")
+            .choices()
+            .iter()
+            .any(|c| c.name.as_deref() == Some(codec_name))
+        {
+            harness.key(KeyCode::Char('a'));
+        }
+        let target = harness
+            .app
+            .encoding()
+            .expect("dialog")
+            .choices()
+            .iter()
+            .position(|c| c.name.as_deref() == Some(codec_name))
+            .unwrap_or_else(|| panic!("{codec_name} encoder not available"));
+        while harness.app.encoding().is_some_and(|s| s.at() < target) {
+            harness.key(KeyCode::Down);
+        }
+        while harness.app.encoding().is_some_and(|s| s.at() > target) {
+            harness.key(KeyCode::Up);
+        }
+
+        // Navigate to the Channels panel (first `Down` picks 5.1 on 7.1, stereo on 5.1, mono on stereo).
+        harness.key(KeyCode::Right);
+        if harness
+            .app
+            .encoding()
+            .expect("dialog")
+            .panel()
+            != mkvtui::app::EncodePanel::Channels
+        {
+            harness.key(KeyCode::Right);
+        }
+        assert_eq!(
+            harness.app.encoding().expect("dialog").panel(),
+            mkvtui::app::EncodePanel::Channels
+        );
+        harness.key(KeyCode::Down);
+        assert_eq!(
+            harness
+                .app
+                .encoding()
+                .expect("dialog")
+                .selected_channels(),
+            Some(expected_ch as u16)
+        );
+
+        harness.key(KeyCode::Enter);
+        harness.settle();
+        assert!(
+            harness
+                .app
+                .state
+                .tracks
+                .iter()
+                .any(|t| harness.app.made_from(&t.id) == Some(track_id.as_str())),
+            "replacement track was not installed: {:?}",
+            harness.app.message()
+        );
+
+        let mux_json = harness.mux_and_reidentify(Some(dest));
+        assert_eq!(
+            mux_json["tracks"][0]["properties"]["audio_channels"].as_u64(),
+            Some(expected_ch),
+            "muxed audio_channels mismatch: {mux_json}"
+        );
+    };
+
+    // 7.1 -> 5.1 through TUI using FLAC.
+    let Some(mut h1) = Harness::start_with_source(scratch.path(), &src_71) else {
+        return;
+    };
+    let out_51 = scratch.path().join("muxed_51.mkv");
+    drive_downmix(&mut h1, "flac", 6, &out_51);
+
+    // 5.1 -> stereo through TUI using libopus.
+    let Some(mut h2) = Harness::start_with_source(scratch.path(), &out_51) else {
+        return;
+    };
+    let out_20 = scratch.path().join("muxed_20.mkv");
+    drive_downmix(&mut h2, "libopus", 2, &out_20);
+
+    // stereo -> mono through TUI using libopus.
+    let Some(mut h3) = Harness::start_with_source(scratch.path(), &out_20) else {
+        return;
+    };
+    let out_10 = scratch.path().join("muxed_10.mkv");
+    drive_downmix(&mut h3, "libopus", 1, &out_10);
 }

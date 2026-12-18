@@ -17,7 +17,7 @@ for the design and its limits.
 protocol revision. If `mkvtui` encounters a missing or incompatible
 `mtx-encode`, it disables re-encoding with an explanation while project
 editing and muxing remain available. Baseline capabilities are `encode`,
-`passthrough`, and `notifications`.
+`passthrough`, `notifications`, and `downmix`.
 
 ## Discovery
 
@@ -35,9 +35,15 @@ encoders, and places common encoders first. An unavailable `ffmpeg` is a valid
 
 | method | answers |
 |---|---|
-| `encode.run {source, selector, output, codec?, bitrate?, durationMs?}` | `{started, arguments}` |
+| `encode.run {source, selector, output, codec?, bitrate?, channels?, durationMs?}` | `{started, arguments}` |
 | `encode.abort` | `{stopping}` |
 | `encode.state` | `{encoding}` |
+
+Optional `channels` requests an explicit downmix (`1` for mono, `2` for stereo, `6` for 5.1)
+using FFmpeg `aresample=ochl=<layout>:rematrix_maxval=1.0`; omitting `channels`
+preserves the source channel layout. `encode.run` refuses `channels` with stream
+copy (`codec` omitted), unsupported channel targets, and same-channel or upmix
+requests (`target >= source`).
 
 Both `encode.source` and `encode.run` require a single tagged `selector`
 object (`kind` tag, unknown fields rejected):

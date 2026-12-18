@@ -2499,6 +2499,7 @@ while True:
                 track: "t0".to_owned(),
                 codec: Some("libopus".to_owned()),
                 bitrate: Some("128k".to_owned()),
+                channels: None,
             },
             &mut reordering,
         );

@@ -178,6 +178,7 @@ pub fn apply(
             track,
             codec,
             bitrate,
+            channels,
         } => {
             if application.pending_encode().is_some() {
                 note = Some(app::Notice::Info("an encode is already running".to_owned()));
@@ -207,6 +208,7 @@ pub fn apply(
                                     output: job.output,
                                     codec,
                                     bitrate,
+                                    channels,
                                     duration_ms: None,
                                 })
                                 .map(|_| {

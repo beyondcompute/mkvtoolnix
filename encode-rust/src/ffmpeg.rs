@@ -308,6 +308,9 @@ pub struct Job {
     /// which proves the whole path without an encoder being involved at all.
     pub codec: Option<String>,
     pub bitrate: Option<String>,
+    /// Explicit downmix target (`1` for mono, `2` for stereo, `6` for 5.1).
+    /// `None` preserves the source channel layout.
+    pub target_channels: Option<u16>,
     /// Milliseconds, when the caller knows. Progress is a fraction of it, and
     /// without it there is no fraction to report -- which is a thing to say
     /// rather than a thing to guess.
@@ -463,6 +466,26 @@ fn plan_lossy_layout(
     Ok(None)
 }
 
+fn downmix_target_layout(target: u16, declared_layouts: &[String]) -> Result<&str, String> {
+    match target {
+        1 => Ok("mono"),
+        2 => Ok("stereo"),
+        6 => {
+            if !declared_layouts.is_empty() && !declared_layouts.iter().any(|l| l == "5.1") {
+                Ok(declared_layouts
+                    .iter()
+                    .find(|l| l.as_str() == "5.1(side)")
+                    .map_or("5.1", String::as_str))
+            } else {
+                Ok("5.1")
+            }
+        }
+        other => Err(format!(
+            "unsupported target channel count {other}; supported downmix targets are 1 (mono), 2 (stereo), and 6 (5.1)"
+        )),
+    }
+}
+
 /// Plans the `channel_layouts` parameter for `-af aformat`, or refuses an
 /// incompatible lossless conversion instead of silently remixing channels.
 pub fn plan_audio_layout(
@@ -568,7 +591,12 @@ impl Job {
         ]);
 
         match &self.codec {
-            None => arguments.extend(["-c".into(), "copy".into()]),
+            None => {
+                if self.target_channels.is_some() {
+                    return Err("channels cannot be set with stream copy (no codec)".to_owned());
+                }
+                arguments.extend(["-c".into(), "copy".into()]);
+            }
             Some(codec) => {
                 // Before the codec, because it is an input filter.
                 //
@@ -581,22 +609,44 @@ impl Job {
                 // layouts (2.1, 3.1, 4.1, 6.0, 6.1, 7.0) are not remixed.
                 const AAC_AT_RATES: &str =
                     "48000|44100|32000|24000|22050|16000|12000|11025|8000";
+                let downmix_layout = match self.target_channels {
+                    None => None,
+                    Some(target) => {
+                        if let Some(src) = self.source_channels
+                            && src <= target
+                        {
+                            return Err(format!(
+                                "cannot downmix {src}-channel audio to {target} channels"
+                            ));
+                        }
+                        Some(downmix_target_layout(target, &self.layouts)?)
+                    }
+                };
+                let effective_channels = self.target_channels.or(self.source_channels);
+                let effective_layout = downmix_layout.or(self.source_layout.as_deref());
                 let layout_filter = plan_audio_layout(
                     codec,
                     self.lossless,
                     &self.layouts,
-                    self.source_channels,
-                    self.source_layout.as_deref(),
+                    effective_channels,
+                    effective_layout,
                 )?;
-                let mut parts: Vec<String> = Vec::new();
+                let mut filter_chain: Vec<String> = Vec::new();
+                if let Some(ochl) = downmix_layout {
+                    filter_chain.push(format!("aresample=ochl={ochl}:rematrix_maxval=1.0"));
+                }
+                let mut aformat_parts: Vec<String> = Vec::new();
                 if let Some(layouts) = layout_filter {
-                    parts.push(format!("channel_layouts={layouts}"));
+                    aformat_parts.push(format!("channel_layouts={layouts}"));
                 }
                 if codec == "aac_at" {
-                    parts.push(format!("sample_rates={AAC_AT_RATES}"));
+                    aformat_parts.push(format!("sample_rates={AAC_AT_RATES}"));
                 }
-                if !parts.is_empty() {
-                    arguments.extend(["-af".into(), format!("aformat={}", parts.join(":")).into()]);
+                if !aformat_parts.is_empty() {
+                    filter_chain.push(format!("aformat={}", aformat_parts.join(":")));
+                }
+                if !filter_chain.is_empty() {
+                    arguments.extend(["-af".into(), filter_chain.join(",").into()]);
                 }
                 arguments.extend(["-c:a".into(), codec.into()]);
 
@@ -1571,9 +1621,82 @@ Input #0, matroska,webm, from 'a.mkv':
             output: "/media/incoming/Film.track1.mka".into(),
             codec: codec.map(str::to_owned),
             bitrate: None,
+            target_channels: None,
             duration_ms: None,
             output_ts_offset_us: None,
         }
+    }
+
+    #[test]
+    fn explicit_downmix_builds_aresample_and_allows_alac_and_aac_at_71_sources() {
+        let mut opus_stereo = job(Some("libopus"));
+        opus_stereo.source_channels = Some(6);
+        opus_stereo.source_layout = Some("5.1(side)".into());
+        opus_stereo.target_channels = Some(2);
+        let args = opus_stereo.validated_arguments().expect("libopus 5.1->stereo");
+        assert_eq!(
+            value_of(&args, "-af").and_then(|s| s.to_str()),
+            Some("aresample=ochl=stereo:rematrix_maxval=1.0")
+        );
+
+        let mut aac_at_stereo = job(Some("aac_at"));
+        aac_at_stereo.source_channels = Some(8);
+        aac_at_stereo.source_layout = Some("7.1".into());
+        aac_at_stereo.target_channels = Some(2);
+        let args = aac_at_stereo.validated_arguments().expect("aac_at 7.1->stereo");
+        let af = value_of(&args, "-af").and_then(|s| s.to_str()).expect("-af");
+        assert!(
+            af.starts_with("aresample=ochl=stereo:rematrix_maxval=1.0,aformat=sample_rates="),
+            "unexpected -af for aac_at downmix: {af}"
+        );
+
+        let mut alac_51 = job(Some("alac_at"));
+        alac_51.source_channels = Some(8);
+        alac_51.source_layout = Some("7.1".into());
+        alac_51.target_channels = Some(6);
+        let args = alac_51.validated_arguments().expect("alac_at 7.1->5.1");
+        assert_eq!(
+            value_of(&args, "-af").and_then(|s| s.to_str()),
+            Some("aresample=ochl=5.1:rematrix_maxval=1.0")
+        );
+
+        let mut opus_mono = job(Some("libopus"));
+        opus_mono.source_channels = Some(2);
+        opus_mono.source_layout = Some("stereo".into());
+        opus_mono.target_channels = Some(1);
+        let args = opus_mono.validated_arguments().expect("libopus stereo->mono");
+        assert_eq!(
+            value_of(&args, "-af").and_then(|s| s.to_str()),
+            Some("aresample=ochl=mono:rematrix_maxval=1.0")
+        );
+    }
+
+    #[test]
+    fn invalid_or_non_downmix_channels_are_refused() {
+        let mut same_mono = job(Some("libopus"));
+        same_mono.source_channels = Some(1);
+        same_mono.target_channels = Some(1);
+        assert!(same_mono.validated_arguments().is_err());
+
+        let mut same = job(Some("libopus"));
+        same.source_channels = Some(2);
+        same.target_channels = Some(2);
+        assert!(same.validated_arguments().is_err());
+
+        let mut upmix = job(Some("libopus"));
+        upmix.source_channels = Some(2);
+        upmix.target_channels = Some(6);
+        assert!(upmix.validated_arguments().is_err());
+
+        let mut bad_count = job(Some("libopus"));
+        bad_count.source_channels = Some(8);
+        bad_count.target_channels = Some(4);
+        assert!(bad_count.validated_arguments().is_err());
+
+        let mut copy = job(None);
+        copy.source_channels = Some(6);
+        copy.target_channels = Some(2);
+        assert!(copy.validated_arguments().is_err());
     }
 
     /// The pair either side of a flag, so an assertion says "this value, for
@@ -2629,6 +2752,7 @@ mod proptests {
                 output: PathBuf::from("/tmp/out.mka"),
                 codec: codec.map(str::to_owned),
                 bitrate: bitrate.map(str::to_owned),
+                target_channels: None,
                 duration_ms: Some(10_000),
                 output_ts_offset_us: None,
             };

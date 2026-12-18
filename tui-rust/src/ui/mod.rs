@@ -246,6 +246,7 @@ pub struct Drawn {
     pub help: Option<help::Page>,
     pub confirm: Option<confirm::Rendered>,
     pub path_box: Option<path_box::Rendered>,
+    pub encode: Option<encode::Rendered>,
     pub cover_art: Option<Rect>,
     pub language_popup: Option<tracks::LanguagePopup>,
 }
@@ -296,7 +297,7 @@ pub fn render(frame: &mut Frame, view: &View) -> Drawn {
     // Render modal overlays last so they sit above pane borders, while reserving
     // the status bar on normal terminals so active progress and alerts stay visible.
     let modal_area = modal_area(frame.area());
-    encode::render(frame, modal_area, view);
+    drawn.encode = encode::render(frame, modal_area, view);
     drawn.path_box = open::render(frame, modal_area, view)
         .or_else(|| save::render(frame, modal_area, view));
     drawn.confirm = confirm::render(frame, modal_area, view);
@@ -340,6 +341,7 @@ pub fn render(frame: &mut Frame, view: &View) -> Drawn {
             help: drawn.help,
             confirm: drawn.confirm,
             path_box: drawn.path_box,
+            encode: drawn.encode,
             cover_art: drawn.cover_art,
             ..Drawn::default()
         },

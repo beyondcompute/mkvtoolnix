@@ -215,7 +215,22 @@ Lossless encoders (`alac`, `alac_at`, `flac`, etc.) keep a direct
 layout-preserving path without remixing and refuse incompatible layouts (such as
 standard `7.1` on `alac` or `alac_at`, where FFmpeg otherwise folds surround
 pairs into `7.1(wide)`/`6.1(back)` or zeroes channels); `aac_at` also refuses
-standard `7.1` for the same reason.
+standard `7.1` for the same reason. Explicit channel downmixing via `channels`
+(`1` for mono, `2` for stereo, `6` for 5.1) in `encode.run` opts into
+`aresample=ochl=<layout>:rematrix_maxval=1.0` to prevent clipping while
+unblocking `7.1 -> 5.1` and `7.1 -> stereo` on `alac`, `alac_at`, `aac_at`,
+`flac`, and `libopus`; `channels` omitted keeps silent remixing refused, and
+same-channel/upmix targets are rejected upfront.
+
+In `mkvtui`, re-encode (`r`) stays available on lossy sources, preselecting
+the matching codec and exact source bitrate when keeping source channels, while
+downmixing keeps the standard `32..128 k/ch` ladder capped at the total source
+bitrate and each encoder's total and per-channel limits (such as `libopus`
+`510k` total / `256k/ch`), and preserves a manually chosen bitrate across
+channel or codec changes. A `from -> to` summary row with a dedicated alert line
+below warns on `lossy -> lossless` size-inflation mistakes while omitting noise
+for intentional `lossy -> lossy` transcodes, and lossless checks (such as
+DTS-HD Master Audio) precede `A_DTS` so lossless tracks do not false-warn.
 
 Re-encoding passes `-xerror` to `ffmpeg` (omitted for stream copy) so damaged
 or zeroed packet payloads fail the encode and discard staged output instead of

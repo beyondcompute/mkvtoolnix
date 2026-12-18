@@ -152,7 +152,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<Rendered> {
         Paragraph::new(lines).block(super::titled_block(
             view.layout,
             view.theme,
-            Line::from(Span::styled(" confirm ", view.theme.heading())),
+            Line::from(Span::styled("confirm", view.theme.heading())),
             true,
         )),
         rendered.area,

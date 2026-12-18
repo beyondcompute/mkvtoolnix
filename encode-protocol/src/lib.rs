@@ -107,6 +107,10 @@ pub struct Run {
     /// Absent for a lossless codec, where a bitrate means nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bitrate: Option<String>,
+    /// Target channel count for explicit downmixing (`1` for mono, `2` for stereo, `6` for 5.1).
+    /// Absent keeps the source channel layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels: Option<u16>,
     /// What the caller already knows, so the sidecar need not ask ffmpeg. Absent
     /// is the usual case.
     #[serde(
@@ -359,7 +363,12 @@ mod tests {
             "output": "b"
         }))
         .expect("the pass-through form");
-        assert!(run.codec.is_none() && run.bitrate.is_none() && run.duration_ms.is_none());
+        assert!(
+            run.codec.is_none()
+                && run.bitrate.is_none()
+                && run.channels.is_none()
+                && run.duration_ms.is_none()
+        );
         assert_eq!(
             serde_json::to_value(&run).unwrap(),
             serde_json::json!({
@@ -507,8 +516,13 @@ mod tests {
             output: "out.mka".into(),
             codec: Some("libopus".into()),
             bitrate: Some("128k".into()),
+            channels: Some(2),
             duration_ms: None,
         };
+        let wire = serde_json::to_string(&run_with_id).expect("serialize Run");
+        assert!(wire.contains(r#""channels":2"#), "unexpected wire: {wire}");
+        let back: Run = serde_json::from_str(&wire).expect("deserialize Run");
+        assert_eq!(back.channels, Some(2));
         let run_json = serde_json::to_value(&run_with_id).unwrap();
         assert_eq!(
             run_json["selector"],

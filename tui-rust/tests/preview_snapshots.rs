@@ -1549,36 +1549,30 @@ fn the_bitrate_ladder_holds_its_columns() {
     let mut seen: std::collections::BTreeSet<Vec<usize>> = Default::default();
 
     let mut preview = Preview::from_app(encoding_app_with(default_encoders())).layout(layout.clone());
-    for rung in 0..3 {
-        if rung > 0 {
-            let app = preview.app_mut();
-            for _ in 0..6 {
-                app.key_in_encode(KeyCode::Left, KeyModifiers::NONE);
-            }
-            for _ in 0..rung {
-                app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
-            }
-        } else {
-            let app = preview.app_mut();
-            for _ in 0..6 {
-                app.key_in_encode(KeyCode::Left, KeyModifiers::NONE);
-            }
+    // Enter Bitrate panel and walk across three vertical rungs without shifting columns.
+    preview
+        .app_mut()
+        .key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+    for step in 0..3 {
+        if step > 0 {
+            preview
+                .app_mut()
+                .key_in_encode(KeyCode::Up, KeyModifiers::NONE);
         }
 
         let text = preview.render(100, 24).text();
-        let line = text
-            .lines()
-            .find(|line| line.contains('\u{2039}'))
-            .expect("the ladder is on screen");
-
-        let cells: Vec<char> = line.chars().collect();
         let columns: Vec<usize> = ["192", "288", "384"]
             .iter()
             .map(|rung| {
+                let line = text
+                    .lines()
+                    .find(|line| line.contains(rung))
+                    .unwrap_or_else(|| panic!("{rung} is on the bitrate panel:\n{text}"));
+                let cells: Vec<char> = line.chars().collect();
                 let want: Vec<char> = rung.chars().collect();
                 (0..cells.len())
                     .find(|at| cells[*at..].starts_with(&want[..]))
-                    .unwrap_or_else(|| panic!("{rung} is on the ladder: {line}"))
+                    .unwrap_or_else(|| panic!("{rung} column not found in: {line}"))
             })
             .collect();
         seen.insert(columns);
@@ -1587,7 +1581,7 @@ fn the_bitrate_ladder_holds_its_columns() {
     assert_eq!(
         seen.len(),
         1,
-        "the rungs moved as the marker travelled along them: {seen:?}"
+        "the bitrate numbers shifted horizontally under selection: {seen:?}"
     );
 
     let footer = Preview::from_app(encoding_app_with(default_encoders()))
@@ -1595,9 +1589,10 @@ fn the_bitrate_ladder_holds_its_columns() {
         .render(100, 24)
         .text()
         .lines()
-        .find(|line| line.contains("arrows choose"))
+        .find(|line| line.contains("arrows move"))
         .expect("a keys row")
         .to_owned();
+    assert!(footer.contains("tab panel"), "panel hint missing: {footer}");
     assert!(
         !footer.contains("all codecs"),
         "the widening key is named with nothing behind it: {footer}"
@@ -1631,65 +1626,223 @@ fn the_re_encode_box_never_changes_size_under_the_cursor() {
     }
 }
 
+fn box_frame(text: &str) -> (usize, usize, usize, usize) {
+    let top = text
+        .lines()
+        .position(|line| line.contains("re-encode"))
+        .expect("the box top border is on screen");
+    let line = text.lines().nth(top).expect("top border line");
+    let cells: Vec<char> = line.chars().collect();
+    let title = line
+        .find("re-encode")
+        .map(|byte| line[..byte].chars().count())
+        .expect("a title");
+    let left = (0..title)
+        .rev()
+        .find(|at| cells[*at] == '┌')
+        .expect("a left corner");
+    let right = (left..cells.len())
+        .find(|at| cells[*at] == '┐')
+        .expect("a right corner");
+    let bottom = text
+        .lines()
+        .enumerate()
+        .skip(top + 1)
+        .find(|(_, row)| row.chars().nth(left) == Some('└'))
+        .map(|(idx, _)| idx)
+        .expect("the box bottom border is on screen");
+    (left, right - left + 1, top, bottom - top + 1)
+}
+
 fn check_the_box_holds_still(encoders: mkvtui::app::Encoders) {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     let layout = Layout::default();
-    let mut frames: std::collections::BTreeSet<(usize, usize)> = Default::default();
 
-    for all in [false, true] {
-        for step in 0..6 {
-            let mut app = encoding_app_with(encoders.clone());
-            if all {
-                app.widen_encode();
-            }
-            for _ in 0..step {
-                app.step_encode(true);
-            }
+    for width in [100u16, 80u16] {
+        let mut horizontal: std::collections::BTreeSet<(usize, usize)> = Default::default();
 
-            // Both fields, and several rungs of the rate in the second.
-            let mut preview = Preview::from_app(app).layout(layout.clone());
-            for tab in 0..4 {
-                if tab > 0 {
-                    preview
-                        .app_mut()
-                        .key_in_encode(KeyCode::Tab, KeyModifiers::NONE);
+        for all in [false, true] {
+            let mut per_all: std::collections::BTreeSet<(usize, usize, usize, usize)> =
+                Default::default();
+            for step in 0..5 {
+                let mut app = encoding_app_with(encoders.clone());
+                if all {
+                    app.widen_encode();
                 }
-                if tab > 1 {
-                    preview.app_mut().step_encode(true);
+                for _ in 0..step {
+                    app.step_encode(true);
                 }
 
-                let text = preview.render(100, 24).text();
-                let line = text
-                    .lines()
-                    .find(|line| line.contains("re-encode"))
-                    .expect("the box is on screen");
-
-                // Its own corners, not the pane's behind it: the title names
-                // where to start looking.
-                let cells: Vec<char> = line.chars().collect();
-                let title = line
-                    .find("re-encode")
-                    .map(|byte| line[..byte].chars().count())
-                    .expect("a title");
-                let left = (0..title)
-                    .rev()
-                    .find(|at| cells[*at] == '┌')
-                    .expect("a left corner");
-                let right = (left..cells.len())
-                    .find(|at| cells[*at] == '┐')
-                    .expect("a right corner");
-
-                frames.insert((left, right - left + 1));
+                let mut preview = Preview::from_app(app).layout(layout.clone());
+                for panel_step in 0..3 {
+                    if panel_step > 0 {
+                        preview
+                            .app_mut()
+                            .key_in_encode(KeyCode::Tab, KeyModifiers::NONE);
+                    }
+                    for vert in 0..2 {
+                        if vert > 0 {
+                            preview
+                                .app_mut()
+                                .key_in_encode(KeyCode::Down, KeyModifiers::NONE);
+                        }
+                        let text = preview.render(width, 24).text();
+                        let frame = box_frame(&text);
+                        horizontal.insert((frame.0, frame.1));
+                        per_all.insert(frame);
+                    }
+                }
             }
+            assert_eq!(
+                per_all.len(),
+                1,
+                "the box moved or resized at width={width} all={all}: {per_all:?}"
+            );
         }
-    }
 
-    assert_eq!(
-        frames.len(),
-        1,
-        "the box changed size or moved as it was used: {frames:?}"
+        assert_eq!(
+            horizontal.len(),
+            1,
+            "the box width or left edge changed at width={width} across all/shortlist: {horizontal:?}"
+        );
+    }
+}
+
+#[test]
+fn re_encode_dialog_renders_downmix_and_lossy_warning_cleanly() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    let track_dialog = |codec: &str, codec_id: &str| -> Preview {
+        let state: mkvtui::model::State = serde_json::from_value(serde_json::json!({
+            "files": [{ "id": "f0", "fileName": "/tmp/film.mkv", "container": "Matroska" }],
+            "tracks": [{
+                "id": "t0",
+                "type": "audio",
+                "file": "f0",
+                "trackId": 1,
+                "codec": codec,
+                "copy": true,
+                "properties": { "codec_id": codec_id, "audio_channels": 6 }
+            }]
+        }))
+        .expect("state");
+        let mut app = mkvtui::app::App::new(state);
+        app.learn_encoders(default_encoders());
+        app.open_encode(mkvtui::app::Source {
+            channels: Some(6),
+            bitrate_bps: Some(448_000),
+        });
+        Preview::from_app(app).layout(Layout::default())
+    };
+
+    // Lossy 5.1 AAC opens directly on matching `aac` (`448k`), shows `re-encode AAC → ` in title
+    // with single-space border padding, `from → to` summary with per-channel rates and a dedicated
+    // alert row reserved below, and NO lossy->lossy warning.
+    let mut lossy = track_dialog("AAC", "A_AAC/MPEG4/LC");
+    let aac_text = lossy.render(100, 24).text();
+    let keep_frame = box_frame(&aac_text);
+    let title_line = aac_text
+        .lines()
+        .find(|line| line.contains("re-encode"))
+        .expect("title line");
+    assert!(
+        title_line.contains("\u{250c} re-encode AAC \u{2192} \u{2500}"),
+        "{title_line}"
     );
+    assert!(!title_line.contains("  re-encode"), "{title_line}");
+    assert!(!title_line.contains("\u{2192}  "), "{title_line}");
+    assert!(!aac_text.contains("und \u{b7}"), "{aac_text}");
+    assert!(aac_text.contains("codec"), "{aac_text}");
+    assert!(aac_text.contains("bitrate (kb/s)"), "{aac_text}");
+    assert!(aac_text.contains("channels"), "{aac_text}");
+    assert!(aac_text.contains("capped at"), "{aac_text}");
+    assert!(aac_text.contains("source 448k"), "{aac_text}");
+    assert!(aac_text.contains("448  75k/ch"), "{aac_text}");
+    assert!(!aac_text.contains('\u{2190}'), "{aac_text}");
+    assert!(aac_text.contains("keep (6 ch)"), "{aac_text}");
+    assert!(aac_text.contains("stereo"), "{aac_text}");
+    assert!(aac_text.contains("mono"), "{aac_text}");
+    assert!(aac_text.contains("tab panel"), "{aac_text}");
+    assert!(
+        aac_text.contains(
+            "AAC \u{b7} 448k (75k/ch) \u{b7} 6 ch  \u{2192}  aac \u{b7} 448k (75k/ch) \u{b7} 6 ch"
+        ),
+        "{aac_text}"
+    );
+    assert!(!aac_text.contains('\u{25b2}'), "{aac_text}");
+
+    // Stepping Up to lossless (flac) shows padded size-inflation warning on its own dedicated row
+    // below the `from → to` summary line without moving/resizing the box.
+    lossy.app_mut().step_encode(false);
+    let flac_text = lossy.render(100, 24).text();
+    assert_eq!(box_frame(&flac_text), keep_frame);
+    assert!(flac_text.contains("lossless"), "{flac_text}");
+    let flac_summary_line = flac_text
+        .lines()
+        .find(|line| {
+            line.contains(
+                "AAC \u{b7} 448k (75k/ch) \u{b7} 6 ch  \u{2192}  flac \u{b7} lossless \u{b7} 6 ch",
+            )
+        })
+        .expect("flac summary line");
+    assert!(!flac_summary_line.contains('\u{25b2}'), "{flac_summary_line}");
+    assert!(
+        flac_text.lines().any(|line| {
+            line.contains(
+                " \u{25b2} lossy \u{2192} lossless inflates size without recovering quality ",
+            ) && !line.contains("flac \u{b7}")
+        }),
+        "{flac_text}"
+    );
+
+    // Stepping Up to `libopus` shows `384k (64k/ch)` without `\u{25b2}` warning.
+    lossy.app_mut().step_encode(false);
+    let opus_text = lossy.render(100, 24).text();
+    assert_eq!(box_frame(&opus_text), keep_frame);
+    assert!(
+        opus_text.contains(
+            "AAC \u{b7} 448k (75k/ch) \u{b7} 6 ch  \u{2192}  libopus \u{b7} 384k (64k/ch) \u{b7} 6 ch"
+        ),
+        "{opus_text}"
+    );
+    assert!(!opus_text.contains('\u{25b2}'), "{opus_text}");
+
+    // Navigate into Channels (`Right` x2) and pick stereo (`Down`, 128k):
+    // stereo downmix uses standard rungs up to 256k (no raw 448k / capped footnote) and holds frame.
+    lossy
+        .app_mut()
+        .key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+    lossy
+        .app_mut()
+        .key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+    lossy
+        .app_mut()
+        .key_in_encode(KeyCode::Down, KeyModifiers::NONE);
+    let stereo_text = lossy.render(100, 24).text();
+    assert_eq!(box_frame(&stereo_text), keep_frame);
+    assert!(!stereo_text.contains("448  224k/ch"), "{stereo_text}");
+    assert!(!stereo_text.contains("capped at"), "{stereo_text}");
+    assert!(!stereo_text.contains('\u{2190}'), "{stereo_text}");
+    assert!(
+        stereo_text.contains(
+            "AAC \u{b7} 448k (75k/ch) \u{b7} 6 ch  \u{2192}  libopus \u{b7} 128k (64k/ch) \u{b7} 2 ch"
+        ),
+        "{stereo_text}"
+    );
+    assert!(!stereo_text.contains('\u{25b2}'), "{stereo_text}");
+
+    // DTS-HD Master Audio (A_DTS) is lossless and shows NO warning even on flac (and omits per-ch on lossless source).
+    let mut ma = track_dialog("DTS-HD Master Audio", "A_DTS");
+    ma.app_mut().step_encode(true);
+    let ma_text = ma.render(100, 24).text();
+    assert!(
+        ma_text.contains(
+            "DTS-HD Master Audio \u{b7} 448k \u{b7} 6 ch  \u{2192}  flac \u{b7} lossless \u{b7} 6 ch"
+        ),
+        "{ma_text}"
+    );
+    assert!(!ma_text.contains('\u{25b2}'), "{ma_text}");
 }
 
 /// A pane's side frame is one colour from top to bottom, whatever is cut
