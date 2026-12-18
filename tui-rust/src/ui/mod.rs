@@ -753,8 +753,8 @@ fn thumb(rows: usize, total: usize, offset: usize) -> std::ops::Range<usize> {
     start..start + length
 }
 
-/// Stamps overflow arrowheads (or active drag marks) into the top/rule and bottom edges of `area`.
-pub fn overflow_marks(
+/// Stamps active row-drag autoscroll marks into the top/rule or bottom edge of `area`.
+pub fn drag_edge_marks(
     frame: &mut Frame,
     _layout: &Layout,
     area: Rect,
@@ -764,46 +764,36 @@ pub fn overflow_marks(
     total: usize,
     dragging: Option<DragFeedback>,
 ) {
-    const UP: &str = "⌃⌃⌃⌃";
-    const DOWN: &str = "⌄⌄⌄⌄";
     const MOVING_UP: &str = "↑↑↑↑";
     const MOVING_DOWN: &str = "↓↓↓↓";
     const BLOCKED: &str = "××××";
 
-    let width = UP.chars().count() as u16;
+    let (direction, mark) = match dragging {
+        Some(DragFeedback::Scrolling(_, dir)) => (
+            dir,
+            match dir {
+                crate::app::Direction::Up => MOVING_UP,
+                crate::app::Direction::Down => MOVING_DOWN,
+            },
+        ),
+        Some(DragFeedback::Blocked(_, dir)) => (dir, BLOCKED),
+        _ => return,
+    };
+
+    let width = MOVING_UP.chars().count() as u16;
     if rows == 0 || total <= rows || area.width < width + 4 {
         return;
     }
 
-    let x = area.x + (area.width - width) / 2;
-
-    let mark = |direction, ordinary| match dragging {
-        Some(DragFeedback::Scrolling(_, active)) if active == direction => match direction {
-            crate::app::Direction::Up => MOVING_UP,
-            crate::app::Direction::Down => MOVING_DOWN,
-        },
-        Some(DragFeedback::Blocked(_, active)) if active == direction => BLOCKED,
-        _ => ordinary,
+    let y = match direction {
+        crate::app::Direction::Up if offset > 0 => rule_row.unwrap_or(area.y),
+        crate::app::Direction::Down if offset + rows < total => area.y + area.height - 1,
+        _ => return,
     };
 
-    let mut edges: Vec<(u16, &str)> = Vec::new();
-    if offset > 0 {
-        edges.push((
-            rule_row.unwrap_or(area.y),
-            mark(crate::app::Direction::Up, UP),
-        ));
-    }
-    if offset + rows < total {
-        edges.push((
-            area.y + area.height - 1,
-            mark(crate::app::Direction::Down, DOWN),
-        ));
-    }
-
-    for (y, mark) in edges {
-        for (index, character) in mark.chars().enumerate() {
-            stamp(frame, x + index as u16, y, &character.to_string());
-        }
+    let x = area.x + (area.width - width) / 2;
+    for (index, character) in mark.chars().enumerate() {
+        stamp(frame, x + index as u16, y, &character.to_string());
     }
 }
 
@@ -843,14 +833,14 @@ mod tests {
     }
 
     #[test]
-    fn autoscroll_strengthens_the_existing_edge_mark() {
+    fn autoscroll_only_marks_active_drag_edges() {
         let at_bottom = |dragging| {
             let mut terminal = Terminal::new(TestBackend::new(20, 5)).unwrap();
             terminal
                 .draw(|frame| {
                     let area = frame.area();
                     frame.render_widget(Block::bordered(), area);
-                    overflow_marks(frame, &Layout::default(), area, None, 0, 3, 8, dragging);
+                    drag_edge_marks(frame, &Layout::default(), area, None, 0, 3, 8, dragging);
                 })
                 .unwrap();
 
@@ -859,7 +849,11 @@ mod tests {
                 .collect::<String>()
         };
 
-        assert!(at_bottom(None).contains("⌄⌄⌄⌄"));
+        assert!(!at_bottom(None).contains(['\u{2303}', '\u{2304}']));
+        assert!(
+            !at_bottom(Some(DragFeedback::Held(crate::app::Pane::Tracks)))
+                .contains(['\u{2303}', '\u{2304}'])
+        );
         assert!(
             at_bottom(Some(DragFeedback::Scrolling(
                 crate::app::Pane::Tracks,

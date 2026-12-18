@@ -225,7 +225,7 @@ pub fn render(
         total,
         focused,
     );
-    super::overflow_marks(
+    super::drag_edge_marks(
         frame,
         view.layout,
         area,

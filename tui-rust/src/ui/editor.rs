@@ -177,16 +177,6 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Option<super::Bar>
         pane.lines.len(),
         focused,
     );
-    super::overflow_marks(
-        frame,
-        view.layout,
-        area,
-        None,
-        offset,
-        rows,
-        pane.lines.len(),
-        None,
-    );
     tee_headings(frame, area, &pane.headings, offset, rows);
 
     (

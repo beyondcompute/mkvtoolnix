@@ -461,70 +461,50 @@ fn a_list_that_runs_past_its_pane_says_so_on_the_edge_it_runs_past() {
         (top, bottom)
     };
 
-    let top = Preview::new(state.clone()).layout(layout.clone()).render(100, 18).lines();
-    let (tracks_top, tracks_bottom) = tracks_edges(&top);
-    // The up-mark rides the rule under the column captions, not the top
-    // border: it points at the row the hidden rows are hidden behind, and
-    // the border already carries the title.
-    let rule = tracks_top + layout.tracks_header.height() as usize;
+    let tracks_bar = |drawn: &mkvtui::ui::Drawn| {
+        drawn
+            .bars
+            .iter()
+            .find(|bar| bar.pane == mkvtui::app::Pane::Tracks)
+            .copied()
+    };
 
-    assert!(
-        !top[rule].contains("⌃"),
-        "nothing is above the first row:\n{}",
-        top[rule]
-    );
-    assert!(
-        top[tracks_bottom].contains("⌄"),
-        "the list continues below:\n{}",
-        top[tracks_bottom]
-    );
+    let top = Preview::new(state.clone()).layout(layout.clone()).render(100, 18);
+    let top_lines = top.lines();
+    let (tracks_top, tracks_bottom) = tracks_edges(&top_lines);
+    let bar = tracks_bar(&top.drawn).expect("tracks scrollbar at top");
+    assert!(!top_lines[tracks_top..=tracks_bottom].iter().any(|l| l.contains(['\u{2303}', '\u{2304}'])), "no passive overflow teeth:\n{}", top_lines.join("\n"));
+    assert_eq!(top.buffer[(bar.area.x, bar.area.y)].symbol(), "\u{2551}");
+    assert_ne!(top.buffer[(bar.area.x, bar.area.y + bar.area.height - 1)].symbol(), "\u{2551}");
 
-    // Centred in its pane, to the column: an odd mark in an even pane cannot
-    // be exactly centred, and one column off is the closest there is.
-    let border = &top[tracks_bottom];
-    let left = border
-        .chars()
-        .position(|character| character == '⌄')
-        .expect("a mark");
-    let right = border
-        .chars()
-        .position(|character| character == '┘')
-        .expect("the pane's corner");
-    let marked = border.chars().filter(|&character| character == '⌄').count();
-    assert!(
-        (left as isize - (right - (left + marked)) as isize).abs() <= 1,
-        "the mark should sit in the middle of the pane:\n{border}"
-    );
-
-    // Scrolled to the end: the marks swap, and each says which way.
+    // Scrolled to the end: the thumb moves to the bottom of the right border.
     let end = Preview::new(state.clone())
         .layout(layout.clone())
         .scroll(total - 1, last)
-        .render(100, 18)
-        .lines();
-    assert!(
-        end[rule].contains("⌃"),
-        "the list continues above:\n{}",
-        end[rule]
-    );
-    assert!(
-        !end[tracks_bottom].contains("⌄"),
-        "nothing is below the last row:\n{}",
-        end[tracks_bottom]
+        .render(100, 18);
+    let end_lines = end.lines();
+    let (end_top, end_bottom) = tracks_edges(&end_lines);
+    let end_bar = tracks_bar(&end.drawn).expect("tracks scrollbar at end");
+    assert!(!end_lines[end_top..=end_bottom].iter().any(|l| l.contains(['\u{2303}', '\u{2304}'])));
+    assert_ne!(end.buffer[(end_bar.area.x, end_bar.area.y)].symbol(), "\u{2551}");
+    assert_eq!(
+        end.buffer[(end_bar.area.x, end_bar.area.y + end_bar.area.height - 1)].symbol(),
+        "\u{2551}"
     );
 
-    // And a pane with room for everything is marked on neither edge.
+    // And a pane with room for everything has neither thumb nor marks.
     let roomy = Preview::new(state)
         .layout(layout)
-        .render(100, (total + 12) as u16)
-        .lines();
-    let (roomy_top, roomy_bottom) = tracks_edges(&roomy);
+        .render(100, (total + 12) as u16);
+    assert!(tracks_bar(&roomy.drawn).is_none(), "no scrollbar when everything fits");
+    let roomy_lines = roomy.lines();
+    let (roomy_top, roomy_bottom) = tracks_edges(&roomy_lines);
     assert!(
-        !roomy[roomy_top..=roomy_bottom]
+        !roomy_lines[roomy_top..=roomy_bottom]
             .iter()
-            .any(|line| line.contains("⌃") || line.contains("⌄")),
+            .any(|line| line.contains(['\u{2303}', '\u{2304}'])),
         "a list that fits should carry no marks:\n{}",
-        roomy[roomy_top..=roomy_bottom].join("\n")
+        roomy_lines[roomy_top..=roomy_bottom].join("\n")
     );
 }
 
@@ -1849,10 +1829,10 @@ fn re_encode_dialog_renders_downmix_and_lossy_warning_cleanly() {
 /// into it.
 ///
 /// Three things write into a border after the pane has drawn: the scrollbar,
-/// the overflow marks, and the tee that joins a section heading to the frame.
-/// Each used to work out the border's colour for itself, and each was a copy
-/// of `border_style` that had to be kept in step by hand -- the copy in
-/// `overflow_marks` was not, and put grey arrowheads in a lit rule.
+/// active drag-autoscroll edge marks, and the tee that joins a section heading to
+/// the frame. Each used to work out the border's colour for itself, and each was a
+/// copy of `border_style` that had to be kept in step by hand -- the copy in
+/// `drag_edge_marks` was not, and put grey marks in a lit rule.
 ///
 /// They now stamp the symbol and leave the styling alone, so this holds by
 /// construction. It is asserted anyway, because the next thing drawn into a
@@ -1942,37 +1922,63 @@ fn nothing_cut_into_a_frame_changes_its_colour() {
         );
     }
 
-    // Overflow marks wear the exact style of the line they interrupt.
-    let overflow = Preview::new(state.clone())
+    // Idle scrolled frames omit passive teeth; active drag-autoscroll marks wear
+    // the exact style of the line they interrupt.
+    let idle_scrolled = Preview::new(state.clone())
         .layout(layout.clone())
         .scroll(1, 1)
         .render(100, 18)
         .buffer;
-    let mut overflow_seen = std::collections::BTreeSet::new();
-    for y in 0..overflow.area.height {
-        for x in 0..overflow.area.width {
-            let mark = &overflow[(x, y)];
-            if !matches!(mark.symbol(), "⌃" | "⌄") {
-                continue;
-            }
-            overflow_seen.insert(mark.symbol().to_owned());
-            let line = &overflow[(x - 1, y)];
-            if matches!(line.symbol(), "⌃" | "⌄") {
-                continue;
-            }
-            assert_eq!(
-                mark.style(),
-                line.style(),
-                "the {} at ({x}, {y}) does not wear the {:?} it interrupts",
-                mark.symbol(),
-                line.symbol()
+    for y in 0..idle_scrolled.area.height {
+        for x in 0..idle_scrolled.area.width {
+            assert!(
+                !matches!(idle_scrolled[(x, y)].symbol(), "⌃" | "⌄"),
+                "unexpected passive overflow mark at ({x}, {y})"
             );
         }
     }
+
+    let mut drag_seen = std::collections::BTreeSet::new();
+    for (dir, target_sym) in [
+        (mkvtui::app::Direction::Up, "↑"),
+        (mkvtui::app::Direction::Down, "↓"),
+    ] {
+        let drag_buf = Preview::new(state.clone())
+            .layout(layout.clone())
+            .scroll(2, 1)
+            .dragging(mkvtui::app::Pane::Tracks, Some(dir))
+            .render(100, 18)
+            .buffer;
+        let tracks_area = layout.split(drag_buf.area).tracks;
+        let edge_rows = [
+            tracks_area.y + layout.tracks_header.height(),
+            tracks_area.y + tracks_area.height - 1,
+        ];
+        for y in edge_rows {
+            for x in 1..drag_buf.area.width {
+                let mark = &drag_buf[(x, y)];
+                if mark.symbol() != target_sym {
+                    continue;
+                }
+                drag_seen.insert(mark.symbol().to_owned());
+                let line = &drag_buf[(x - 1, y)];
+                if line.symbol() == target_sym {
+                    continue;
+                }
+                assert_eq!(
+                    mark.style(),
+                    line.style(),
+                    "the {} at ({x}, {y}) does not wear the {:?} it interrupts",
+                    mark.symbol(),
+                    line.symbol()
+                );
+            }
+        }
+    }
     assert_eq!(
-        overflow_seen.len(),
+        drag_seen.len(),
         2,
-        "one frame should carry both marks: {overflow_seen:?}"
+        "drag frames should carry both edge marks: {drag_seen:?}"
     );
 }
 

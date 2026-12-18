@@ -362,30 +362,18 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<Page> {
         panel,
     );
 
-    if scrollable && body_rows > 0 {
-        super::overflow_marks(
+    if scrollable && body_rows > 0 && panel.width >= 4 {
+        super::scroll_track(
             frame,
             view.layout,
+            view.theme,
             panel,
-            None,
+            0,
             offset,
             body_rows,
             lines.len(),
-            None,
+            true,
         );
-        if panel.width >= 4 {
-            super::scroll_track(
-                frame,
-                view.layout,
-                view.theme,
-                panel,
-                0,
-                offset,
-                body_rows,
-                lines.len(),
-                true,
-            );
-        }
     }
 
     Some(Page {

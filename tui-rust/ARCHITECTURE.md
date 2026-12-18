@@ -146,8 +146,8 @@ remap colors.
   reorders it (holding onto the item by core ID, constrained to band positions);
   releasing on the same row and column without dragging triggers the cell edit.
   Autoscrolling activates within a two-row plus border edge zone (`↑`/`↓` or
-  `×` on the held row, strengthened to `↑↑↑↑`/`↓↓↓↓`/`××××` on the overflow
-  indicator).
+  `×` on the held row, strengthened to `↑↑↑↑`/`↓↓↓↓`/`××××` on the pane
+  edge).
 - **Scrollbars take priority.** Scrollbar geometry sits inside pane borders, so
   hit-testing checks scrollbars before panes. Grabbing the thumb preserves the
   click offset rather than snapping, and drags continue until mouse-up even if

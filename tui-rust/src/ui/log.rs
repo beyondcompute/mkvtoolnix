@@ -135,21 +135,6 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View, position: Option<LogPo
 
     frame.render_widget(Paragraph::new(shown).block(block), area);
 
-    let top_mark = usize::from(older_rows > 0);
-    let bottom_mark = usize::from(offset > 0 || hidden_newer > 0);
-    if top_mark > 0 || bottom_mark > 0 {
-        super::overflow_marks(
-            frame,
-            view.layout,
-            area,
-            None,
-            top_mark,
-            1,
-            1 + top_mark + bottom_mark,
-            None,
-        );
-    }
-
     Page {
         area,
         through,

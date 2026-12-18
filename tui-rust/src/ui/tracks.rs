@@ -801,7 +801,7 @@ pub fn render(
         crate::layout::HeaderStyle::Rule => Some(area.y + header_height),
         crate::layout::HeaderStyle::Underline => None,
     };
-    super::overflow_marks(
+    super::drag_edge_marks(
         frame,
         view.layout,
         area,
