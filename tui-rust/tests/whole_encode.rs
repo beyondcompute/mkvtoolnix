@@ -21,6 +21,7 @@ mod common;
 use std::path::Path;
 use std::process::Command;
 
+use common::{assert_dominant_tone, check_dominant_tone, decode_audio_stream_pcm, tone_energy};
 use mkvtui::app::{self, Action, App};
 use mkvtui::core::client::Client;
 use mkvtui::model::State;
@@ -866,111 +867,6 @@ fn incompatible_lossless_alac_on_71_refuses_and_keeps_project_intact() {
     );
     assert_eq!(harness.app.state.tracks.len(), track_count_before);
     assert!(harness.track(&orig_id).copy, "original track should remain ticked");
-}
-
-fn decode_audio_stream_pcm(path: &Path, map_spec: &str) -> (usize, Vec<f32>) {
-    let probe = Command::new("ffprobe")
-        .args(["-v", "error", "-select_streams", map_spec.strip_prefix("0:").unwrap_or(map_spec), "-show_entries", "stream=channels", "-of", "json"])
-        .arg(path)
-        .output()
-        .expect("ffprobe audio stream");
-    assert!(probe.status.success(), "ffprobe failed on {}", path.display());
-    let probed: serde_json::Value = serde_json::from_slice(&probe.stdout).expect("ffprobe json");
-    let channels = probed["streams"][0]["channels"]
-        .as_u64()
-        .expect("channels in ffprobe") as usize;
-
-    let decoded = Command::new("ffmpeg")
-        .args(["-v", "error", "-i"])
-        .arg(path)
-        .args(["-map", map_spec, "-f", "f32le", "-"])
-        .output()
-        .expect("decode PCM via ffmpeg");
-    assert!(decoded.status.success(), "ffmpeg decode failed on {}", path.display());
-    let samples = decoded
-        .stdout
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|chunk| f32::from_le_bytes(*chunk))
-        .collect();
-    (channels, samples)
-}
-
-fn tone_energy(samples: &[f32], channels: usize, sample_rate: f64, freq_hz: f64) -> f64 {
-    let frames = samples.len() / channels;
-    let omega = 2.0 * std::f64::consts::PI * freq_hz / sample_rate;
-    let (mut cos_sum, mut sin_sum) = (0.0_f64, 0.0_f64);
-    for frame in 0..frames {
-        let mut mono = 0.0_f64;
-        for ch in 0..channels {
-            mono += f64::from(samples[frame * channels + ch]);
-        }
-        mono /= channels as f64;
-        let phase = omega * (frame as f64);
-        cos_sum += mono * phase.cos();
-        sin_sum += mono * phase.sin();
-    }
-    (cos_sum * cos_sum + sin_sum * sin_sum).sqrt()
-}
-
-fn check_dominant_tone(
-    samples: &[f32],
-    channels: usize,
-    sample_rate: f64,
-    wanted_hz: f64,
-    other_hz: f64,
-    min_frames: usize,
-    label: &str,
-) -> Result<(), String> {
-    if channels == 0 {
-        return Err(format!("{label}: zero channels"));
-    }
-    let frames = samples.len() / channels;
-    if frames < min_frames {
-        return Err(format!("{label}: expected >= {min_frames} frames, got {frames}"));
-    }
-    let mid = frames / 2;
-    let windows = [
-        ("early", &samples[..mid * channels]),
-        ("late", &samples[mid * channels..frames * channels]),
-    ];
-    for (name, slice) in windows {
-        let win_frames = slice.len() / channels;
-        let rms = (slice
-            .iter()
-            .map(|&s| f64::from(s) * f64::from(s))
-            .sum::<f64>()
-            / slice.len() as f64)
-            .sqrt();
-        if rms <= 1e-3 {
-            return Err(format!("{label} ({name}, {win_frames} frames): unexpectedly silent (rms={rms})"));
-        }
-        let wanted = tone_energy(slice, channels, sample_rate, wanted_hz);
-        let other = tone_energy(slice, channels, sample_rate, other_hz);
-        if wanted <= other * 10.0 {
-            return Err(format!(
-                "{label} ({name}): wanted {wanted_hz} Hz ({wanted}) did not exceed {other_hz} Hz ({other}) by 10x"
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn assert_dominant_tone(
-    samples: &[f32],
-    channels: usize,
-    sample_rate: f64,
-    wanted_hz: f64,
-    other_hz: f64,
-    min_frames: usize,
-    label: &str,
-) {
-    if let Err(reason) =
-        check_dominant_tone(samples, channels, sample_rate, wanted_hz, other_hz, min_frames, label)
-    {
-        panic!("{reason}");
-    }
 }
 
 #[test]

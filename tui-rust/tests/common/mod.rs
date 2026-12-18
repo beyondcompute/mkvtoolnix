@@ -2,9 +2,10 @@
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use proptest::test_runner::{Config, FileFailurePersistence, RngSeed};
 
@@ -294,6 +295,281 @@ pub fn write_wav(path: &Path, samples: usize) {
     wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
     wav.extend_from_slice(&data);
     std::fs::write(path, wav).expect("write wav");
+}
+
+pub fn write_mono_square_wav(path: &Path, amplitude: i16, cycles: usize) -> Vec<u8> {
+    let mut data = Vec::with_capacity(cycles * 4);
+    let hi = amplitude.to_le_bytes();
+    let lo = amplitude.saturating_neg().to_le_bytes();
+    for _ in 0..cycles {
+        data.extend_from_slice(&hi);
+        data.extend_from_slice(&lo);
+    }
+    let mut wav = Vec::with_capacity(44 + data.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&((36 + data.len()) as u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&48_000u32.to_le_bytes());
+    wav.extend_from_slice(&96_000u32.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    wav.extend_from_slice(&data);
+    std::fs::write(path, wav).expect("write mono square wav");
+    data
+}
+
+pub fn wav_data_chunk(wav: &[u8]) -> &[u8] {
+    assert!(
+        wav.len() >= 12 && &wav[0..4] == b"RIFF" && &wav[8..12] == b"WAVE",
+        "not a RIFF/WAVE header (len={})",
+        wav.len()
+    );
+    let mut pos = 12usize;
+    while pos + 8 <= wav.len() {
+        let id = &wav[pos..pos + 4];
+        let len = u32::from_le_bytes(wav[pos + 4..pos + 8].try_into().unwrap()) as usize;
+        let body_start = pos + 8;
+        let body_end = body_start
+            .checked_add(len)
+            .filter(|&end| end <= wav.len())
+            .unwrap_or_else(|| {
+                panic!(
+                    "truncated RIFF chunk {:?} at offset {pos}",
+                    String::from_utf8_lossy(id)
+                )
+            });
+        if id == b"data" {
+            return &wav[body_start..body_end];
+        }
+        pos = body_start + ((len + 1) & !1);
+    }
+    panic!("RIFF/WAVE missing data chunk (len={})", wav.len());
+}
+
+fn try_run_command_bounded(cmd: &mut Command, timeout: Duration) -> Result<Output, String> {
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("failed to spawn: {e}"))?;
+    let mut out_pipe = child.stdout.take().expect("piped stdout");
+    let mut err_pipe = child.stderr.take().expect("piped stderr");
+
+    let out_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = out_pipe.read_to_end(&mut buf);
+        buf
+    });
+    let err_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = err_pipe.read_to_end(&mut buf);
+        buf
+    });
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let stdout = out_reader.join().unwrap_or_default();
+                    let stderr = err_reader.join().unwrap_or_default();
+                    return Err(format!(
+                        "timed out after {timeout:?}\nstdout:\n{}\nstderr:\n{}",
+                        String::from_utf8_lossy(&stdout),
+                        String::from_utf8_lossy(&stderr),
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_reader.join();
+                let _ = err_reader.join();
+                return Err(format!("wait failed: {e}"));
+            }
+        }
+    };
+
+    let stdout = out_reader.join().unwrap_or_default();
+    let stderr = err_reader.join().unwrap_or_default();
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+pub fn run_command_bounded(cmd: &mut Command, timeout: Duration, label: &str) -> Output {
+    try_run_command_bounded(cmd, timeout).unwrap_or_else(|err| panic!("{label}: {err}"))
+}
+
+pub fn tool_available(program: &str, args: &[&str]) -> bool {
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    try_run_command_bounded(&mut cmd, Duration::from_secs(10))
+        .is_ok_and(|out| out.status.success())
+}
+
+pub fn ffmpeg_has_encoder(encoder: &str) -> bool {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-hide_banner", "-encoders"]);
+    let Ok(output) = try_run_command_bounded(&mut cmd, Duration::from_secs(10)) else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    String::from_utf8_lossy(&output.stdout).lines().any(|line| {
+        let mut tokens = line.split_whitespace();
+        matches!(
+            (tokens.next(), tokens.next()),
+            (Some(flags), Some(name)) if flags.starts_with('A') && name == encoder
+        )
+    })
+}
+
+pub fn decode_audio_stream_pcm(path: &Path, map_spec: &str) -> (usize, Vec<f32>) {
+    let mut probe_cmd = Command::new("ffprobe");
+    probe_cmd
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            map_spec.strip_prefix("0:").unwrap_or(map_spec),
+            "-show_entries",
+            "stream=channels",
+            "-of",
+            "json",
+        ])
+        .arg(path);
+    let probe = run_command_bounded(
+        &mut probe_cmd,
+        Duration::from_secs(30),
+        &format!("ffprobe {}", path.display()),
+    );
+    assert!(
+        probe.status.success(),
+        "ffprobe failed on {} ({}):\nstdout:\n{}\nstderr:\n{}",
+        path.display(),
+        probe.status,
+        String::from_utf8_lossy(&probe.stdout),
+        String::from_utf8_lossy(&probe.stderr),
+    );
+    let probed: serde_json::Value = serde_json::from_slice(&probe.stdout).expect("ffprobe json");
+    let channels = probed["streams"][0]["channels"]
+        .as_u64()
+        .expect("channels in ffprobe") as usize;
+
+    let mut decode_cmd = Command::new("ffmpeg");
+    decode_cmd
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-map", map_spec, "-f", "f32le", "-"]);
+    let decoded = run_command_bounded(
+        &mut decode_cmd,
+        Duration::from_secs(30),
+        &format!("ffmpeg decode {} ({map_spec})", path.display()),
+    );
+    assert!(
+        decoded.status.success(),
+        "ffmpeg decode failed on {} ({}):\nstdout:\n{}\nstderr:\n{}",
+        path.display(),
+        decoded.status,
+        String::from_utf8_lossy(&decoded.stdout),
+        String::from_utf8_lossy(&decoded.stderr),
+    );
+    let samples = decoded
+        .stdout
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| f32::from_le_bytes(*chunk))
+        .collect();
+    (channels, samples)
+}
+
+pub fn tone_energy(samples: &[f32], channels: usize, sample_rate: f64, freq_hz: f64) -> f64 {
+    let frames = samples.len() / channels;
+    let omega = 2.0 * std::f64::consts::PI * freq_hz / sample_rate;
+    let (mut cos_sum, mut sin_sum) = (0.0_f64, 0.0_f64);
+    for frame in 0..frames {
+        let mut mono = 0.0_f64;
+        for ch in 0..channels {
+            mono += f64::from(samples[frame * channels + ch]);
+        }
+        mono /= channels as f64;
+        let phase = omega * (frame as f64);
+        cos_sum += mono * phase.cos();
+        sin_sum += mono * phase.sin();
+    }
+    (cos_sum * cos_sum + sin_sum * sin_sum).sqrt()
+}
+
+pub fn check_dominant_tone(
+    samples: &[f32],
+    channels: usize,
+    sample_rate: f64,
+    wanted_hz: f64,
+    other_hz: f64,
+    min_frames: usize,
+    label: &str,
+) -> Result<(), String> {
+    if channels == 0 {
+        return Err(format!("{label}: zero channels"));
+    }
+    let frames = samples.len() / channels;
+    if frames < min_frames {
+        return Err(format!("{label}: expected >= {min_frames} frames, got {frames}"));
+    }
+    let mid = frames / 2;
+    let windows = [
+        ("early", &samples[..mid * channels]),
+        ("late", &samples[mid * channels..frames * channels]),
+    ];
+    for (name, slice) in windows {
+        let win_frames = slice.len() / channels;
+        let rms = (slice
+            .iter()
+            .map(|&s| f64::from(s) * f64::from(s))
+            .sum::<f64>()
+            / slice.len() as f64)
+            .sqrt();
+        if rms <= 1e-3 {
+            return Err(format!(
+                "{label} ({name}, {win_frames} frames): unexpectedly silent (rms={rms})"
+            ));
+        }
+        let wanted = tone_energy(slice, channels, sample_rate, wanted_hz);
+        let other = tone_energy(slice, channels, sample_rate, other_hz);
+        if wanted <= other * 10.0 {
+            return Err(format!(
+                "{label} ({name}): wanted {wanted_hz} Hz ({wanted}) did not exceed {other_hz} Hz ({other}) by 10x"
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn assert_dominant_tone(
+    samples: &[f32],
+    channels: usize,
+    sample_rate: f64,
+    wanted_hz: f64,
+    other_hz: f64,
+    min_frames: usize,
+    label: &str,
+) {
+    if let Err(reason) =
+        check_dominant_tone(samples, channels, sample_rate, wanted_hz, other_hz, min_frames, label)
+    {
+        panic!("{reason}");
+    }
 }
 
 pub fn format_client_error(label: &str, client: &mut Client, err: &CallError) -> String {

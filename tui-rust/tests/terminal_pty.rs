@@ -230,12 +230,21 @@ impl PtySession {
         }
     }
 
+    fn raw_len(&self) -> usize {
+        self.output.0.lock().unwrap().len()
+    }
+
     fn raw_output(&self) -> Vec<u8> {
         self.output.0.lock().unwrap().clone()
     }
 
     fn plain_output(&self) -> String {
         strip_ansi(&self.raw_output())
+    }
+
+    fn plain_since(&self, since: usize) -> String {
+        let guard = self.output.0.lock().unwrap();
+        strip_ansi(&guard[since.min(guard.len())..])
     }
 
     fn wait_for_raw(&self, needle: &[u8], timeout: Duration) {
@@ -255,23 +264,30 @@ impl PtySession {
         }
     }
 
-    fn wait_for_plain(&self, needle: &str, timeout: Duration) {
+    fn wait_for_plain_since(&self, since: usize, needle: &str, timeout: Duration) {
         let deadline = Instant::now() + timeout;
         let (lock, cvar) = &*self.output;
         let mut guard = lock.lock().unwrap();
         loop {
-            let plain = strip_ansi(&guard);
+            let slice = &guard[since.min(guard.len())..];
+            let plain = strip_ansi(slice);
             if plain.contains(needle) {
                 return;
             }
             let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                let tail_start = plain.char_indices().rev().nth(4000).map_or(0, |(idx, _)| idx);
                 panic!(
-                    "timed out waiting for plain {needle:?} in PTY output:\n{plain}"
+                    "timed out waiting for plain {needle:?} since byte {since} in PTY output:\n{}",
+                    &plain[tail_start..]
                 );
             };
             let (next, _) = cvar.wait_timeout(guard, left.min(Duration::from_millis(50))).unwrap();
             guard = next;
         }
+    }
+
+    fn wait_for_plain(&self, needle: &str, timeout: Duration) {
+        self.wait_for_plain_since(0, needle, timeout);
     }
 
     fn termios(&self) -> Option<libc::termios> {
@@ -1034,4 +1050,606 @@ sys.exit(3)
     session.write_bytes(b"q");
     assert!(session.wait_exit(Duration::from_secs(5)).success());
     assert!(session.term_is_cooked());
+}
+
+fn run_tool_stdout(tool: &Path, args: &[&str], timeout: Duration, context: &str) -> String {
+    let mut cmd = Command::new(tool);
+    cmd.args(args);
+    let output = common::run_command_bounded(&mut cmd, timeout, context);
+    assert!(
+        output.status.success(),
+        "{context}: {} {:?} exited {}\nstdout:\n{}\nstderr:\n{}",
+        tool.display(),
+        args,
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    String::from_utf8(output.stdout).expect("UTF-8 tool stdout")
+}
+
+fn run_ffmpeg_fixture(args: &[&str], out: &Path, context: &str) {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-y", "-v", "error"]).args(args).arg(out);
+    let output = common::run_command_bounded(&mut cmd, Duration::from_secs(30), context);
+    assert!(
+        output.status.success(),
+        "{context} ({}):\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+}
+
+fn parse_srt_timestamp_ms(ts: &str) -> u64 {
+    let (hms, ms_str) = ts
+        .trim()
+        .split_once(',')
+        .unwrap_or_else(|| panic!("invalid SRT timestamp: {ts:?}"));
+    let parts: Vec<&str> = hms.split(':').collect();
+    assert_eq!(parts.len(), 3, "invalid SRT HMS timestamp: {ts:?}");
+    let h: u64 = parts[0].parse().expect("SRT hours");
+    let m: u64 = parts[1].parse().expect("SRT minutes");
+    let s: u64 = parts[2].parse().expect("SRT seconds");
+    let ms: u64 = ms_str.parse().expect("SRT milliseconds");
+    ((h * 60 + m) * 60 + s) * 1000 + ms
+}
+
+fn parse_srt_single_cue(raw: &str) -> (u64, u64, String) {
+    let clean = raw.strip_prefix('\u{feff}').unwrap_or(raw).replace("\r\n", "\n");
+    let lines: Vec<&str> = clean.lines().collect();
+    let timing_idx = lines
+        .iter()
+        .position(|line| line.contains(" --> "))
+        .unwrap_or_else(|| panic!("SRT missing timing line:\n{clean}"));
+    let (start_s, end_s) = lines[timing_idx].split_once(" --> ").unwrap();
+    let end_s = end_s.split_whitespace().next().unwrap_or(end_s);
+    let text = lines[timing_idx + 1..]
+        .iter()
+        .copied()
+        .take_while(|line| !line.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    (parse_srt_timestamp_ms(start_s), parse_srt_timestamp_ms(end_s), text)
+}
+
+fn numbered_entries(obj: &serde_json::Value) -> Vec<&serde_json::Value> {
+    let map = obj.as_object().expect("numbered JSON object");
+    let mut keys: Vec<(&String, &serde_json::Value)> = map
+        .iter()
+        .filter(|(k, _)| k.as_str() != "numberOfEntries")
+        .collect();
+    keys.sort_by_key(|(k, _)| k.parse::<usize>().unwrap_or(usize::MAX));
+    keys.into_iter().map(|(_, v)| v).collect()
+}
+
+#[test]
+fn pty_remux_three_tracks_reordered_renamed_and_excluded() {
+    let Some(core) = common::core_binary() else {
+        return;
+    };
+    let Some(mkvmerge) = common::mkvmerge_binary() else {
+        return;
+    };
+    let Some(mkvextract) = common::mkvextract_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    let wav_a = dir.path().join("A.wav");
+    let wav_b = dir.path().join("B.wav");
+    let wav_c = dir.path().join("C.wav");
+    let pcm_a = common::write_mono_square_wav(&wav_a, 1_200, 2_400);
+    let pcm_b = common::write_mono_square_wav(&wav_b, 2_400, 2_400);
+    let _pcm_c = common::write_mono_square_wav(&wav_c, 3_600, 2_400);
+
+    let trio_mkv = dir.path().join("Trio.mkv");
+    run_tool_stdout(
+        &mkvmerge,
+        &[
+            "-q",
+            "--disable-track-statistics-tags",
+            "-o",
+            trio_mkv.to_str().unwrap(),
+            wav_a.to_str().unwrap(),
+            wav_b.to_str().unwrap(),
+            wav_c.to_str().unwrap(),
+        ],
+        Duration::from_secs(15),
+        "build Trio.mkv fixture",
+    );
+
+    let out_mka = dir.path().join("Trio.mka");
+    let mut session = PtySession::spawn_tui(
+        dir.path(),
+        &core,
+        &[trio_mkv.to_str().unwrap()],
+        &[],
+    );
+    session.wait_for_plain("Trio.mkv", Duration::from_secs(10));
+    session.wait_until("initial raw mode", Duration::from_secs(5), PtySession::term_is_raw);
+
+    // Move track B above track A (cursor follows B onto row 0); undo becomes available.
+    let mark = session.raw_len();
+    session.write_bytes(b"\x1b[B<");
+    session.wait_for_plain_since(mark, "u undo", Duration::from_secs(5));
+
+    // Navigate from Copy to Name (`Right x3`) and open inline rename prompt.
+    let mark = session.raw_len();
+    session.write_bytes(b"\x1b[C\x1b[C\x1b[C\r");
+    session.wait_for_plain_since(mark, "ctrl+u clear", Duration::from_secs(5));
+
+    // Type `Lead` and commit, waiting until inline prompt closes back to normal hints.
+    let mark = session.raw_len();
+    session.write_bytes(b"Lead\r");
+    session.wait_until("inline name Lead committed", Duration::from_secs(5), |s| {
+        let plain = s.plain_since(mark);
+        plain.contains("Lead") && plain.contains("mux")
+    });
+
+    // Exclude track C (now on row 2) and mux to Trio.mka.
+    let mark = session.raw_len();
+    session.write_bytes(b"\x1b[B\x1b[B m");
+    session.wait_until("Trio.mka mux finished", Duration::from_secs(10), |s| {
+        out_mka.is_file() && s.plain_since(mark).contains("muxing finished")
+    });
+    let mux_plain = session.plain_since(mark);
+    assert!(
+        !mux_plain.to_ascii_lowercase().contains("warning"),
+        "unexpected warning during Trio.mka mux:\n{mux_plain}"
+    );
+
+    session.write_bytes(b"q");
+    assert!(session.wait_exit(Duration::from_secs(5)).success());
+    assert!(session.term_is_cooked());
+
+    let out_str = out_mka.to_str().unwrap();
+    let info: serde_json::Value = serde_json::from_str(&run_tool_stdout(
+        &mkvmerge,
+        &["-J", out_str],
+        Duration::from_secs(10),
+        "identify Trio.mka",
+    ))
+    .expect("Trio.mka identify json");
+    let tracks = info["tracks"].as_array().expect("tracks array");
+    assert_eq!(tracks.len(), 2, "expected 2 tracks in Trio.mka: {info}");
+    assert_eq!(tracks[0]["type"], "audio");
+    assert_eq!(tracks[1]["type"], "audio");
+    assert_eq!(tracks[0]["properties"]["track_name"], "Lead");
+    assert_eq!(
+        tracks[1]["properties"]
+            .get("track_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or(""),
+        ""
+    );
+
+    let id0 = tracks[0]["id"].as_u64().expect("track 0 id");
+    let id1 = tracks[1]["id"].as_u64().expect("track 1 id");
+    let ext0 = dir.path().join("out0.wav");
+    let ext1 = dir.path().join("out1.wav");
+    let spec0 = format!("{id0}:{}", ext0.display());
+    let spec1 = format!("{id1}:{}", ext1.display());
+    run_tool_stdout(
+        &mkvextract,
+        &[out_str, "tracks", &spec0, &spec1],
+        Duration::from_secs(10),
+        "extract reordered tracks from Trio.mka",
+    );
+
+    let got0 = std::fs::read(&ext0).expect("read out0.wav");
+    let got1 = std::fs::read(&ext1).expect("read out1.wav");
+    assert_eq!(
+        common::wav_data_chunk(&got0),
+        pcm_b.as_slice(),
+        "first output track PCM did not match B.wav"
+    );
+    assert_eq!(
+        common::wav_data_chunk(&got1),
+        pcm_a.as_slice(),
+        "second output track PCM did not match A.wav"
+    );
+}
+
+#[test]
+fn pty_decline_overwrite_then_mux_new_destination_in_same_session() {
+    let Some(core) = common::core_binary() else {
+        return;
+    };
+    let Some(mkvmerge) = common::mkvmerge_binary() else {
+        return;
+    };
+    let Some(mkvextract) = common::mkvextract_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    let keep_wav = dir.path().join("Keep.wav");
+    let pcm_keep = common::write_mono_square_wav(&keep_wav, 1_800, 2_400);
+    let taken = dir.path().join("Taken.mka");
+    std::fs::write(&taken, b"ORIGINAL").expect("seed Taken.mka sentinel");
+    let new_mka = dir.path().join("New.mka");
+    assert!(!new_mka.exists());
+
+    let mut session = PtySession::spawn_tui(
+        dir.path(),
+        &core,
+        &[keep_wav.to_str().unwrap()],
+        &[],
+    );
+    session.wait_for_plain("Keep.wav", Duration::from_secs(10));
+    session.wait_until("initial raw mode", Duration::from_secs(5), PtySession::term_is_raw);
+
+    // Explicitly set destination to existing Taken.mka via bracketed paste.
+    let mark = session.raw_len();
+    session.write_bytes(b"d\r");
+    session.wait_for_plain_since(mark, "Use destination", Duration::from_secs(5));
+
+    let mark = session.raw_len();
+    session.write_bytes(format!("\x1b[200~{}\x1b[201~", taken.display()).as_bytes());
+    session.wait_for_plain_since(mark, "mux will ask before overwriting", Duration::from_secs(5));
+
+    let mark = session.raw_len();
+    session.write_bytes(b"\r");
+    session.wait_until("Taken.mka destination committed", Duration::from_secs(5), |s| {
+        let plain = s.plain_since(mark);
+        plain.contains("s save cfg") && plain.contains("Tak")
+    });
+
+    // Attempt mux -> confirm overwrite prompt names Taken.mka, then decline.
+    let mark = session.raw_len();
+    session.write_bytes(b"m");
+    session.wait_for_plain_since(mark, "overwrite it?", Duration::from_secs(5));
+    assert!(
+        session.plain_since(mark).contains("Taken.mka"),
+        "overwrite prompt did not name Taken.mka:\n{}",
+        session.plain_since(mark)
+    );
+
+    let mark = session.raw_len();
+    session.write_bytes(b"n");
+    session.wait_for_plain_since(mark, "mux", Duration::from_secs(5));
+    assert_eq!(
+        std::fs::read(&taken).expect("read Taken.mka after decline"),
+        b"ORIGINAL",
+        "declining overwrite altered Taken.mka"
+    );
+
+    // Choose New.mka in the same session and mux.
+    let mark = session.raw_len();
+    session.write_bytes(b"d\r");
+    session.wait_for_plain_since(mark, "Use destination", Duration::from_secs(5));
+
+    let mark = session.raw_len();
+    session.write_bytes(format!("\x1b[200~{}\x1b[201~", new_mka.display()).as_bytes());
+    session.wait_for_plain_since(mark, "New.mka", Duration::from_secs(5));
+
+    let mark = session.raw_len();
+    session.write_bytes(b"\r");
+    session.wait_until("New.mka destination committed", Duration::from_secs(5), |s| {
+        let plain = s.plain_since(mark);
+        plain.contains("s save cfg") && plain.contains("/N")
+    });
+
+    let mark = session.raw_len();
+    session.write_bytes(b"m");
+    session.wait_until("New.mka mux finished", Duration::from_secs(10), |s| {
+        new_mka.is_file() && s.plain_since(mark).contains("muxing finished")
+    });
+
+    session.write_bytes(b"q");
+    assert!(session.wait_exit(Duration::from_secs(5)).success());
+    assert!(session.term_is_cooked());
+
+    assert_eq!(
+        std::fs::read(&taken).expect("recheck Taken.mka after exit"),
+        b"ORIGINAL",
+        "delayed publication altered Taken.mka after quit"
+    );
+    for entry in std::fs::read_dir(dir.path()).expect("read tempdir") {
+        let name = entry.expect("dir entry").file_name();
+        let name = name.to_string_lossy();
+        assert!(
+            !name.contains(".mtx-stage") && !name.ends_with(".tmp") && !name.ends_with(".part"),
+            "unexpected leftover staging file in {}: {name}",
+            dir.path().display()
+        );
+    }
+
+    let out_str = new_mka.to_str().unwrap();
+    let info: serde_json::Value = serde_json::from_str(&run_tool_stdout(
+        &mkvmerge,
+        &["-J", out_str],
+        Duration::from_secs(10),
+        "identify New.mka",
+    ))
+    .expect("New.mka identify json");
+    let tracks = info["tracks"].as_array().expect("tracks array");
+    assert_eq!(tracks.len(), 1, "expected 1 track in New.mka: {info}");
+    assert_eq!(tracks[0]["type"], "audio");
+    let tid = tracks[0]["id"].as_u64().expect("track id");
+    let ext_wav = dir.path().join("kept.wav");
+    let spec = format!("{tid}:{}", ext_wav.display());
+    run_tool_stdout(
+        &mkvextract,
+        &[out_str, "tracks", &spec],
+        Duration::from_secs(10),
+        "extract audio from New.mka",
+    );
+    assert_eq!(
+        common::wav_data_chunk(&std::fs::read(&ext_wav).expect("read kept.wav")),
+        pcm_keep.as_slice(),
+        "New.mka PCM did not match Keep.wav"
+    );
+}
+
+#[test]
+fn pty_extract_subtitle_and_add_unchecked_then_mux() {
+    let Some(core) = common::core_binary() else {
+        return;
+    };
+    let Some(mkvmerge) = common::mkvmerge_binary() else {
+        return;
+    };
+    let Some(mkvextract) = common::mkvextract_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    let voice_wav = dir.path().join("Voice.wav");
+    common::write_mono_square_wav(&voice_wav, 1_500, 2_400);
+    let words_srt = dir.path().join("words.srt");
+    std::fs::write(&words_srt, "1\n00:00:00,010 --> 00:00:00,090\nPineapple\n\n")
+        .expect("write words.srt");
+
+    let show_mkv = dir.path().join("Show.mkv");
+    run_tool_stdout(
+        &mkvmerge,
+        &[
+            "-q",
+            "--disable-track-statistics-tags",
+            "-o",
+            show_mkv.to_str().unwrap(),
+            voice_wav.to_str().unwrap(),
+            "--language",
+            "0:eng",
+            words_srt.to_str().unwrap(),
+        ],
+        Duration::from_secs(15),
+        "build Show.mkv fixture",
+    );
+
+    let extracted_srt = dir.path().join("Show.en.srt");
+    let project = dir.path().join("Show.mtxcfg");
+    let out_mka = dir.path().join("Show.mka");
+    assert!(!extracted_srt.exists());
+
+    let mut session = PtySession::spawn_tui(
+        dir.path(),
+        &core,
+        &[show_mkv.to_str().unwrap()],
+        &[],
+    );
+    session.wait_for_plain("Show.mkv", Duration::from_secs(10));
+    session.wait_until("initial raw mode", Duration::from_secs(5), PtySession::term_is_raw);
+
+    // Move down to the embedded subtitle track and open Extract modal.
+    let mark = session.raw_len();
+    session.write_bytes(b"\x1b[Be");
+    session.wait_until("extract subtitle dialog opened", Duration::from_secs(5), |s| {
+        let plain = s.plain_since(mark);
+        plain.contains("Extract & add") && plain.contains("Show.en.srt")
+    });
+
+    // Select [ Extract & add ] (`Tab Tab Right Enter`) so Show.en.srt is extracted and added unchecked.
+    let mark = session.raw_len();
+    session.write_bytes(b"\t\t\x1b[C\r");
+    session.wait_until("extracted & added Show.en.srt", Duration::from_secs(10), |s| {
+        extracted_srt.is_file()
+            && s.plain_since(mark)
+                .contains("extracted & added Show.en.srt (unselected)")
+    });
+
+    // Save project to prove Show.en.srt was genuinely added unchecked.
+    let mark = session.raw_len();
+    session.write_bytes(b"s");
+    session.wait_for_plain_since(mark, "save configuration", Duration::from_secs(5));
+    let mark = session.raw_len();
+    session.write_bytes(b"\r");
+    session.wait_until("saved Show.mtxcfg", Duration::from_secs(5), |s| {
+        project.is_file() && s.plain_since(mark).contains("saved")
+    });
+
+    // Mux Show.mka with only the original enabled audio + embedded subtitle.
+    let mark = session.raw_len();
+    session.write_bytes(b"m");
+    session.wait_until("Show.mka mux finished", Duration::from_secs(10), |s| {
+        out_mka.is_file() && s.plain_since(mark).contains("muxing finished")
+    });
+
+    session.write_bytes(b"q");
+    assert!(session.wait_exit(Duration::from_secs(5)).success());
+    assert!(session.term_is_cooked());
+
+    let srt_raw = std::fs::read_to_string(&extracted_srt).expect("read Show.en.srt");
+    let (start_ms, end_ms, cue_text) = parse_srt_single_cue(&srt_raw);
+    assert!(start_ms.abs_diff(10) <= 1, "expected ~10 ms start, got {start_ms} in:\n{srt_raw}");
+    assert!(end_ms.abs_diff(90) <= 1, "expected ~90 ms end, got {end_ms} in:\n{srt_raw}");
+    assert_eq!(cue_text, "Pineapple", "unexpected Show.en.srt cue:\n{srt_raw}");
+
+    let cfg: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&project).expect("read Show.mtxcfg"))
+            .expect("Show.mtxcfg json");
+    let files = numbered_entries(&cfg["input"]["files"]);
+    assert_eq!(files.len(), 2, "expected 2 input files in Show.mtxcfg: {cfg}");
+    let find_file = |suffix: &str| {
+        files
+            .iter()
+            .copied()
+            .find(|f| f["fileName"].as_str().is_some_and(|name| name.ends_with(suffix)))
+            .unwrap_or_else(|| panic!("missing {suffix} in Show.mtxcfg input.files: {cfg}"))
+    };
+    let show_entry = find_file("Show.mkv");
+    let srt_entry = find_file("Show.en.srt");
+
+    let srt_tracks = numbered_entries(&srt_entry["tracks"]);
+    assert_eq!(srt_tracks.len(), 1, "expected 1 track in added Show.en.srt");
+    assert_eq!(
+        srt_tracks[0]["muxThis"],
+        serde_json::Value::Bool(false),
+        "added Show.en.srt should be unchecked in Show.mtxcfg"
+    );
+
+    let show_tracks = numbered_entries(&show_entry["tracks"]);
+    assert_eq!(show_tracks.len(), 2, "expected 2 tracks in Show.mkv entry");
+    assert!(
+        show_tracks.iter().all(|t| t["muxThis"] == serde_json::Value::Bool(true)),
+        "expected both Show.mkv tracks to remain enabled: {show_tracks:?}"
+    );
+
+    let out_str = out_mka.to_str().unwrap();
+    let info: serde_json::Value = serde_json::from_str(&run_tool_stdout(
+        &mkvmerge,
+        &["-J", out_str],
+        Duration::from_secs(10),
+        "identify Show.mka",
+    ))
+    .expect("Show.mka identify json");
+    let tracks = info["tracks"].as_array().expect("tracks array");
+    assert_eq!(tracks.len(), 2, "expected 2 tracks in Show.mka: {info}");
+    assert_eq!(tracks.iter().filter(|t| t["type"] == "audio").count(), 1);
+    let sub_track = tracks
+        .iter()
+        .find(|t| t["type"] == "subtitles")
+        .unwrap_or_else(|| panic!("missing subtitle track in Show.mka: {info}"));
+    let sub_id = sub_track["id"].as_u64().expect("subtitle id");
+    let reextracted = dir.path().join("muxed.srt");
+    let sub_spec = format!("{sub_id}:{}", reextracted.display());
+    run_tool_stdout(
+        &mkvextract,
+        &[out_str, "tracks", &sub_spec],
+        Duration::from_secs(10),
+        "extract subtitle from Show.mka",
+    );
+    let muxed_srt = std::fs::read_to_string(&reextracted).expect("read muxed.srt");
+    let (m_start, m_end, m_text) = parse_srt_single_cue(&muxed_srt);
+    assert!(m_start.abs_diff(10) <= 1, "expected ~10 ms muxed start, got {m_start}");
+    assert!(m_end.abs_diff(90) <= 1, "expected ~90 ms muxed end, got {m_end}");
+    assert_eq!(m_text, "Pineapple");
+}
+
+#[test]
+fn pty_reencode_second_audio_track_with_real_sidecar() {
+    let Some(core) = common::core_binary() else {
+        return;
+    };
+    let Some(mkvmerge) = common::mkvmerge_binary() else {
+        return;
+    };
+    let Some(encoder) = common::encode_binary() else {
+        return;
+    };
+    if !common::ffmpeg_has_encoder("libopus") {
+        common::skip_or_fail("ffmpeg with libopus encoder not available on PATH");
+        return;
+    }
+    if !common::tool_available("ffprobe", &["-version"]) {
+        common::skip_or_fail("ffprobe not available on PATH");
+        return;
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let f440 = dir.path().join("440.flac");
+    let f880 = dir.path().join("880.flac");
+    run_ffmpeg_fixture(
+        &["-f", "lavfi", "-i", "sine=f=440:r=48000:d=2", "-ac", "2", "-c:a", "flac"],
+        &f440,
+        "build 440.flac",
+    );
+    run_ffmpeg_fixture(
+        &["-f", "lavfi", "-i", "sine=f=880:r=48000:d=2", "-ac", "2", "-c:a", "flac"],
+        &f880,
+        "build 880.flac",
+    );
+
+    let pair_mkv = dir.path().join("Pair.mkv");
+    run_tool_stdout(
+        &mkvmerge,
+        &[
+            "-q",
+            "--disable-track-statistics-tags",
+            "-o",
+            pair_mkv.to_str().unwrap(),
+            "--language",
+            "0:eng",
+            f440.to_str().unwrap(),
+            "--language",
+            "0:jpn",
+            f880.to_str().unwrap(),
+        ],
+        Duration::from_secs(15),
+        "build Pair.mkv fixture",
+    );
+
+    let pair_mka = dir.path().join("Pair.mka");
+    let mut session = PtySession::spawn_tui(
+        dir.path(),
+        &core,
+        &[pair_mkv.to_str().unwrap()],
+        &[("MTX_ENCODE", encoder.to_str().unwrap())],
+    );
+    session.wait_for_plain("Pair.mkv", Duration::from_secs(10));
+    session.wait_until("initial raw mode", Duration::from_secs(5), PtySession::term_is_raw);
+
+    // Exclude first track (`Space`), move to second (`Down`), open Encode (`r`).
+    let mark = session.raw_len();
+    session.write_bytes(b" \x1b[Br");
+    session.wait_until("re-encode dialog with libopus", Duration::from_secs(5), |s| {
+        let plain = s.plain_since(mark);
+        plain.contains("re-encode") && plain.contains("libopus")
+    });
+
+    // Start libopus encode (`Enter`) and wait for track installation.
+    let mark = session.raw_len();
+    session.write_bytes(b"\r");
+    session.wait_for_plain_since(
+        mark,
+        "re-encoded — the new track is in place, the original is unselected",
+        Duration::from_secs(45),
+    );
+
+    // Mux to Pair.mka.
+    let mark = session.raw_len();
+    session.write_bytes(b"m");
+    session.wait_until("Pair.mka mux finished", Duration::from_secs(15), |s| {
+        pair_mka.is_file() && s.plain_since(mark).contains("muxing finished")
+    });
+
+    session.write_bytes(b"q");
+    assert!(session.wait_exit(Duration::from_secs(5)).success());
+    assert!(session.term_is_cooked());
+
+    let info: serde_json::Value = serde_json::from_str(&run_tool_stdout(
+        &mkvmerge,
+        &["-J", pair_mka.to_str().unwrap()],
+        Duration::from_secs(10),
+        "identify Pair.mka",
+    ))
+    .expect("Pair.mka identify json");
+    let tracks = info["tracks"].as_array().expect("tracks array");
+    assert_eq!(tracks.len(), 1, "expected 1 output track in Pair.mka: {info}");
+    assert_eq!(tracks[0]["type"], "audio");
+    assert_eq!(tracks[0]["properties"]["codec_id"], "A_OPUS");
+    assert_eq!(tracks[0]["properties"]["language"], "jpn");
+
+    let (ch, pcm) = common::decode_audio_stream_pcm(&pair_mka, "0:a:0");
+    common::assert_dominant_tone(
+        &pcm,
+        ch,
+        48_000.0,
+        880.0,
+        440.0,
+        80_000,
+        "pty reencode Pair.mka",
+    );
 }
