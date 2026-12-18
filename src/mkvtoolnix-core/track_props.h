@@ -97,9 +97,10 @@ TrackProperty const *findTrackProperty(QString const &key);
 using EditableRow = std::variant<Merge::Track *, qsizetype>;
 
 struct TrackOutcome {
-  EditableRow   row;
-  QJsonObject   applied;        // key -> the value actually set
-  QString       skippedReason;  // set only when nothing was applied
+  EditableRow                    row;
+  QJsonObject                    applied;           // key -> the value actually set
+  QString                        skippedReason;     // set only when nothing was applied
+  QList<QPair<QString, QString>> skippedProperties; // {key, reason} skipped on this row
 };
 
 struct SetTracksResult {

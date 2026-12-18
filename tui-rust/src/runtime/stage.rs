@@ -1223,6 +1223,7 @@ mod tests {
         stage.app.open_encode(app::Source {
             channels: Some(2),
             bitrate_bps: Some(128_000),
+            ..app::Source::default()
         });
         stage.render(&mut host.terminal).expect("render modal");
         stage.step_event(

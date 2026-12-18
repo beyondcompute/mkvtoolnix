@@ -2157,6 +2157,7 @@ use unicode_segmentation::UnicodeSegmentation;
         app.open_encode(Source {
             channels: Some(6),
             bitrate_bps: Some(448_000),
+            ..Source::default()
         });
         assert!(app.encoding().is_some(), "the encode box did not open");
 

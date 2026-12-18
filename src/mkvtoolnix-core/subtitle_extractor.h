@@ -31,9 +31,10 @@ std::optional<QString> subtitleExtensionFor(QString const &codec, QString const 
 std::optional<QString> extractableSubtitleExtension(Merge::Track const &track, QString *reason = nullptr);
 
 struct SubtitleExtractTarget {
-  int64_t trackId{};
+  int64_t  trackId{};
   uint64_t expectedTrackUid{};
-  QString expectedSubtitleExtension;
+  QString  expectedSubtitleExtension;
+  bool     allowSsaFamily{false};
 };
 
 struct AttachmentExtractTarget {

@@ -911,6 +911,8 @@ trackEditsReply(Session const &session,
       auto fields = outcome.applied;
       fields[Q("id")] = id;
       applied << fields;
+      for (auto const &[key, reason] : outcome.skippedProperties)
+        skipped << QJsonObject{{Q("id"), id}, {Q("key"), key}, {Q("reason"), reason}};
     } else
       skipped << QJsonObject{{Q("id"), id}, {Q("reason"), outcome.skippedReason}};
   }
@@ -2779,10 +2781,15 @@ Server::dispatch(Rpc::Request const &request) {
       auto expectedSubtitleExt = extractableSubtitleExtension(*track, &reason);
       if (!expectedSubtitleExt)
         return DispatchResult::error(RpcError::InvalidParams, reason);
+      bool const allowSsaFamily = track->m_file
+                               && (track->m_file->m_type != mtx::file_type_e::matroska)
+                               && track->m_properties.value(Q("codec_id")).toString().isEmpty()
+                               && (track->m_codec == Q("SubStationAlpha"));
       extractTarget = SubtitleExtractTarget{
         track->m_id,
         track->m_properties.value(Q("uid")).toULongLong(),
         *expectedSubtitleExt,
+        allowSsaFamily,
       };
     } else if (track->isAttachment()) {
       if (!track->m_file)

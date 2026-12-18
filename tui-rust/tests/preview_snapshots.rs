@@ -1540,6 +1540,7 @@ fn encoding_app_with(encoders: mkvtui::app::Encoders) -> mkvtui::app::App {
     app.open_encode(mkvtui::app::Source {
         channels: Some(6),
         bitrate_bps: Some(448_000),
+        ..mkvtui::app::Source::default()
     });
     app
 }
@@ -1743,6 +1744,7 @@ fn re_encode_dialog_renders_downmix_and_lossy_warning_cleanly() {
         app.open_encode(mkvtui::app::Source {
             channels: Some(6),
             bitrate_bps: Some(448_000),
+            ..mkvtui::app::Source::default()
         });
         Preview::from_app(app).layout(Layout::default())
     };

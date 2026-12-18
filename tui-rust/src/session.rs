@@ -293,15 +293,15 @@ pub fn apply(
                         selector: source_info.selector,
                     }) {
                         Ok(about) => {
-                            let known = application.state.tracks.iter().find(|t| t.id == track);
-                            application.open_encode(app::Source {
-                                channels: about
-                                    .channels
-                                    .or_else(|| known.and_then(|t| t.known_audio_channels())),
-                                bitrate_bps: about
-                                    .bitrate
-                                    .or_else(|| known.and_then(|t| t.known_bitrate_bps())),
-                            });
+                            application.open_encode_for(
+                                Some(&track),
+                                app::Source {
+                                    channels: about.channels,
+                                    bitrate_bps: about.bitrate,
+                                    layout: about.layout,
+                                    sample_format: about.sample_format,
+                                },
+                            );
                             Ok(None)
                         }
                         Err(error) => {
@@ -718,10 +718,29 @@ pub fn drain_encoder(
 
                 match finished.status {
                     wire::EncodeOutcome::Ok => match job {
-                        Some(job) => match substitute(client, application, &job) {
-                            Ok(message) => application.set_ok(message),
-                            Err(message) => application.set_error(message),
-                        },
+                        Some(job) => {
+                            if let Some(reported) = finished.output.as_deref()
+                                && reported != job.output
+                            {
+                                let message = format!(
+                                    "re-encoding finished with unexpected output path: {reported}"
+                                );
+                                application.post(app::Severity::Failed, message.clone(), now);
+                                application.set_error(message);
+                                continue;
+                            }
+                            if finished.bytes == Some(0) {
+                                let message =
+                                    "re-encoding finished with an empty output file".to_owned();
+                                application.post(app::Severity::Failed, message.clone(), now);
+                                application.set_error(message);
+                                continue;
+                            }
+                            match substitute(client, application, &job) {
+                                Ok(message) => application.set_ok(message),
+                                Err(message) => application.set_error(message),
+                            }
+                        }
                         None => application.set_ok("re-encoding finished".to_owned()),
                     },
                     wire::EncodeOutcome::Aborted => {
@@ -753,12 +772,35 @@ pub fn drain_encoder(
     }
 }
 
+fn extract_added_notice(
+    name: &str,
+    select: bool,
+    warnings: Option<u64>,
+    notices: &[String],
+) -> String {
+    let warn_suffix = match warnings {
+        None => String::new(),
+        Some(0) => " (with warnings)".to_owned(),
+        Some(1) => " (1 warning)".to_owned(),
+        Some(n) => format!(" ({n} warnings)"),
+    };
+    if select {
+        if notices.is_empty() {
+            format!("extracted & imported {name}{warn_suffix}")
+        } else {
+            format!("extracted{warn_suffix} · {}", notices.join(" · "))
+        }
+    } else {
+        format!("extracted & added {name} (unselected){warn_suffix}")
+    }
+}
+
 pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> bool {
     let notes = client.take_notifications();
 
     let (refresh, add_extracted) = apply_notifications_with_extract(&notes, application);
 
-    if let Some((path, after, clean)) = add_extracted {
+    if let Some((path, after, warnings)) = add_extracted {
         let select = matches!(after, AfterExtract::ImportChapters);
         match client.ask(wire::AddFiles {
             paths: vec![path.clone()],
@@ -767,27 +809,17 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
         }) {
             Ok(added) => {
                 application.adopt(added.state);
-                if select {
-                    let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
-                    let text = if added.notices.is_empty() {
-                        format!("extracted & imported {name}")
-                    } else {
-                        format!("extracted · {}", added.notices.join(" · "))
-                    };
-                    if clean && application.state.global.webm_chapter_warning.is_none() {
-                        application.set_ok(text);
-                    } else {
-                        application.set_notice(text);
-                    }
-                } else {
+                let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
+                if !select {
                     measure(client, application);
-                    let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
-                    let text = format!("extracted & added {name} (unselected)");
-                    if clean {
-                        application.set_ok(text);
-                    } else {
-                        application.set_notice(text);
-                    }
+                }
+                let text = extract_added_notice(name, select, warnings, &added.notices);
+                let clean = warnings.is_none()
+                    && (!select || application.state.global.webm_chapter_warning.is_none());
+                if clean {
+                    application.set_ok(text);
+                } else {
+                    application.set_notice(text);
                 }
                 return true;
             }
@@ -821,7 +853,7 @@ fn apply_notifications(
 fn apply_notifications_with_extract(
     notes: &[crate::core::client::Notification],
     application: &mut app::App,
-) -> (bool, Option<(String, AfterExtract, bool)>) {
+) -> (bool, Option<(String, AfterExtract, Option<u64>)>) {
     let mut refresh = false;
     let mut add_extracted = None;
     let now = app::Message::now();
@@ -941,13 +973,13 @@ fn apply_notifications_with_extract(
                 let summary = match finished.status {
                     wire::Outcome::Ok => {
                         if after != AfterExtract::Nothing && !target_path.is_empty() {
-                            add_extracted = Some((target_path.clone(), after, true));
+                            add_extracted = Some((target_path.clone(), after, None));
                         }
                         format!("extracted {name}")
                     }
                     wire::Outcome::Warnings => {
                         if after != AfterExtract::Nothing && !target_path.is_empty() {
-                            add_extracted = Some((target_path.clone(), after, false));
+                            add_extracted = Some((target_path.clone(), after, Some(finished.warnings)));
                         }
                         let unit = if finished.warnings == 1 {
                             "warning"
@@ -1876,5 +1908,45 @@ mod tests {
         }))
         .unwrap();
         assert!(super::encode_source(&stale_state, "t0").is_ok());
+    }
+
+    #[test]
+    fn extract_finished_preserves_warning_count_for_after_extract_notice() {
+        let mut application = app::App::new(crate::model::State::default());
+        application.start_extract("/tmp/out.srt".into(), super::AfterExtract::AddUnselected);
+        let notes = [crate::core::client::Notification {
+            method: wire::ExtractFinished::NAME.to_owned(),
+            params: serde_json::json!({
+                "status": "warnings",
+                "path": "/tmp/out.srt",
+                "warnings": 2
+            }),
+        }];
+        let (refresh, pending) = super::apply_notifications_with_extract(&notes, &mut application);
+        assert!(refresh);
+        assert_eq!(
+            pending,
+            Some((
+                "/tmp/out.srt".to_owned(),
+                super::AfterExtract::AddUnselected,
+                Some(2)
+            ))
+        );
+        assert_eq!(
+            super::extract_added_notice("out.srt", false, Some(2), &[]),
+            "extracted & added out.srt (unselected) (2 warnings)"
+        );
+        assert_eq!(
+            super::extract_added_notice("chapters.xml", true, Some(1), &[]),
+            "extracted & imported chapters.xml (1 warning)"
+        );
+        assert_eq!(
+            super::extract_added_notice("out.srt", false, Some(0), &[]),
+            "extracted & added out.srt (unselected) (with warnings)"
+        );
+        assert_eq!(
+            super::extract_added_notice("out.srt", false, None, &[]),
+            "extracted & added out.srt (unselected)"
+        );
     }
 }

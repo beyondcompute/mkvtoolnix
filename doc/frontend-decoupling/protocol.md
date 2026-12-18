@@ -352,7 +352,8 @@ per-track `{kind: "property", track, key, value}` and
 Undo step. Unknown
 tracks or invalid values reject the whole batch before changing state, while
 inapplicable properties are reported in `skipped` (`appended`, `type-mismatch`,
-`nothing-applicable`).
+`nothing-applicable`): `{id, reason}` when nothing applied to a row, and
+`{id, key, reason}` for each skipped property on a partially applied row.
 
 `merge.state` reports all 16 writable track properties on every track (including
 empty and false values, with `compression` as schema strings rather than
@@ -406,8 +407,8 @@ notifications to the replacement. Match scan results by file ID. See
 | `prefs.fileTypes` | `types` — `[{title, extensions}]`, what this build can read |
 
 `prefs.languages` searches the 8,783 languages (returning the shortlist on an
-empty query), round-tripped through `language_c` so offered tags match stored
-tags. `prefs.fileTypes` exposes `mkvmerge`’s supported media extensions for the
+empty query; `limit` must be a positive integer), round-tripped through
+`language_c` so offered tags match stored tags. `prefs.fileTypes` exposes `mkvmerge`’s supported media extensions for the
 current build as bare lowercase extensions (`mkv`, not `*.mkv`), excluding
 `.mtxcfg` and attachment image formats.
 

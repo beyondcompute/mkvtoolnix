@@ -242,8 +242,12 @@ decodeRequest(QString const &method,
   if (method == Q("merge.set"))
     return SetGlobal{p.text(Q("key")), p.value(Q("value"))};
 
-  if (method == Q("prefs.languages"))
-    return Languages{p.optionalText(Q("query")), p.integer(Q("limit"), 40)};
+  if (method == Q("prefs.languages")) {
+    auto limit = p.integer(Q("limit"), 40);
+    if (limit <= 0)
+      p.invalid(Q("limit"), Q("must be a positive integer"));
+    return Languages{p.optionalText(Q("query")), limit};
+  }
   if (method == Q("jobs.add"))
     return AddJob{p.optionalText(Q("description")), p.flag(Q("startNow"))};
   if (method == Q("jobs.remove")) {

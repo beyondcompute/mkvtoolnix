@@ -846,6 +846,7 @@ mod tests {
         app.open_encode(crate::app::Source {
             channels: Some(2),
             bitrate_bps: Some(448_000),
+            ..crate::app::Source::default()
         });
 
         let layout = crate::layout::Layout::default();
@@ -892,6 +893,7 @@ mod tests {
         app.open_encode(crate::app::Source {
             channels: Some(6),
             bitrate_bps: Some(448_000),
+            ..crate::app::Source::default()
         });
 
         let layout = crate::layout::Layout::default();
@@ -987,6 +989,7 @@ mod tests {
         app.open_encode(crate::app::Source {
             channels: Some(2),
             bitrate_bps: Some(192_000),
+            ..crate::app::Source::default()
         });
 
         let layout = crate::layout::Layout::default();
@@ -1047,6 +1050,7 @@ mod tests {
         app.open_encode(crate::app::Source {
             channels: Some(6),
             bitrate_bps: Some(448_000),
+            ..crate::app::Source::default()
         });
 
         let layout = crate::layout::Layout::default();

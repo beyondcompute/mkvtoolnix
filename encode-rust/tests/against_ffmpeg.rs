@@ -625,10 +625,33 @@ fn quad_and_high_rate_audio_encode_cleanly() {
     let source = directory.path().join("quad96k.mka");
     assert!(
         run_ffmpeg(
-            &["-f", "lavfi", "-i", "anullsrc=r=96000:cl=quad", "-t", "0.2", "-c:a", "flac"],
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=220:r=96000:d=0.3",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=440:r=96000:d=0.3",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=660:r=96000:d=0.3",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=880:r=96000:d=0.3",
+                "-filter_complex",
+                "[0:a][1:a][2:a][3:a]join=inputs=4:channel_layout=quad[aout]",
+                "-map",
+                "[aout]",
+                "-c:a",
+                "flac",
+            ],
             &source,
         ),
-        "ffmpeg failed to create 96 kHz 4.0 fixture"
+        "ffmpeg failed to create non-silent 96 kHz quad fixture"
     );
 
     if has_encoder("libopus") {
@@ -649,26 +672,150 @@ fn quad_and_high_rate_audio_encode_cleanly() {
         let (channels, codec) = ffprobe_audio_stream(&out);
         assert_eq!(channels, 4);
         assert_eq!(codec, "opus");
+        let samples = decode_f32_pcm(&out);
+        for ch in 0..4 {
+            let peak = samples
+                .iter()
+                .skip(ch)
+                .step_by(4)
+                .fold(0.0_f32, |acc, &s| acc.max(s.abs()));
+            assert!(peak > 0.01, "libopus dropped quad channel {ch} (peak={peak})");
+        }
     }
 
     if has_encoder("aac_at") {
-        let out = directory.path().join("quad.aac_at.mka");
-        let started = sidecar.call(
+        // CoreAudio silently zeroes quad BL/BR channels; sidecar must refuse it.
+        let refused_quad = directory.path().join("quad.aac_at.mka");
+        let err = sidecar.call(
             "encode.run",
             json!({
                 "source": source,
                 "selector": { "kind": "audio-ordinal", "index": 0 },
-                "output": out.to_string_lossy(),
+                "output": refused_quad.to_string_lossy(),
                 "codec": "aac_at",
                 "bitrate": "256k"
+            }),
+        );
+        assert_eq!(err["error"]["code"], -32602, "expected aac_at quad refusal: {err}");
+        assert!(!refused_quad.exists());
+
+        // 96 kHz stereo encodes cleanly on aac_at with non-silent output.
+        let stereo96 = directory.path().join("stereo96k.mka");
+        assert!(run_ffmpeg(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=440:r=96000:d=0.3",
+                "-ac",
+                "2",
+                "-c:a",
+                "flac",
+            ],
+            &stereo96,
+        ));
+        let out_stereo = directory.path().join("stereo96.aac_at.mka");
+        let started = sidecar.call(
+            "encode.run",
+            json!({
+                "source": stereo96,
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": out_stereo.to_string_lossy(),
+                "codec": "aac_at",
+                "bitrate": "128k"
             }),
         );
         assert!(started["result"]["started"].as_bool().unwrap_or(false), "{started}");
         let finished = sidecar.wait_for("encode.finished");
         assert_eq!(finished["params"]["status"], "ok", "{finished}");
-        let (channels, codec) = ffprobe_audio_stream(&out);
-        assert_eq!(channels, 4);
+        let (channels, codec) = ffprobe_audio_stream(&out_stereo);
+        assert_eq!(channels, 2);
         assert_eq!(codec, "aac");
+    }
+
+    if has_encoder("alac_at") {
+        // 24-bit FLAC must be refused by 16-bit-only alac_at.
+        let flac24 = directory.path().join("src24.mka");
+        assert!(run_ffmpeg(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=440:r=48000:d=0.2",
+                "-sample_fmt",
+                "s32",
+                "-c:a",
+                "flac",
+                "-bits_per_raw_sample",
+                "24",
+            ],
+            &flac24,
+        ));
+        let refused_24 = directory.path().join("out24.alac_at.mka");
+        let err = sidecar.call(
+            "encode.run",
+            json!({
+                "source": flac24,
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": refused_24.to_string_lossy(),
+                "codec": "alac_at"
+            }),
+        );
+        assert_eq!(err["error"]["code"], -32602, "expected alac_at 24-bit refusal: {err}");
+        assert!(!refused_24.exists());
+    }
+
+    if has_encoder("libopus") {
+        // 2.1 source carries LFE; libopus would drop LFE if mapped to 3.0, so refuse.
+        let src_21 = directory.path().join("src21.mka");
+        assert!(run_ffmpeg(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=48000:cl=2.1",
+                "-t",
+                "0.2",
+                "-c:a",
+                "flac",
+            ],
+            &src_21,
+        ));
+        let refused_21 = directory.path().join("out21.opus.mka");
+        let err = sidecar.call(
+            "encode.run",
+            json!({
+                "source": src_21,
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": refused_21.to_string_lossy(),
+                "codec": "libopus",
+                "bitrate": "128k"
+            }),
+        );
+        assert_eq!(err["error"]["code"], -32602, "expected libopus 2.1 refusal: {err}");
+        assert!(!refused_21.exists());
+    }
+
+    // Bitrate is refused on stream copy and lossless flac.
+    let refused_br = directory.path().join("refused_br.mka");
+    for params in [
+        json!({
+            "source": source,
+            "selector": { "kind": "audio-ordinal", "index": 0 },
+            "output": refused_br.to_string_lossy(),
+            "bitrate": "128k"
+        }),
+        json!({
+            "source": source,
+            "selector": { "kind": "audio-ordinal", "index": 0 },
+            "output": refused_br.to_string_lossy(),
+            "codec": "flac",
+            "bitrate": "320k"
+        }),
+    ] {
+        let err = sidecar.call("encode.run", params);
+        assert_eq!(err["error"]["code"], -32602, "expected bitrate refusal: {err}");
+        assert!(!refused_br.exists());
     }
 }
 

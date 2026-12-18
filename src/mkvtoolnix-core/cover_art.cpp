@@ -241,7 +241,7 @@ coverArtPlan(Session &session, QJsonArray const &choices, QJsonObject const *app
       if (!image)
         return {};
       for (qsizetype i = 0; i < images.size(); ++i)
-        if (eligible(images[i]) && images[i].external && (QFileInfo{images[i].external->m_fileName}.canonicalFilePath() == image->external->m_fileName)) {
+        if (images[i].external && !imageSuffix(images[i].mime).isEmpty() && (QFileInfo{images[i].external->m_fileName}.canonicalFilePath() == image->external->m_fileName)) {
           at = i;
           break;
         }
@@ -297,11 +297,11 @@ coverArtPlan(Session &session, QJsonArray const &choices, QJsonObject const *app
     auto const &image = images[at];
     bool newName = image.name != names.at(static_cast<int>(slot)).toString();
     bool wantsSmall = ((slot % 2) == 0) && generated[slot + 1];
-    if (wantsSmall && !newName && !image.small.isEmpty()) {
+    if (wantsSmall && !newName && image.copy && !image.small.isEmpty()) {
       smallData.insert(at, image.small);
       continue;
     }
-    if (newName || wantsSmall || (at >= originalCount)) {
+    if (newName || wantsSmall || (at >= originalCount) || !image.copy) {
       auto picture = readCoverImage(image, error);
       if (picture.isNull())
         return {};
@@ -331,8 +331,9 @@ coverArtPlan(Session &session, QJsonArray const &choices, QJsonObject const *app
     } else if (at >= originalCount) {
       image.external->m_outputName = override;
       image.external->m_smallCoverData = small;
-    } else if ((name != image.name) || (small != image.small)) {
+    } else if ((name != image.name) || (small != image.small) || !image.copy) {
       auto updated = std::make_shared<Merge::Attachment>(*image.external);
+      updated->m_copy = true;
       updated->m_outputName = override;
       updated->m_smallCoverData = small;
       auto index = session.config->m_attachments.indexOf(image.external);

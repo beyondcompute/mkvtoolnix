@@ -109,6 +109,7 @@ pub struct Encoder {
 /// Known channel and bitrate ceiling for an audio encoder.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CodecLimits {
+    pub min_channels: Option<u16>,
     pub max_channels: Option<u16>,
     pub max_bitrate_kbps: Option<u32>,
     pub max_kbps_per_channel: Option<u32>,
@@ -118,31 +119,49 @@ impl CodecLimits {
     pub fn of(codec: &str) -> Self {
         match codec {
             "libmp3lame" | "mp3" => Self {
+                min_channels: None,
                 max_channels: Some(2),
                 max_bitrate_kbps: Some(320),
                 max_kbps_per_channel: None,
             },
+            "mp2" | "mp2fixed" | "libtwolame" | "sbc" => Self {
+                min_channels: None,
+                max_channels: Some(2),
+                max_bitrate_kbps: None,
+                max_kbps_per_channel: None,
+            },
+            "aptx" | "aptx_hd" => Self {
+                min_channels: Some(2),
+                max_channels: Some(2),
+                max_bitrate_kbps: None,
+                max_kbps_per_channel: None,
+            },
+            "nellymoser" | "g722" | "g723_1" | "real_144" => Self {
+                min_channels: None,
+                max_channels: Some(1),
+                max_bitrate_kbps: None,
+                max_kbps_per_channel: None,
+            },
             "ac3" | "ac3_fixed" => Self {
+                min_channels: None,
                 max_channels: Some(6),
                 max_bitrate_kbps: Some(640),
                 max_kbps_per_channel: None,
             },
-            "eac3" => Self {
+            "eac3" | "aac_at" | "alac_at" => Self {
+                min_channels: None,
                 max_channels: Some(6),
                 max_bitrate_kbps: None,
                 max_kbps_per_channel: None,
             },
-            "aac_at" => Self {
-                max_channels: Some(8),
-                max_bitrate_kbps: None,
-                max_kbps_per_channel: None,
-            },
             "libopus" => Self {
+                min_channels: None,
                 max_channels: Some(8),
                 max_bitrate_kbps: Some(510),
                 max_kbps_per_channel: Some(256),
             },
             "libvorbis" | "vorbis" => Self {
+                min_channels: None,
                 max_channels: Some(8),
                 max_bitrate_kbps: Some(500),
                 max_kbps_per_channel: Some(250),
@@ -184,11 +203,13 @@ fn encoder_audio_codec(name: &str) -> Option<crate::model::AudioCodec> {
     }
 }
 
-/// Channel count and bitrate of the source audio stream being re-encoded.
+/// Channel count, layout, sample format, and bitrate of the source audio stream being re-encoded.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Source {
     pub channels: Option<u16>,
     pub bitrate_bps: Option<u64>,
+    pub layout: Option<String>,
+    pub sample_format: Option<String>,
 }
 
 impl Source {
@@ -344,8 +365,11 @@ impl Encode {
 
     /// Valid explicit downmix targets for this source: `None` preserves source
     /// channels; adds `5.1` (when `> 6` ch), `stereo` (when `> 2` ch), and `mono` (when `> 1` ch).
+    /// When the source channel count is unknown, only `None` (`keep`) is offered.
     pub fn channel_options(&self) -> Vec<Option<u16>> {
-        let src = self.source.channels();
+        let Some(src) = self.source.channels else {
+            return vec![None];
+        };
         let mut opts = vec![None];
         if src > 6 {
             opts.push(Some(6));
@@ -359,14 +383,51 @@ impl Encode {
         opts
     }
 
+    /// Whether encoder `name` can preserve the source track's channels, layout,
+    /// and bit depth without silent remixing or truncation.
+    pub fn can_keep_with(&self, name: &str) -> bool {
+        let limits = CodecLimits::of(name);
+        if let Some(ch) = self.source.channels
+            && (limits.min_channels.is_some_and(|min| ch < min)
+                || limits.max_channels.is_some_and(|max| ch > max))
+        {
+            return false;
+        }
+        if name == "alac_at"
+            && self
+                .source
+                .sample_format
+                .as_deref()
+                .is_some_and(encode_protocol::is_high_bit_depth_sample_format)
+        {
+            return false;
+        }
+        if let Some(layout) = self.source.layout.as_deref() {
+            return match name {
+                "aac_at" => {
+                    encode_protocol::AAC_AT_SAFE_LAYOUTS.contains(&layout)
+                        || encode_protocol::surround_equivalent(layout)
+                            .is_some_and(|e| encode_protocol::AAC_AT_SAFE_LAYOUTS.contains(&e))
+                }
+                "alac_at" => encode_protocol::ALAC_AT_LOSSLESS_LAYOUTS.contains(&layout),
+                "alac" => encode_protocol::ALAC_SUPPORTED_LAYOUTS.contains(&layout),
+                "libopus" => encode_protocol::libopus_canonical_layout(layout).is_some(),
+                _ => true,
+            };
+        }
+        true
+    }
+
     fn channel_options_for(&self, name: &str) -> Vec<Option<u16>> {
-        let active_cap = CodecLimits::of(name).max_channels;
+        let limits = CodecLimits::of(name);
         self.channel_options()
             .into_iter()
-            .filter(|opt| match (opt, active_cap) {
-                (None, Some(cap)) => self.source.channels() <= cap,
-                (Some(ch), Some(cap)) => *ch <= cap,
-                (_, None) => true,
+            .filter(|opt| match opt {
+                None => self.can_keep_with(name),
+                Some(ch) => {
+                    limits.min_channels.is_none_or(|min| *ch >= min)
+                        && limits.max_channels.is_none_or(|max| *ch <= max)
+                }
             })
             .collect()
     }
@@ -478,7 +539,10 @@ impl Encode {
 
     pub fn channel_option_label(&self, option: Option<u16>) -> String {
         match option {
-            None => format!("keep ({})", channel_count_label(self.source.channels())),
+            None => match self.source.channels {
+                Some(ch) => format!("keep ({})", channel_count_label(ch)),
+                None => "keep".to_owned(),
+            },
             Some(6) => "5.1".to_owned(),
             Some(2) => "stereo".to_owned(),
             Some(1) => "mono".to_owned(),
@@ -509,8 +573,16 @@ impl Encode {
         self.source_codec.is_some() && name.and_then(encoder_audio_codec) == self.source_codec
     }
 
-    fn ladder_for_limits(&self, limits: CodecLimits) -> Vec<u32> {
+    fn ladder_for_limits(&self, codec: &str, limits: CodecLimits) -> Vec<u32> {
+        let is_ac3 = matches!(codec, "ac3" | "ac3_fixed");
         let mut values = self.source.ladder_for(limits);
+        if is_ac3 {
+            for value in &mut values {
+                *value = encode_protocol::snap_ac3_bitrate(*value);
+            }
+            values.sort_unstable();
+            values.dedup();
+        }
         let eff_ch = self.source.effective_channels(limits);
         let keeping_channels = eff_ch == self.source.channels();
         if keeping_channels
@@ -518,6 +590,7 @@ impl Encode {
             && let Some(src) = self.source_bitrate_kbps()
             && src >= 32
             && limits.max_bitrate_for(eff_ch).is_none_or(|cap| src <= cap)
+            && (!is_ac3 || encode_protocol::AC3_VALID_BITRATES_KBPS.contains(&src))
             && !values.contains(&src)
         {
             values.push(src);
@@ -556,16 +629,17 @@ impl Encode {
             .choices()
             .get(self.at)
             .and_then(|choice| {
-                (choice.name.is_some() && !choice.lossless).then_some(choice.name.as_deref())
+                let name = choice.name.as_deref()?;
+                (!choice.lossless && !encode_protocol::is_fixed_bitrate_codec(name))
+                    .then_some(name)
             })
-            .flatten()
             .map(str::to_owned);
         let Some(name) = active_name else {
             return;
         };
 
         let limits = self.effective_limits();
-        let next = self.ladder_for_limits(limits);
+        let next = self.ladder_for_limits(&name, limits);
         let prev_kbps = self.bitrates.get(self.bitrate_at).copied();
         let eff_ch = self.source.effective_channels(limits);
 
@@ -671,17 +745,24 @@ impl Encode {
     }
 
     pub fn source_summary(&self) -> String {
-        let src_ch = self.source.channels();
-        let ch = channel_count_label(src_ch);
-        let rate = match (self.source_bitrate_kbps(), self.source_quality) {
-            (Some(kbps), crate::model::AudioQuality::Lossless) => Some(format!("{kbps}k")),
-            (Some(kbps), _) => Some(bitrate_with_per_channel(kbps, src_ch)),
-            (None, crate::model::AudioQuality::Lossless) => Some("lossless".to_owned()),
-            (None, _) => None,
+        let rate = match (
+            self.source_bitrate_kbps(),
+            self.source_quality,
+            self.source.channels,
+        ) {
+            (Some(kbps), crate::model::AudioQuality::Lossless, _) => Some(format!("{kbps}k")),
+            (Some(kbps), _, Some(ch)) => Some(bitrate_with_per_channel(kbps, ch)),
+            (Some(kbps), _, None) => Some(format!("{kbps}k")),
+            (None, crate::model::AudioQuality::Lossless, _) => Some("lossless".to_owned()),
+            (None, _, _) => None,
         };
-        match rate {
-            Some(rate) => format!("{} \u{b7} {rate} \u{b7} {ch}", self.subject),
-            None => format!("{} \u{b7} {ch}", self.subject),
+        match (rate, self.source.channels) {
+            (Some(rate), Some(ch)) => {
+                format!("{} \u{b7} {rate} \u{b7} {}", self.subject, channel_count_label(ch))
+            }
+            (Some(rate), None) => format!("{} \u{b7} {rate}", self.subject),
+            (None, Some(ch)) => format!("{} \u{b7} {}", self.subject, channel_count_label(ch)),
+            (None, None) => self.subject.clone(),
         }
     }
 
@@ -689,15 +770,24 @@ impl Encode {
         let Some(choice) = self.choices().get(self.at).copied() else {
             return "copy".to_owned();
         };
-        let eff_ch = self.effective_channels();
-        let ch = channel_count_label(eff_ch);
+        let known_ch = self.selected_channels().or(self.source.channels);
         match choice.name.as_deref() {
             None => "copy".to_owned(),
-            Some(name) if choice.lossless => format!("{name} \u{b7} lossless \u{b7} {ch}"),
-            Some(name) => {
-                let rate = bitrate_with_per_channel(self.bitrate(), eff_ch);
-                format!("{name} \u{b7} {rate} \u{b7} {ch}")
-            }
+            Some(name) if choice.lossless => match known_ch {
+                Some(ch) => format!("{name} \u{b7} lossless \u{b7} {}", channel_count_label(ch)),
+                None => format!("{name} \u{b7} lossless"),
+            },
+            Some(name) if encode_protocol::is_fixed_bitrate_codec(name) => match known_ch {
+                Some(ch) => format!("{name} \u{b7} {}", channel_count_label(ch)),
+                None => name.to_owned(),
+            },
+            Some(name) => match known_ch {
+                Some(ch) => {
+                    let rate = bitrate_with_per_channel(self.bitrate(), ch);
+                    format!("{name} \u{b7} {rate} \u{b7} {}", channel_count_label(ch))
+                }
+                None => format!("{name} \u{b7} {}k", self.bitrate()),
+            },
         }
     }
 
@@ -721,7 +811,7 @@ impl Encode {
                 let to = if choice.lossless {
                     format!("{name} \u{b7} lossless \u{b7} {ch}")
                 } else {
-                    let top = self.ladder_for_limits(limits).last().copied().unwrap_or(0);
+                    let top = self.ladder_for_limits(name, limits).last().copied().unwrap_or(0);
                     let rate = bitrate_with_per_channel(top, eff_ch);
                     format!("{name} \u{b7} {rate} \u{b7} {ch}")
                 };
@@ -786,7 +876,7 @@ impl Encode {
             }
             for opt in self.channel_options_for(name) {
                 let limits = self.effective_limits_for(name, opt);
-                let rungs = self.ladder_for_limits(limits);
+                let rungs = self.ladder_for_limits(name, limits);
                 if rungs.is_empty() {
                     continue;
                 }
@@ -832,10 +922,12 @@ impl Encode {
     }
 
     pub fn takes_bitrate(&self) -> bool {
-        self.choices()
-            .get(self.at)
-            .is_some_and(|choice| choice.name.is_some() && !choice.lossless)
-            && !self.bitrates.is_empty()
+        self.choices().get(self.at).is_some_and(|choice| {
+            choice
+                .name
+                .as_deref()
+                .is_some_and(|name| !choice.lossless && !encode_protocol::is_fixed_bitrate_codec(name))
+        }) && !self.bitrates.is_empty()
     }
 
     fn step(&mut self, down: bool) {
@@ -1225,9 +1317,18 @@ impl App {
     }
 
     pub fn open_encode(&mut self, source: Source) {
+        self.open_encode_for(None, source);
+    }
+
+    pub fn open_encode_for(&mut self, expected_track: Option<&str>, source: Source) {
         let Some(track) = self.encodable() else {
             return;
         };
+        if let Some(expected) = expected_track
+            && track.id != expected
+        {
+            return;
+        }
 
         let codec = track.codec_display();
         let source_codec = track.audio_codec();
@@ -1259,7 +1360,19 @@ impl App {
         encode.at = encode
             .choices()
             .iter()
-            .position(|choice| encode.is_current_codec(choice.name.as_deref()))
+            .position(|choice| {
+                encode.is_current_codec(choice.name.as_deref())
+                    && choice
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| encode.can_keep_with(name))
+            })
+            .or_else(|| {
+                encode
+                    .choices()
+                    .iter()
+                    .position(|choice| encode.is_current_codec(choice.name.as_deref()))
+            })
             .unwrap_or(0);
         encode.refresh_ladder();
         self.mode = Mode::Encoding(encode);
@@ -1428,6 +1541,7 @@ mod tests {
         Source {
             channels: Some(6),
             bitrate_bps: Some(448_000),
+            ..Source::default()
         }
     }
 
@@ -1629,6 +1743,7 @@ mod tests {
         let stereo = Source {
             channels: Some(2),
             bitrate_bps: None,
+            ..Source::default()
         };
         assert_eq!(
             stereo.ladder()[stereo.default_rung()],
@@ -2006,12 +2121,14 @@ mod tests {
         let zero = Source {
             channels: Some(2),
             bitrate_bps: Some(0),
+            ..Source::default()
         };
         assert_eq!(zero.ladder(), vec![64, 96, 128, 160, 192, 256]);
 
         let huge = Source {
             channels: Some(2),
             bitrate_bps: Some(u64::MAX),
+            ..Source::default()
         };
         assert_eq!(huge.ladder(), vec![64, 96, 128, 160, 192, 256]);
 
@@ -2132,6 +2249,7 @@ mod tests {
         let low = Source {
             channels: Some(2),
             bitrate_bps: Some(48_000),
+            ..Source::default()
         };
         let enc = Encode {
             track: "t0".into(),
@@ -2243,6 +2361,7 @@ mod tests {
         app.open_encode(Source {
             channels: Some(8),
             bitrate_bps: Some(1_500_000),
+            ..Source::default()
         });
         let setup = app.encoding().expect("box");
         assert_eq!(
@@ -2299,6 +2418,7 @@ mod tests {
         app.open_encode(Source {
             channels: Some(8),
             bitrate_bps: Some(1_500_000),
+            ..Source::default()
         });
         app.step_encode(true);
         app.step_encode(true);
@@ -2340,6 +2460,7 @@ mod tests {
         mp3_app.open_encode(Source {
             channels: Some(8),
             bitrate_bps: Some(1_500_000),
+            ..Source::default()
         });
         assert_eq!(
             mp3_app.encoding().expect("box").active_channel_options(),
@@ -2372,6 +2493,7 @@ mod tests {
         ac3_app.open_encode(Source {
             channels: Some(8),
             bitrate_bps: Some(1_500_000),
+            ..Source::default()
         });
         assert_eq!(
             ac3_app.encoding().expect("box").active_channel_options(),
@@ -2416,6 +2538,7 @@ mod tests {
         switch_app.open_encode(Source {
             channels: Some(8),
             bitrate_bps: Some(1_500_000),
+            ..Source::default()
         });
         // `at_audio` is AC-3, so `open_encode` preselects `ac3` (Some(6)); switching to
         // libopus -> ac3 -> libmp3lame -> libopus clamps explicitly while preserving `keep`.
@@ -2440,6 +2563,7 @@ mod tests {
         atmos_app.open_encode(Source {
             channels: Some(10),
             bitrate_bps: Some(1_500_000),
+            ..Source::default()
         });
         let atmos = atmos_app.encoding().expect("box");
         assert_eq!(atmos.active_channel_options(), vec![Some(6), Some(2), Some(1)]);
@@ -2464,6 +2588,7 @@ mod tests {
         pass_app.open_encode(Source {
             channels: Some(6),
             bitrate_bps: Some(448_000),
+            ..Source::default()
         });
         assert!(pass_app.click_encode(EncodePanel::Codec, 1));
         assert!(pass_app.click_encode(EncodePanel::Channels, 1));
@@ -2489,6 +2614,7 @@ mod tests {
         stereo.open_encode(Source {
             channels: Some(2),
             bitrate_bps: Some(320_000),
+            ..Source::default()
         });
         assert_eq!(
             stereo.encoding().expect("box").active_channel_options(),
@@ -2498,6 +2624,7 @@ mod tests {
         mono.open_encode(Source {
             channels: Some(1),
             bitrate_bps: Some(128_000),
+            ..Source::default()
         });
         assert!(!mono.encoding().expect("box").has_downmix());
         assert_eq!(
@@ -2604,16 +2731,17 @@ mod tests {
         app.open_encode(Source {
             channels: Some(6),
             bitrate_bps: Some(448_000),
+            ..Source::default()
         });
 
         // Opening directly preselects matching codec `ac3` (at == 1) and its 448k bitrate;
-        // downmixing to stereo uses standard rungs capped by total source bitrate without injecting 448k.
+        // AC-3 ladder snaps illegal 288k to 256k; downmixing to stereo uses standard rungs.
         let ac3 = app.encoding().expect("box");
         assert!(!ac3.is_current_codec(Some("libopus")));
         assert!(ac3.is_current_codec(Some("ac3")));
         assert_eq!(ac3.at(), 1);
         assert_eq!(ac3.bitrate(), 448);
-        assert_eq!(ac3.rungs(), &[192, 288, 384, 448]);
+        assert_eq!(ac3.rungs(), &[192, 256, 384, 448]);
 
         app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
         app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
@@ -2668,6 +2796,7 @@ mod tests {
         app.open_encode(Source {
             channels: Some(2),
             bitrate_bps: Some(96_000),
+            ..Source::default()
         });
         app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
         app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
@@ -2683,6 +2812,7 @@ mod tests {
         app.open_encode(Source {
             channels: Some(2),
             bitrate_bps: Some(192_000),
+            ..Source::default()
         });
         app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
         app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
@@ -2699,6 +2829,7 @@ mod tests {
         app.open_encode(Source {
             channels: Some(1),
             bitrate_bps: Some(96_000),
+            ..Source::default()
         });
         let src_mono = app.encoding().expect("box");
         assert_eq!(src_mono.channel_option_label(None), "keep (mono)");
@@ -2706,6 +2837,100 @@ mod tests {
             src_mono.source_summary(),
             "AC-3 \u{b7} 96k \u{b7} mono"
         );
+    }
+
+    #[test]
+    fn tui_matches_sidecar_capabilities_for_aac_at_alac_pcm_and_unknown_channels() {
+        let aac_state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "files": [{ "id": "f0", "fileName": "/tmp/a.mkv", "container": "Matroska" }],
+            "tracks": [{
+                "id": "t0",
+                "type": "audio",
+                "file": "f0",
+                "trackId": 1,
+                "codec": "AAC",
+                "copy": true,
+                "properties": { "codec_id": "A_AAC/MPEG4/LC", "audio_channels": 8 }
+            }]
+        }))
+        .expect("state");
+        let encoders = Encoders::Ready(vec![
+            Encoder {
+                name: Some("aac_at".into()),
+                description: "AAC (AudioToolbox)".into(),
+                common: true,
+                lossless: false,
+            },
+            Encoder {
+                name: Some("aac".into()),
+                description: "AAC (FFmpeg native)".into(),
+                common: true,
+                lossless: false,
+            },
+            Encoder {
+                name: Some("alac".into()),
+                description: "ALAC".into(),
+                common: true,
+                lossless: true,
+            },
+            Encoder {
+                name: Some("pcm_alaw".into()),
+                description: "PCM A-law".into(),
+                common: true,
+                lossless: false,
+            },
+        ]);
+        let mut app = App::new(aac_state);
+        app.learn_encoders(encoders);
+
+        // 7.1 AAC prefers `aac` (can keep 7.1) over `aac_at` (max 5.1 safe).
+        app.open_encode(Source {
+            channels: Some(8),
+            bitrate_bps: Some(512_000),
+            layout: Some("7.1".into()),
+            sample_format: Some("fltp".into()),
+        });
+        let box_71 = app.encoding().expect("box");
+        assert_eq!(box_71.at(), 1, "expected native aac preselected for 7.1");
+        assert!(!box_71.can_keep_with("aac_at"));
+        assert!(!box_71.can_keep_with("alac"));
+
+        // Quad omits `keep` on `aac_at`.
+        app.open_encode(Source {
+            channels: Some(4),
+            bitrate_bps: Some(384_000),
+            layout: Some("quad".into()),
+            sample_format: Some("fltp".into()),
+        });
+        let box_quad = app.encoding().expect("box");
+        assert!(!box_quad.can_keep_with("aac_at"));
+
+        // `pcm_alaw` omits bitrate picker and sends `bitrate: None`.
+        app.click_encode(EncodePanel::Codec, 3);
+        let box_alaw = app.encoding().expect("box");
+        assert!(!box_alaw.takes_bitrate());
+        assert_eq!(
+            app.commit_encode(),
+            Some(Request::Encode {
+                track: "t0".to_owned(),
+                codec: Some("pcm_alaw".to_owned()),
+                bitrate: None,
+                channels: None,
+            })
+        );
+
+        // Unknown channel count shows `keep` without fabricating `2 ch`.
+        app.open_encode(Source {
+            channels: None,
+            bitrate_bps: None,
+            layout: None,
+            sample_format: None,
+        });
+        let box_unknown = app.encoding().expect("box");
+        assert_eq!(box_unknown.channel_options(), vec![None]);
+        assert_eq!(box_unknown.channel_option_label(None), "keep");
+        assert!(!box_unknown.source_summary().contains("2 ch"));
+        assert!(!box_unknown.target_summary().contains("2 ch"));
     }
 }
 

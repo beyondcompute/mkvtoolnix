@@ -10,6 +10,7 @@
 #include "common/strings/parsing.h"
 #include "mkvtoolnix-core/track_props.h"
 #include "mkvtoolnix-gui/merge/attachment.h"
+#include "mkvtoolnix-gui/merge/source_file.h"
 
 namespace mtx::gui::Core {
 
@@ -255,29 +256,86 @@ applyOne(Merge::Track *track,
 }
 
 QString
+clearStaleSmallCoverParent(QString const &outputName) {
+  auto folded = outputName.toCaseFolded();
+  if ((folded == Q("small_cover.jpg")) || (folded == Q("small_cover.png")))
+    return Q("cover");
+  if ((folded == Q("small_cover_land.jpg")) || (folded == Q("small_cover_land.png")))
+    return Q("cover_land");
+  return {};
+}
+
+void
+clearStaleSmallCoverData(Merge::MuxConfig &config,
+                         QString const &parentStem,
+                         EditableRow const &renamedRow) {
+  auto matchesParent = [&](QString const &name) {
+    auto folded = name.toCaseFolded();
+    return (folded == parentStem + Q(".jpg")) || (folded == parentStem + Q(".png"));
+  };
+  auto const *renamedTrack = std::get_if<Merge::Track *>(&renamedRow);
+  auto const *renamedIndex = std::get_if<qsizetype>(&renamedRow);
+
+  auto clearInFile = [&](Merge::SourceFile const &file) {
+    for (auto const &track : file.m_attachedFiles) {
+      if (renamedTrack && (track.get() == *renamedTrack))
+        continue;
+      if (!track->m_smallCoverData.isEmpty() && matchesParent(track->attachmentOutputName()))
+        track->m_smallCoverData.clear();
+    }
+  };
+  for (auto const &file : config.m_files) {
+    clearInFile(*file);
+    for (auto const &appended : file->m_appendedFiles)
+      clearInFile(*appended);
+  }
+
+  for (qsizetype i = 0; i < config.m_attachments.size(); ++i) {
+    if (renamedIndex && (i == *renamedIndex))
+      continue;
+    auto const &att = config.m_attachments.at(i);
+    if (!att->m_smallCoverData.isEmpty() && matchesParent(att->outputName())) {
+      auto copy = std::make_shared<Merge::Attachment>(*att);
+      copy->m_smallCoverData.clear();
+      config.m_attachments[i] = copy;
+    }
+  }
+}
+
+QString
 setAttachmentName(Merge::MuxConfig &config,
                   EditableRow const &row,
                   QString const &name) {
+  QString effectiveName;
+  bool changed = false;
   if (auto track = std::get_if<Merge::Track *>(&row)) {
     auto outputName = name == (*track)->m_name ? QString{} : name;
     if ((*track)->m_attachmentOutputName != outputName) {
       (*track)->m_attachmentOutputName = outputName;
       (*track)->m_smallCoverData.clear();
+      changed = true;
     }
-    return (*track)->attachmentOutputName();
+    effectiveName = (*track)->attachmentOutputName();
+  } else {
+    auto index = std::get<qsizetype>(row);
+    auto attachment = config.m_attachments.at(index);
+    auto outputName = name == attachment->m_name ? QString{} : name;
+    // Undo snapshots share the attachment pointer. Replace it only on change.
+    if (attachment->m_outputName != outputName) {
+      attachment = std::make_shared<Merge::Attachment>(*attachment);
+      attachment->m_outputName = outputName;
+      attachment->m_smallCoverData.clear();
+      config.m_attachments[index] = attachment;
+      changed = true;
+    }
+    effectiveName = attachment->outputName();
   }
 
-  auto index = std::get<qsizetype>(row);
-  auto attachment = config.m_attachments.at(index);
-  auto outputName = name == attachment->m_name ? QString{} : name;
-  // Undo snapshots share the attachment pointer. Replace it only on change.
-  if (attachment->m_outputName != outputName) {
-    attachment = std::make_shared<Merge::Attachment>(*attachment);
-    attachment->m_outputName = outputName;
-    attachment->m_smallCoverData.clear();
-    config.m_attachments[index] = attachment;
+  if (changed) {
+    if (auto parentStem = clearStaleSmallCoverParent(effectiveName); !parentStem.isEmpty())
+      clearStaleSmallCoverData(config, parentStem, row);
   }
-  return attachment->outputName();
+  return effectiveName;
 }
 
 } // anonymous namespace
@@ -339,7 +397,7 @@ setTrackProperties(Merge::MuxConfig &config,
     auto embedded = std::get_if<Merge::Track *>(&row);
     auto track = embedded ? *embedded : nullptr;
     auto type  = track ? track->m_type : TT::Attachment;
-    TrackOutcome outcome{row, {}, {}};
+    TrackOutcome outcome{row, {}, {}, {}};
 
     auto typeMismatched = false;
     auto wasAppended    = false;
@@ -349,11 +407,13 @@ setTrackProperties(Merge::MuxConfig &config,
 
       if (!property->appliesToType(type)) {
         typeMismatched = true;
+        outcome.skippedProperties << qMakePair(key, Q("type-mismatch"));
         continue;
       }
 
       if (property->skipWhenAppended && track && !track->isAttachment() && track->isAppended()) {
         wasAppended = true;
+        outcome.skippedProperties << qMakePair(key, Q("appended"));
         continue;
       }
 

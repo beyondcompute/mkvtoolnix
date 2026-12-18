@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 use encode_protocol as wire;
 
-use crate::ffmpeg::{self, Ffmpeg, Job, Running};
+use crate::ffmpeg::{self, EncoderInfo, Ffmpeg, Job, Running};
 
 static STAGING_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -78,7 +78,7 @@ struct FfmpegCache {
     ffmpeg: Option<Ffmpeg>,
     lossless: Option<HashSet<String>>,
     encoders: Option<Vec<(String, String)>>,
-    layouts: HashMap<String, Vec<String>>,
+    encoders_info: HashMap<String, EncoderInfo>,
 }
 
 /// What is running, if anything. One at a time: encoding is bound by the disk
@@ -110,7 +110,7 @@ impl State {
         Some(cache.ffmpeg.get_or_insert(found).clone())
     }
 
-    fn lossless_encoders(&self, found: &Ffmpeg) -> HashSet<String> {
+    fn lossless_encoders(&self, found: &Ffmpeg) -> Result<HashSet<String>, (i64, String)> {
         if let Some(cached) = self
             .capabilities
             .lock()
@@ -118,14 +118,14 @@ impl State {
             .lossless
             .clone()
         {
-            return cached;
+            return Ok(cached);
         }
-        let discovered = found.lossless_encoders();
+        let discovered = found.lossless_encoders().map_err(|why| (-32010, why))?;
         let mut cache = self.capabilities.lock().unwrap_or_else(|e| e.into_inner());
-        cache.lossless.get_or_insert(discovered).clone()
+        Ok(cache.lossless.get_or_insert(discovered).clone())
     }
 
-    fn audio_encoders(&self, found: &Ffmpeg) -> Vec<(String, String)> {
+    fn audio_encoders(&self, found: &Ffmpeg) -> Result<Vec<(String, String)>, (i64, String)> {
         if let Some(cached) = self
             .capabilities
             .lock()
@@ -133,35 +133,41 @@ impl State {
             .encoders
             .clone()
         {
-            return cached;
+            return Ok(cached);
         }
-        let discovered = found.audio_encoders();
+        let discovered = found.audio_encoders().map_err(|why| (-32010, why))?;
         let mut cache = self.capabilities.lock().unwrap_or_else(|e| e.into_inner());
-        cache.encoders.get_or_insert(discovered).clone()
+        Ok(cache.encoders.get_or_insert(discovered).clone())
     }
 
-    fn is_lossless(&self, found: &Ffmpeg, codec: &str) -> bool {
-        ffmpeg::is_lossless_codec(codec) || self.lossless_encoders(found).contains(codec)
+    fn is_lossless(&self, found: &Ffmpeg, codec: &str) -> Result<bool, (i64, String)> {
+        if ffmpeg::is_lossless_codec(codec) {
+            return Ok(true);
+        }
+        if encode_protocol::is_fixed_bitrate_codec(codec) {
+            return Ok(false);
+        }
+        Ok(self.lossless_encoders(found)?.contains(codec))
     }
 
-    fn channel_layouts(&self, found: &Ffmpeg, codec: &str) -> Vec<String> {
+    fn encoder_info(&self, found: &Ffmpeg, codec: &str) -> Result<EncoderInfo, (i64, String)> {
         if let Some(cached) = self
             .capabilities
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .layouts
+            .encoders_info
             .get(codec)
             .cloned()
         {
-            return cached;
+            return Ok(cached);
         }
-        let discovered = found.channel_layouts(codec);
+        let discovered = found.encoder_info(codec).map_err(|why| (-32010, why))?;
         let mut cache = self.capabilities.lock().unwrap_or_else(|e| e.into_inner());
-        cache
-            .layouts
+        Ok(cache
+            .encoders_info
             .entry(codec.to_owned())
             .or_insert(discovered)
-            .clone()
+            .clone())
     }
     fn request_abort(&self) -> Result<wire::Stopping, (i64, String)> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -445,10 +451,10 @@ fn dispatch_with_gate(
                 return Err((-32010, "no ffmpeg".to_owned()));
             };
 
-            let lossless = state.lossless_encoders(&found);
+            let lossless = state.lossless_encoders(&found)?;
 
             let mut encoders: Vec<(Option<usize>, String, String)> = state
-                .audio_encoders(&found)
+                .audio_encoders(&found)?
                 .into_iter()
                 .map(|(name, description)| {
                     let rank = Ffmpeg::COMMON.iter().position(|common| *common == name);
@@ -502,6 +508,8 @@ fn dispatch_with_gate(
                 channels: about.channels,
                 bitrate: about.bitrate_bps,
                 duration_ms: about.duration_ms,
+                layout: about.channel_layout,
+                sample_format: about.sample_format,
             })
         }
 
@@ -553,15 +561,22 @@ fn start(
     )?;
 
     let codec = asked.codec.clone();
+    let encoder_info = match codec.as_deref() {
+        Some(name) => state.encoder_info(&found, name)?,
+        None => EncoderInfo::default(),
+    };
+    let lossless = match codec.as_deref() {
+        Some(name) => state.is_lossless(&found, name)?,
+        None => false,
+    };
     let job = Job {
         source: source.into(),
-        layouts: codec
-            .as_deref()
-            .map(|codec| state.channel_layouts(&found, codec))
-            .unwrap_or_default(),
-        lossless: codec.as_deref().is_some_and(|c| state.is_lossless(&found, c)),
+        layouts: encoder_info.layouts,
+        sample_formats: encoder_info.sample_formats,
+        lossless,
         source_channels: about.channels,
         source_layout: about.channel_layout,
+        source_sample_format: about.sample_format,
         track: resolved_track,
         output: target.into(),
         codec,
@@ -1224,12 +1239,12 @@ mod tests {
             assert!(reply["encoders"].as_array().is_some_and(|a| !a.is_empty()));
         }
         for _ in 0..2 {
-            let layouts = state.channel_layouts(&found, "libopus");
-            assert_eq!(layouts, vec!["7.1", "5.1", "stereo", "mono"]);
+            let info = state.encoder_info(&found, "libopus").expect("encoder_info");
+            assert_eq!(info.layouts, vec!["7.1", "5.1", "stereo", "mono"]);
         }
         for _ in 0..2 {
-            assert!(!state.is_lossless(&found, "libopus"));
-            assert!(state.is_lossless(&found, "flac"));
+            assert!(!state.is_lossless(&found, "libopus").expect("libopus lossy"));
+            assert!(state.is_lossless(&found, "flac").expect("flac lossless"));
         }
 
         let lines: Vec<String> = std::fs::read_to_string(&log)
@@ -1244,5 +1259,43 @@ mod tests {
             1
         );
         assert_eq!(lines.iter().filter(|l| l.contains("-version")).count(), 0);
+
+        // Failing probe commands must NOT be cached permanently.
+        let fail_script = temp.join("fail-ffmpeg.sh");
+        let fail_log = temp.join("fail.log");
+        std::fs::write(
+            &fail_script,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"{}\"\nexit 1\n",
+                fail_log.display()
+            ),
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&fail_script).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&fail_script, perms).unwrap();
+        let failing = super::Ffmpeg {
+            path: fail_script,
+            version: "failing".to_owned(),
+        };
+        let fresh = Arc::new(State::default());
+        assert!(fresh.lossless_encoders(&failing).is_err());
+        assert!(fresh.lossless_encoders(&failing).is_err());
+        assert!(fresh.audio_encoders(&failing).is_err());
+        assert!(fresh.encoder_info(&failing, "libmp3lame").is_err());
+        assert!(fresh.encoder_info(&failing, "libmp3lame").is_err());
+        let fail_lines: Vec<String> = std::fs::read_to_string(&fail_log)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(fail_lines.iter().filter(|l| l.contains("-codecs")).count(), 2);
+        assert_eq!(
+            fail_lines
+                .iter()
+                .filter(|l| l.contains("encoder=libmp3lame"))
+                .count(),
+            2
+        );
     }
 }

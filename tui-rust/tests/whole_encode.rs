@@ -850,9 +850,30 @@ fn incompatible_lossless_alac_on_71_refuses_and_keeps_project_intact() {
     while harness.app.encoding().is_some_and(|s| s.at() > alac_index) {
         harness.key(KeyCode::Up);
     }
+    let alac_setup = harness.app.encoding().expect("encoding dialog still open");
+    assert_eq!(
+        alac_setup.active_channel_options(),
+        vec![Some(6), Some(2), Some(1)],
+        "TUI must omit impossible keep (8 ch) on alac for 7.1 input"
+    );
+    assert_eq!(alac_setup.selected_channels(), Some(6));
+
+    // Even when a caller bypasses the TUI and sends `channels: None`, the sidecar still refuses.
     let orig_id = harness.app.state.tracks[0].id.clone();
     let track_count_before = harness.app.state.tracks.len();
-    harness.key(KeyCode::Enter);
+    harness.app.stop_encoding();
+    mkvtui::session::apply(
+        &mut harness.core,
+        &mut harness.encoder,
+        &mut harness.app,
+        mkvtui::command::Request::Encode {
+            track: orig_id.clone(),
+            codec: Some("alac".to_owned()),
+            bitrate: None,
+            channels: None,
+        },
+        &mut None,
+    );
     assert!(
         harness.app.pending_encode().is_none(),
         "refused encode stayed pending"

@@ -504,6 +504,7 @@ impl Host for StubHost {
                 application.open_encode(Source {
                     channels: Some(6),
                     bitrate_bps: Some(640_000),
+                    ..Source::default()
                 });
             }
             Request::Encode { track, .. } => {

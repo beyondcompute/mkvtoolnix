@@ -206,21 +206,24 @@ timestamps do not survive re-encoding; both `mkvtui` and
 
 ### Encoder capability discovery, layouts, and decode errors
 
-The local `ffmpeg` build determines available encoders and channel layouts, so
-they are queried before presenting options. Bitrate defaults account for channel
-count, and lossless encoders omit bitrate selection. Lossy `libopus` normalizes
-`5.1(side)` / `7.1(wide)` to canonical layouts (`5.1` / `7.1`) rather than
-changing channel-mapping family, and lossy `aac_at` maps `5.1` to `5.1(side)`.
-Lossless encoders (`alac`, `alac_at`, `flac`, etc.) keep a direct
-layout-preserving path without remixing and refuse incompatible layouts (such as
-standard `7.1` on `alac` or `alac_at`, where FFmpeg otherwise folds surround
-pairs into `7.1(wide)`/`6.1(back)` or zeroes channels); `aac_at` also refuses
-standard `7.1` for the same reason. Explicit channel downmixing via `channels`
-(`1` for mono, `2` for stereo, `6` for 5.1) in `encode.run` opts into
+The local `ffmpeg` build determines available encoders, channel layouts, and
+sample formats, so they are queried before presenting options and failed probes
+are never cached. Bitrate defaults account for channel count, AC-3 ladders snap
+to ATSC A/52 bitrates, and lossless or fixed-bitrate PCM encoders (`pcm_alaw`,
+`pcm_mulaw`, `pcm_vidc`) omit bitrate selection. Shared layout/codec rules live
+in `encode-protocol` so `mkvtui` and `mtx-encode` agree on capabilities. Lossy
+`libopus` normalizes only speaker-preserving equivalents (`5.1(side)` → `5.1`,
+`6.1(back)` → `6.1`, `7.1(wide)` → `7.1`) and refuses layouts that would drop
+LFE (`2.1`, `3.1`, `4.1`) or fold speakers (`6.0`, `7.0`, `5.1.2`). Apple's
+`aac_at` is restricted to `AAC_AT_SAFE_LAYOUTS` (`mono`, `stereo`, `3.0`,
+`5.0(side)`, `5.1(side)`) because CoreAudio silently zeroes/permutes `quad`,
+`4.0`, `6.0`, `6.1`, `7.1(wide)`, and `octagonal` in FFmpeg 9.1. `alac_at`
+refuses >16-bit/float lossless sources because CoreAudio only declares
+`s16 u8`. Explicit channel downmixing via `channels` (`1` for mono, `2` for
+stereo, `6` for 5.1) in `encode.run` opts into
 `aresample=ochl=<layout>:rematrix_maxval=1.0` to prevent clipping while
-unblocking `7.1 -> 5.1` and `7.1 -> stereo` on `alac`, `alac_at`, `aac_at`,
-`flac`, and `libopus`; `channels` omitted keeps silent remixing refused, and
-same-channel/upmix targets are rejected upfront.
+requiring a known source channel count and rejecting same-channel/upmix targets
+and incompatible layouts upfront.
 
 In `mkvtui`, re-encode (`r`) stays available on lossy sources, preselecting
 the matching codec and exact source bitrate when keeping source channels, while

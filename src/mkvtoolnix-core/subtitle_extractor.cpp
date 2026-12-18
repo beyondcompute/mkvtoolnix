@@ -347,6 +347,7 @@ verifyMatroskaSubtitleTrack(QString const &fileName,
                             int64_t trackId,
                             uint64_t expectedUid,
                             QString const &expectedExtension,
+                            bool allowSsaFamily,
                             QString &error) {
   QString actualCodecId;
   if (!verifyMatroskaTrackBinding(fileName,
@@ -360,7 +361,12 @@ verifyMatroskaSubtitleTrack(QString const &fileName,
 
   if (!expectedExtension.isEmpty()) {
     auto const actualExt = subtitleExtensionFor({}, actualCodecId);
-    if (!actualExt || (actualExt->compare(expectedExtension, Qt::CaseInsensitive) != 0)) {
+    auto const matchesExact = actualExt && (actualExt->compare(expectedExtension, Qt::CaseInsensitive) == 0);
+    auto const matchesSsaFamily = allowSsaFamily
+                               && (expectedExtension.compare(Q("ass"), Qt::CaseInsensitive) == 0)
+                               && actualExt
+                               && (actualExt->compare(Q("ssa"), Qt::CaseInsensitive) == 0);
+    if (!matchesExact && !matchesSsaFamily) {
       error = Q("Track ID %1 in %2 no longer matches the expected subtitle codec (%3); reopen the file to refresh its tracks.")
                 .arg(trackId).arg(fileName, expectedExtension);
       return false;
@@ -451,7 +457,7 @@ runExtraction(ExtractJob const &job,
     if constexpr (std::is_same_v<Target, SubtitleExtractTarget>) {
       if (job.directMatroska) {
         QString verifyError;
-        if (!verifyMatroskaSubtitleTrack(normalizedSources.first(), target.trackId, target.expectedTrackUid, target.expectedSubtitleExtension, verifyError)) {
+        if (!verifyMatroskaSubtitleTrack(normalizedSources.first(), target.trackId, target.expectedTrackUid, target.expectedSubtitleExtension, target.allowSsaFamily, verifyError)) {
           reportLine(outcome, callbacks, verifyError, 'e');
           return false;
         }
@@ -477,7 +483,7 @@ runExtraction(ExtractJob const &job,
         }
 
         QString verifyError;
-        if (!verifyMatroskaSubtitleTrack(scratchMkv, 0, 0, target.expectedSubtitleExtension, verifyError)) {
+        if (!verifyMatroskaSubtitleTrack(scratchMkv, 0, 0, target.expectedSubtitleExtension, target.allowSsaFamily, verifyError)) {
           reportLine(outcome, callbacks, verifyError, 'e');
           return false;
         }

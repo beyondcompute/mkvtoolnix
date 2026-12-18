@@ -279,6 +279,14 @@ impl State {
                 continue;
             }
 
+            if self
+                .source_of(track)
+                .is_some_and(|file| file.is_incomplete() || file.is_missing() || file.stale)
+            {
+                missing += 1;
+                continue;
+            }
+
             match track.size_in_bytes() {
                 Some(size) => bytes = bytes.saturating_add(size),
                 None => missing += 1,
@@ -814,6 +822,14 @@ impl Track {
             .get("codec_id")
             .and_then(serde_json::Value::as_str);
         let lower = self.codec_display().to_ascii_lowercase();
+
+        // Check lossy PCM/ADPCM names before matching substring "pcm" as lossless.
+        if ["adpcm", "a-law", "alaw", "mu-law", "mulaw", "ulaw"]
+            .iter()
+            .any(|needle| lower.contains(needle))
+        {
+            return AudioQuality::Lossy;
+        }
 
         if self.has_a_real_bit_depth()
             || matches!(codec_id, Some("A_APE" | "A_MAC"))
@@ -1584,6 +1600,56 @@ mod tests {
         let track = track_from(r#"{"id":"t0","type":"audio","properties":{"audio_channels":2}}"#);
         assert_eq!(track.size_in_bytes(), None);
         assert_eq!(track.human_size(), "");
+    }
+
+    #[test]
+    fn projection_excludes_incomplete_missing_and_stale_sources() {
+        for (completeness, stale) in [
+            ("short", false),
+            ("sparse", false),
+            ("missing", false),
+            ("complete", true),
+        ] {
+            let alone: State = serde_json::from_value(serde_json::json!({
+                "files": [{ "id": "f0", "completeness": completeness, "stale": stale }],
+                "tracks": [{
+                    "id": "t0", "type": "video", "file": "f0", "copy": true,
+                    "properties": { "tag_number_of_bytes": 1000 }
+                }]
+            }))
+            .unwrap();
+            assert_eq!(
+                alone.projection(),
+                Projection::Unknown,
+                "completeness={completeness} stale={stale} alone must be Unknown"
+            );
+
+            let mixed: State = serde_json::from_value(serde_json::json!({
+                "files": [
+                    { "id": "f0", "completeness": "complete", "stale": false },
+                    { "id": "f1", "completeness": completeness, "stale": stale }
+                ],
+                "tracks": [
+                    {
+                        "id": "t0", "type": "video", "file": "f0", "copy": true,
+                        "properties": { "tag_number_of_bytes": 2048 }
+                    },
+                    {
+                        "id": "t1", "type": "audio", "file": "f1", "copy": true,
+                        "properties": { "tag_number_of_bytes": 4096 }
+                    }
+                ]
+            }))
+            .unwrap();
+            assert_eq!(
+                mixed.projection(),
+                Projection::Floor {
+                    bytes: std::num::NonZeroU64::new(2048).unwrap(),
+                    missing: std::num::NonZeroUsize::new(1).unwrap(),
+                },
+                "completeness={completeness} stale={stale} mixed must Floor over healthy bytes only"
+            );
+        }
     }
 
     #[test]
@@ -2634,6 +2700,18 @@ mod tests {
         assert_eq!(
             track_with("Proprietary Audio", Some("A_FUTURE")).audio_quality(),
             AudioQuality::Unknown
+        );
+        assert_eq!(
+            track_with("PCM A-law", None).audio_quality(),
+            AudioQuality::Lossy
+        );
+        assert_eq!(
+            track_with("PCM mu-law", None).audio_quality(),
+            AudioQuality::Lossy
+        );
+        assert_eq!(
+            track_with("ADPCM", None).audio_quality(),
+            AudioQuality::Lossy
         );
     }
 

@@ -404,6 +404,7 @@ mod tests {
                 application.open_encode(app::Source {
                     channels: Some(6),
                     bitrate_bps: Some(448_000),
+                    ..app::Source::default()
                 });
             }),
             ("the overwrite question", |application| {

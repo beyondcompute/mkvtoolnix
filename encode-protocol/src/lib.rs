@@ -26,6 +26,91 @@ use serde::{Deserialize, Serialize};
 /// muxing remain available.
 pub const PROTOCOL_VERSION: i64 = 2;
 
+/// Layouts verified not to drop or permute channels on Apple's `aac_at` encoder.
+pub const AAC_AT_SAFE_LAYOUTS: &[&str] = &["mono", "stereo", "3.0", "5.0(side)", "5.1(side)"];
+
+/// Layouts accepted losslessly by Apple's `alac_at` encoder without silent truncation/zeroing.
+pub const ALAC_AT_LOSSLESS_LAYOUTS: &[&str] = &["mono", "stereo", "3.0", "5.0", "5.1"];
+
+/// Layouts accepted losslessly by FFmpeg's native `alac` encoder.
+pub const ALAC_SUPPORTED_LAYOUTS: &[&str] = &[
+    "mono",
+    "stereo",
+    "3.0",
+    "4.0",
+    "5.0",
+    "5.1",
+    "6.1(back)",
+    "7.1(wide)",
+];
+
+/// Legal AC-3 frame bitrates in kb/s (ATSC A/52 table).
+pub const AC3_VALID_BITRATES_KBPS: &[u32] = &[
+    32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640,
+];
+
+/// Lossy PCM codecs whose bitrate is fixed by sample rate and channels (ignoring `-b:a`).
+pub fn is_fixed_bitrate_codec(codec: &str) -> bool {
+    matches!(
+        codec,
+        "pcm_alaw" | "pcm_alaw_at" | "pcm_mulaw" | "pcm_mulaw_at" | "pcm_vidc"
+    )
+}
+
+/// Whether a codec is inherently lossless (paired with `ffmpeg -codecs` lossless flags).
+pub fn is_lossless_codec(codec: &str) -> bool {
+    matches!(
+        codec,
+        "flac" | "alac" | "alac_at" | "wavpack" | "truehd" | "mlp" | "ape" | "shorten" | "tak" | "tta"
+    ) || (codec.starts_with("pcm_") && !is_fixed_bitrate_codec(codec))
+}
+
+/// Whether an FFmpeg sample format carries more than 16-bit integer precision.
+pub fn is_high_bit_depth_sample_format(fmt: &str) -> bool {
+    matches!(
+        fmt,
+        "s32" | "s32p" | "s64" | "s64p" | "flt" | "fltp" | "dbl" | "dblp"
+    )
+}
+
+/// Speaker-equivalent surround layout spelling accepted interchangeably (side vs back).
+pub fn surround_equivalent(layout: &str) -> Option<&'static str> {
+    match layout {
+        "5.1" => Some("5.1(side)"),
+        "5.1(side)" => Some("5.1"),
+        "5.0" => Some("5.0(side)"),
+        "5.0(side)" => Some("5.0"),
+        _ => None,
+    }
+}
+
+/// Canonical speaker-preserving layout name for `libopus`.
+///
+/// Only maps layouts with identical speaker roles (never dropping LFE from
+/// `2.1`/`3.1`/`4.1` or folding height/back channels such as `6.0`/`7.0`/`5.1.2`).
+pub fn libopus_canonical_layout(layout: &str) -> Option<&'static str> {
+    match layout {
+        "mono" => Some("mono"),
+        "stereo" => Some("stereo"),
+        "3.0" => Some("3.0"),
+        "quad" => Some("quad"),
+        "5.0" | "5.0(side)" => Some("5.0"),
+        "5.1" | "5.1(side)" => Some("5.1"),
+        "6.1" | "6.1(back)" => Some("6.1"),
+        "7.1" | "7.1(wide)" | "7.1(wide-side)" => Some("7.1"),
+        _ => None,
+    }
+}
+
+/// Largest valid AC-3 bitrate `<= kbps` (or the minimum `32` kb/s).
+pub fn snap_ac3_bitrate(kbps: u32) -> u32 {
+    AC3_VALID_BITRATES_KBPS
+        .iter()
+        .copied()
+        .rfind(|&v| v <= kbps)
+        .unwrap_or(AC3_VALID_BITRATES_KBPS[0])
+}
+
 /// Method names, spelled once for the client that sends them and the server that
 /// dispatches on them.
 pub mod method {
@@ -179,6 +264,10 @@ pub struct About {
     pub bitrate: Option<u64>,
     #[serde(rename = "durationMs")]
     pub duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<String>,
+    #[serde(default, rename = "sampleFormat", skip_serializing_if = "Option::is_none")]
+    pub sample_format: Option<String>,
 }
 
 /// `encode.run`: it started, and this is the command line it started.
@@ -529,5 +618,63 @@ mod tests {
             serde_json::json!({ "kind": "mpeg-ps", "streamId": 189, "subStreamId": 128 })
         );
         assert_eq!(serde_json::from_value::<Run>(run_json).unwrap().selector, ac3);
+    }
+
+    #[test]
+    fn about_round_trips_optional_layout_and_sample_format() {
+        let minimal = About {
+            channels: Some(2),
+            bitrate: None,
+            duration_ms: Some(1_000),
+            ..About::default()
+        };
+        let min_json = serde_json::to_value(&minimal).unwrap();
+        assert!(min_json.get("layout").is_none());
+        assert!(min_json.get("sampleFormat").is_none());
+        let decoded: About = serde_json::from_value(serde_json::json!({
+            "channels": 6,
+            "bitrate": 448000,
+            "durationMs": 5000
+        }))
+        .unwrap();
+        assert_eq!(decoded.layout, None);
+        assert_eq!(decoded.sample_format, None);
+
+        let full = About {
+            channels: Some(8),
+            bitrate: Some(1_500_000),
+            duration_ms: Some(5_000),
+            layout: Some("7.1".into()),
+            sample_format: Some("s32".into()),
+        };
+        let full_json = serde_json::to_value(&full).unwrap();
+        assert_eq!(full_json["layout"], "7.1");
+        assert_eq!(full_json["sampleFormat"], "s32");
+        let back: About = serde_json::from_value(full_json).unwrap();
+        assert_eq!(back.layout.as_deref(), Some("7.1"));
+        assert_eq!(back.sample_format.as_deref(), Some("s32"));
+    }
+
+    #[test]
+    fn shared_codec_capability_helpers_stay_consistent() {
+        assert!(is_fixed_bitrate_codec("pcm_alaw"));
+        assert!(is_fixed_bitrate_codec("pcm_mulaw"));
+        assert!(is_fixed_bitrate_codec("pcm_vidc"));
+        assert!(!is_lossless_codec("pcm_alaw"));
+        assert!(!is_lossless_codec("pcm_mulaw"));
+        assert!(is_lossless_codec("pcm_s24le"));
+        assert!(is_lossless_codec("flac"));
+        assert!(is_high_bit_depth_sample_format("s32"));
+        assert!(is_high_bit_depth_sample_format("fltp"));
+        assert!(!is_high_bit_depth_sample_format("s16"));
+        assert_eq!(libopus_canonical_layout("5.1(side)"), Some("5.1"));
+        assert_eq!(libopus_canonical_layout("2.1"), None);
+        assert_eq!(libopus_canonical_layout("3.1"), None);
+        assert_eq!(libopus_canonical_layout("4.1"), None);
+        assert_eq!(libopus_canonical_layout("6.0"), None);
+        assert_eq!(libopus_canonical_layout("5.1.2"), None);
+        assert_eq!(snap_ac3_bitrate(288), 256);
+        assert_eq!(snap_ac3_bitrate(480), 448);
+        assert_eq!(snap_ac3_bitrate(10), 32);
     }
 }

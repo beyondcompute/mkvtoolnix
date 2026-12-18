@@ -24,6 +24,67 @@ use std::process::{Child, Command, Stdio};
 /// flag rule alone.
 const LOSSLESS_ONLY_HYBRID_ENCODERS: &[&str] = &["wavpack"];
 
+/// Encoders that appear in `ffmpeg -encoders` but are pseudo/unmuxable formats for Matroska.
+const UNSUPPORTED_AUDIO_ENCODERS: &[&str] = &[
+    "anull",
+    "comfortnoise",
+    "dsd_msbf",
+    "dsd_lsbf",
+    "dsd_msbf_planar",
+    "dsd_lsbf_planar",
+];
+
+/// Static encoder capabilities reported by `ffmpeg -hide_banner -h encoder=<name>`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EncoderInfo {
+    pub layouts: Vec<String>,
+    pub sample_formats: Vec<String>,
+}
+
+fn parse_channel_layouts(listed: &str) -> Vec<String> {
+    let tokens: Vec<&str> = listed.split_whitespace().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        if i + 2 < tokens.len()
+            && tokens[i].parse::<u32>().is_ok()
+            && tokens[i + 1] == "channels"
+            && tokens[i + 2].starts_with('(')
+        {
+            let mut phrase = format!("{} {} {}", tokens[i], tokens[i + 1], tokens[i + 2]);
+            let mut j = i + 3;
+            while !phrase.ends_with(')') && j < tokens.len() {
+                phrase.push(' ');
+                phrase.push_str(tokens[j]);
+                j += 1;
+            }
+            out.push(phrase);
+            i = j;
+        } else {
+            out.push(tokens[i].to_owned());
+            i += 1;
+        }
+    }
+    out
+}
+
+fn parse_encoder_info(text: &str) -> EncoderInfo {
+    let layouts = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("Supported channel layouts:"))
+        .map(parse_channel_layouts)
+        .unwrap_or_default();
+    let sample_formats = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("Supported sample formats:"))
+        .map(|listed| listed.split_whitespace().map(str::to_owned).collect())
+        .unwrap_or_default();
+    EncoderInfo {
+        layouts,
+        sample_formats,
+    }
+}
+
 /// A local path as ffmpeg should be given it.
 ///
 /// ffmpeg reads a leading `name:` as a protocol (`Show: Ep 1.mkv` fails with
@@ -95,39 +156,25 @@ impl Ffmpeg {
     /// downmixing them.
     ///
     /// Empty when the encoder declares nothing, which several do.
-    pub fn channel_layouts(&self, encoder: &str) -> Vec<String> {
-        let Ok(output) = Command::new(&self.path)
+    /// Queries the declared channel layouts and sample formats for `encoder`.
+    /// Fails closed on spawn errors or non-zero exit status so callers never
+    /// cache empty capabilities on transient failures.
+    pub fn encoder_info(&self, encoder: &str) -> Result<EncoderInfo, String> {
+        let output = Command::new(&self.path)
             .args(["-hide_banner", "-h"])
             .arg(format!("encoder={encoder}"))
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .output()
-        else {
-            return Vec::new();
-        };
+            .map_err(|error| format!("could not inspect ffmpeg encoder {encoder}: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "ffmpeg failed to describe encoder {encoder} (exit {})",
+                output.status
+            ));
+        }
 
-        String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .find_map(|line| {
-                line.trim()
-                    .strip_prefix("Supported channel layouts:")
-                    .map(str::to_owned)
-            })
-            .map(|listed| {
-                listed
-                    .split_whitespace()
-                    // ffmpeg spells the layouts it has no name for as "2
-                    // channels (FC+LFE)", which is prose rather than something
-                    // `aformat` accepts. Three tokens, none of them a layout.
-                    .filter(|token| {
-                        (*token != "channels")
-                            && !token.starts_with('(')
-                            && token.parse::<u32>().is_err()
-                    })
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default()
+        Ok(parse_encoder_info(&String::from_utf8_lossy(&output.stdout)))
     }
 
     /// The encoders whose codec is lossless, as ffmpeg reports it.
@@ -142,17 +189,21 @@ impl Ffmpeg {
     /// A codec flagged both `L` and `S` is a hybrid format (DTS, WavPack), and
     /// the flags alone cannot say which side ffmpeg's encoder writes; see
     /// [`LOSSLESS_ONLY_HYBRID_ENCODERS`].
-    pub fn lossless_encoders(&self) -> HashSet<String> {
-        let Ok(output) = Command::new(&self.path)
+    pub fn lossless_encoders(&self) -> Result<HashSet<String>, String> {
+        let output = Command::new(&self.path)
             .args(["-hide_banner", "-codecs"])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .output()
-        else {
-            return HashSet::new();
-        };
+            .map_err(|error| format!("could not query ffmpeg codecs: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "ffmpeg -codecs failed (exit {})",
+                output.status
+            ));
+        }
 
-        lossless_in(&String::from_utf8_lossy(&output.stdout))
+        Ok(lossless_in(&String::from_utf8_lossy(&output.stdout)))
     }
 
     /// What the source track actually is: how many channels, how many bits per
@@ -227,22 +278,26 @@ impl Ffmpeg {
     /// Parsed from `ffmpeg -encoders`, whose lines look like
     /// ` A....D libopus              libopus Opus`. The first column is flags:
     /// position 0 is the media type, so "A" is what is wanted here.
-    pub fn audio_encoders(&self) -> Vec<(String, String)> {
-        let Ok(output) = Command::new(&self.path)
+    pub fn audio_encoders(&self) -> Result<Vec<(String, String)>, String> {
+        let output = Command::new(&self.path)
             .args(["-hide_banner", "-encoders"])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .output()
-        else {
-            return Vec::new();
-        };
+            .map_err(|error| format!("could not query ffmpeg encoders: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "ffmpeg -encoders failed (exit {})",
+                output.status
+            ));
+        }
 
         // ffmpeg prints a legend before the list -- " V..... = Video",
         // " A..... = Audio" and so on -- terminated by a line of dashes. The
         // legend's lines have the same shape as an encoder's, so reading from
         // the top produced an encoder called "=" that ffmpeg would reject if
         // anyone chose it. Everything before the separator is prose.
-        audio_encoders_in(&String::from_utf8_lossy(&output.stdout))
+        Ok(audio_encoders_in(&String::from_utf8_lossy(&output.stdout)))
     }
 }
 
@@ -277,6 +332,9 @@ fn audio_encoders_in(text: &str) -> Vec<(String, String)> {
 
             let rest = rest.trim_start();
             let (name, description) = rest.split_once(' ').unwrap_or((rest, ""));
+            if UNSUPPORTED_AUDIO_ENCODERS.contains(&name) {
+                return None;
+            }
 
             Some((name.to_owned(), description.trim().to_owned()))
         })
@@ -289,11 +347,14 @@ pub struct Job {
     pub source: PathBuf,
     /// What the chosen encoder will accept. Empty means it did not declare any.
     pub layouts: Vec<String>,
+    /// Supported sample formats reported by `ffmpeg -h encoder=<name>`.
+    pub sample_formats: Vec<String>,
     /// Whether the chosen encoder is lossless (lossless jobs refuse incompatible remixes).
     pub lossless: bool,
-    /// Source channel count and layout name from `ffmpeg -i` (when known).
+    /// Source channel count, layout name, and sample format from `ffmpeg -i` (when known).
     pub source_channels: Option<u16>,
     pub source_layout: Option<String>,
+    pub source_sample_format: Option<String>,
     /// The track to take, as mkvmerge numbers them -- which is what the state a
     /// front-end is holding calls `trackId`. ffmpeg is told `-map 0:<id>`.
     pub track: u64,
@@ -314,36 +375,17 @@ pub struct Job {
     pub output_ts_offset_us: Option<i64>,
 }
 
-/// Whether a codec is inherently lossless (paired with `ffmpeg -encoders` lossless flags).
+/// Whether a codec is inherently lossless (paired with `ffmpeg -codecs` lossless flags).
 pub fn is_lossless_codec(codec: &str) -> bool {
-    matches!(
-        codec,
-        "flac" | "alac" | "alac_at" | "wavpack" | "truehd" | "mlp" | "ape" | "shorten" | "tak" | "tta"
-    ) || codec.starts_with("pcm_")
+    encode_protocol::is_lossless_codec(codec)
 }
 
-fn libopus_canonical_layout(channels: u16) -> Option<&'static str> {
-    match channels {
-        1 => Some("mono"),
-        2 => Some("stereo"),
-        3 => Some("3.0"),
-        4 => Some("quad"),
-        5 => Some("5.0"),
-        6 => Some("5.1"),
-        7 => Some("6.1"),
-        8 => Some("7.1"),
-        _ => None,
-    }
-}
-
-fn surround_equivalent(layout: &str) -> Option<&'static str> {
-    match layout {
-        "5.1" => Some("5.1(side)"),
-        "5.1(side)" => Some("5.1"),
-        "5.0" => Some("5.0(side)"),
-        "5.0(side)" => Some("5.0"),
-        _ => None,
-    }
+fn is_16bit_capped_encoder(codec: &str, sample_formats: &[String]) -> bool {
+    codec == "alac_at"
+        || (!sample_formats.is_empty()
+            && sample_formats
+                .iter()
+                .all(|fmt| matches!(fmt.as_str(), "u8" | "u8p" | "s16" | "s16p")))
 }
 
 fn plan_lossless_layout(
@@ -354,13 +396,14 @@ fn plan_lossless_layout(
 ) -> Result<Option<String>, String> {
     // `alac_at` leaves `-h encoder=alac_at` layout list empty yet CoreAudio
     // silently zeroes surround channels beyond standard 5.1.
-    const ALAC_AT_LOSSLESS: &[&str] = &["mono", "stereo", "3.0", "5.0", "5.1"];
-
     let owned_alac_at: Vec<String>;
     let supported: &[String] = if !declared_layouts.is_empty() {
         declared_layouts
     } else if codec == "alac_at" {
-        owned_alac_at = ALAC_AT_LOSSLESS.iter().map(|s| (*s).to_owned()).collect();
+        owned_alac_at = encode_protocol::ALAC_AT_LOSSLESS_LAYOUTS
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
         &owned_alac_at
     } else {
         return Ok(None);
@@ -393,77 +436,76 @@ fn plan_lossless_layout(
 fn plan_lossy_layout(
     codec: &str,
     declared_layouts: &[String],
-    source_channels: Option<u16>,
+    _source_channels: Option<u16>,
     source_layout: Option<&str>,
 ) -> Result<Option<String>, String> {
-    const CANONICAL: &str = "7.1|6.1|5.1|5.0|quad|3.0|stereo|mono";
-
-    if codec == "aac_at"
-        && source_layout == Some("7.1")
-        && !declared_layouts.iter().any(|candidate| candidate == "7.1")
-    {
-        return Err(
-            "aac_at does not support standard 7.1 surround without dropping or remixing channels; choose aac or libopus"
-                .to_owned(),
-        );
+    // Apple's `aac_at` claims quad/4.0/6.0/6.1/7.0/7.1(wide)/octagonal in `-h`,
+    // yet silently zeroes or permutes channels on all of them in ffmpeg 9.1.
+    if codec == "aac_at" {
+        let Some(layout) = source_layout else {
+            return Err(
+                "aac_at requires a known source channel layout to preserve channels safely; choose a downmix target or aac/libopus"
+                    .to_owned(),
+            );
+        };
+        let declared_allows = |name: &str| {
+            declared_layouts.is_empty()
+                || declared_layouts.iter().any(|candidate| candidate == name)
+        };
+        if encode_protocol::AAC_AT_SAFE_LAYOUTS.contains(&layout) && declared_allows(layout) {
+            return Ok(None);
+        }
+        if let Some(equiv) = encode_protocol::surround_equivalent(layout)
+            && encode_protocol::AAC_AT_SAFE_LAYOUTS.contains(&equiv)
+            && declared_allows(equiv)
+        {
+            return Ok(Some(equiv.to_owned()));
+        }
+        return Err(format!(
+            "aac_at does not safely support channel layout {layout} (verified: {}); choose a downmix target, aac, or libopus",
+            encode_protocol::AAC_AT_SAFE_LAYOUTS.join(", ")
+        ));
     }
 
-    let effective_channels = source_channels.or_else(|| source_layout.and_then(channels_in));
-
     if !declared_layouts.is_empty() {
-        if let Some(layout) = source_layout {
-            if declared_layouts.iter().any(|candidate| candidate == layout) {
-                return Ok(None);
-            }
-            if let Some(equiv) = surround_equivalent(layout)
-                && declared_layouts.iter().any(|candidate| candidate == equiv)
-            {
-                return Ok(Some(equiv.to_owned()));
-            }
-        }
-        if let Some(channels) = effective_channels {
-            let matching: Vec<&str> = declared_layouts
-                .iter()
-                .map(String::as_str)
-                .filter(|candidate| channels_in(candidate) == Some(channels))
-                .collect();
-            if !matching.is_empty() {
-                if source_layout.is_some_and(|layout| layout.contains(".1")) {
-                    let with_lfe: Vec<&str> = matching
-                        .iter()
-                        .copied()
-                        .filter(|candidate| candidate.contains(".1"))
-                        .collect();
-                    if !with_lfe.is_empty() {
-                        return Some(with_lfe.join("|")).map_or(Ok(None), |v| Ok(Some(v)));
-                    }
-                }
-                return Ok(Some(matching.join("|")));
-            }
+        let Some(layout) = source_layout else {
             return Err(format!(
-                "{codec} does not support {channels}-channel audio (supported layouts: {}); choose a downmix target or another encoder",
-                declared_layouts.join(", ")
+                "{codec} requires a known source channel layout to preserve channels safely; choose a downmix target or another encoder"
             ));
+        };
+        if declared_layouts.iter().any(|candidate| candidate == layout) {
+            return Ok(None);
         }
-        return Ok(Some(declared_layouts.join("|")));
+        if let Some(equiv) = encode_protocol::surround_equivalent(layout)
+            && declared_layouts.iter().any(|candidate| candidate == equiv)
+        {
+            return Ok(Some(equiv.to_owned()));
+        }
+        return Err(format!(
+            "{codec} does not support channel layout {layout} without remixing (supported: {}); choose a downmix target or another encoder",
+            declared_layouts.join(", ")
+        ));
     }
 
     // Only `libopus` needs canonical layout normalization when an encoder declares nothing;
     // native `aac`, lossless codecs (`flac`), etc. handle layouts directly.
     if codec == "libopus" {
-        if let Some(channels) = effective_channels {
-            return match libopus_canonical_layout(channels) {
-                Some(target) => Ok(if source_layout == Some(target) {
-                    None
-                } else {
-                    Some(target.to_owned())
-                }),
-                None => Err(format!(
-                    "libopus does not support {channels}-channel audio; choose a downmix target or another encoder"
-                )),
-            };
-        }
-        return Ok(Some(CANONICAL.to_owned()));
+        let Some(layout) = source_layout else {
+            return Err(
+                "libopus requires a known source channel layout to preserve channels safely; choose a downmix target or another encoder"
+                    .to_owned(),
+            );
+        };
+        return match encode_protocol::libopus_canonical_layout(layout) {
+            Some(target) => Ok(if layout == target {
+                None
+            } else {
+                Some(target.to_owned())
+            }),
+            None => Err(format!(
+                "libopus does not support channel layout {layout} without dropping or remapping channels; choose a downmix target or flac"
+            )),
+        };
     }
 
     Ok(None)
@@ -474,6 +516,17 @@ fn downmix_target_layout<'a>(
     target: u16,
     declared_layouts: &'a [String],
 ) -> Result<&'a str, String> {
+    if codec == "aac_at" {
+        return match target {
+            1 => Ok("mono"),
+            2 => Ok("stereo"),
+            6 => Ok("5.1(side)"),
+            other => Err(format!(
+                "unsupported target channel count {other}; supported downmix targets are 1 (mono), 2 (stereo), and 6 (5.1)"
+            )),
+        };
+    }
+
     let preferred = match target {
         1 => "mono",
         2 => "stereo",
@@ -495,14 +548,8 @@ fn downmix_target_layout<'a>(
     {
         return Ok(side.as_str());
     }
-    if let Some(same_count) = declared_layouts
-        .iter()
-        .find(|l| channels_in(l) == Some(target))
-    {
-        return Ok(same_count.as_str());
-    }
     Err(format!(
-        "{codec} does not support {target}-channel audio (supported layouts: {}); choose a lower downmix target or another encoder",
+        "{codec} does not support {target}-channel downmix layout {preferred} (supported layouts: {}); choose a lower downmix target or another encoder",
         declared_layouts.join(", ")
     ))
 }
@@ -616,26 +663,31 @@ impl Job {
                 if self.target_channels.is_some() {
                     return Err("channels cannot be set with stream copy (no codec)".to_owned());
                 }
+                if self.bitrate.is_some() {
+                    return Err("bitrate cannot be set with stream copy (no codec)".to_owned());
+                }
                 arguments.extend(["-c".into(), "copy".into()]);
             }
             Some(codec) => {
+                let effective_lossless = self.lossless || is_lossless_codec(codec);
+                if self.bitrate.is_some()
+                    && (effective_lossless || encode_protocol::is_fixed_bitrate_codec(codec))
+                {
+                    return Err(format!("bitrate cannot be set for {codec}"));
+                }
                 // Before the codec, because it is an input filter.
-                //
-                // The fallback is for encoders that declare nothing -- libopus
-                // among them, which is the one that started this. These are the
-                // layouts always spelled the canonical way, so asking for them
-                // is asking ffmpeg to normalise, and 5.1(side) becomes the 5.1
-                // that libopus does accept. Lossless codecs (such as flac) are
-                // skipped when no layouts are declared so non-standard lossless
-                // layouts (2.1, 3.1, 4.1, 6.0, 6.1, 7.0) are not remixed.
                 const AAC_AT_RATES: &str =
                     "48000|44100|32000|24000|22050|16000|12000|11025|8000";
                 let downmix_layout = match self.target_channels {
                     None => None,
                     Some(target) => {
-                        if let Some(src) = self.source_channels
-                            && src <= target
-                        {
+                        let Some(src) = self.source_channels else {
+                            return Err(
+                                "cannot downmix without knowing the source channel count"
+                                    .to_owned(),
+                            );
+                        };
+                        if src <= target {
                             return Err(format!(
                                 "cannot downmix {src}-channel audio to {target} channels"
                             ));
@@ -647,11 +699,22 @@ impl Job {
                 let effective_layout = downmix_layout.or(self.source_layout.as_deref());
                 let layout_filter = plan_audio_layout(
                     codec,
-                    self.lossless,
+                    effective_lossless,
                     &self.layouts,
                     effective_channels,
                     effective_layout,
                 )?;
+                if effective_lossless
+                    && is_16bit_capped_encoder(codec, &self.sample_formats)
+                    && let Some(fmt) = self
+                        .source_sample_format
+                        .as_deref()
+                        .filter(|fmt| encode_protocol::is_high_bit_depth_sample_format(fmt))
+                {
+                    return Err(format!(
+                        "{codec} only supports 16-bit integer output and would truncate {fmt} lossless audio; choose flac or alac"
+                    ));
+                }
                 let mut filter_chain: Vec<String> = Vec::new();
                 if let Some(ochl) = downmix_layout {
                     filter_chain.push(format!("aresample=ochl={ochl}:rematrix_maxval=1.0"));
@@ -1050,6 +1113,26 @@ fn audio_codec_in(line: &str) -> Option<&str> {
     (!token.is_empty()).then_some(token)
 }
 
+/// Extracts an FFmpeg `AVSampleFormat` token from a comma-separated stream field.
+fn sample_format_in(field: &str) -> Option<String> {
+    let token = field.split_whitespace().next()?;
+    matches!(
+        token,
+        "u8" | "s16"
+            | "s32"
+            | "s64"
+            | "flt"
+            | "dbl"
+            | "u8p"
+            | "s16p"
+            | "s32p"
+            | "s64p"
+            | "fltp"
+            | "dblp"
+    )
+    .then(|| token.to_owned())
+}
+
 /// Extracts the channel layout token from a comma-separated `ffmpeg -i` field, if valid.
 fn channel_layout_in(field: &str) -> Option<String> {
     let mut trimmed = field.trim();
@@ -1287,6 +1370,9 @@ pub fn resolve_source_by(
             found.channels = Some(ch);
             found.channel_layout = channel_layout_in(field);
         }
+        if found.sample_format.is_none() {
+            found.sample_format = sample_format_in(field);
+        }
     }
     if found.bitrate_bps.is_none() {
         found.bitrate_bps = stream_bps_metadata(text, line);
@@ -1348,6 +1434,7 @@ pub struct Source {
     /// Channels, which is what a sensible bitrate is a multiple of.
     pub channels: Option<u16>,
     pub channel_layout: Option<String>,
+    pub sample_format: Option<String>,
     pub bitrate_bps: Option<u64>,
     pub duration_ms: Option<u64>,
     /// What ffmpeg called the stream at the index asked about: "Audio", "Video",
@@ -1635,9 +1722,11 @@ Input #0, matroska,webm, from 'a.mkv':
         Job {
             source: "/media/incoming/Film.mkv".into(),
             layouts: Vec::new(),
+            sample_formats: Vec::new(),
             lossless: codec.is_some_and(super::is_lossless_codec),
             source_channels: None,
             source_layout: None,
+            source_sample_format: None,
             track: 1,
             output: "/media/incoming/Film.track1.mka".into(),
             codec: codec.map(str::to_owned),
@@ -1718,6 +1807,99 @@ Input #0, matroska,webm, from 'a.mkv':
         copy.source_channels = Some(6);
         copy.target_channels = Some(2);
         assert!(copy.validated_arguments().is_err());
+
+        // Downmix without known source channel count must refuse rather than risk upmixing.
+        let mut unknown_src = job(Some("libopus"));
+        unknown_src.source_channels = None;
+        unknown_src.target_channels = Some(2);
+        assert!(unknown_src.validated_arguments().is_err());
+
+        // Bitrate is refused on stream copy, lossless encoders, and fixed-bitrate PCM codecs.
+        let mut copy_br = job(None);
+        copy_br.bitrate = Some("128k".into());
+        assert!(copy_br.validated_arguments().is_err());
+
+        let mut flac_br = job(Some("flac"));
+        flac_br.bitrate = Some("320k".into());
+        assert!(flac_br.validated_arguments().is_err());
+
+        let mut alaw_br = job(Some("pcm_alaw"));
+        alaw_br.bitrate = Some("128k".into());
+        assert!(alaw_br.validated_arguments().is_err());
+    }
+
+    #[test]
+    fn encoder_info_preserves_unnamed_layouts_and_refuses_bit_depth_truncation_and_remixes() {
+        let info = super::parse_encoder_info(
+            "Encoder ac3:\n    Supported sample formats: fltp\n    Supported channel layouts: mono stereo 2 channels (FC+LFE) 4 channels (FL+FR+LFE+BC) 5.1(side) 5.1\n",
+        );
+        assert_eq!(info.sample_formats, vec!["fltp"]);
+        assert!(info.layouts.iter().any(|l| l == "2 channels (FC+LFE)"));
+        assert!(info.layouts.iter().any(|l| l == "4 channels (FL+FR+LFE+BC)"));
+
+        // Native unnamed AC-3 layout passes through verbatim with no -af.
+        let mut ac3_fc_lfe = job(Some("ac3"));
+        ac3_fc_lfe.layouts = info.layouts.clone();
+        ac3_fc_lfe.source_channels = Some(2);
+        ac3_fc_lfe.source_layout = Some("2 channels (FC+LFE)".into());
+        assert_eq!(value_of(&ac3_fc_lfe.validated_arguments().expect("native FC+LFE"), "-af"), None);
+
+        // AC-3 refuses 6.0 (no LFE) instead of remapping to 5.1.
+        let mut ac3_60 = job(Some("ac3"));
+        ac3_60.layouts = info.layouts;
+        ac3_60.source_channels = Some(6);
+        ac3_60.source_layout = Some("6.0".into());
+        assert!(ac3_60.validated_arguments().is_err());
+
+        // downmix_target_layout never substitutes 6.0 for 5.1 or binaural for stereo.
+        assert!(super::downmix_target_layout("weird", 6, &["6.0".to_owned()]).is_err());
+        assert!(super::downmix_target_layout("weird", 2, &["binaural".to_owned()]).is_err());
+
+        // alac_at refuses 24-bit/float lossless audio, allows s16.
+        let mut alac_at_24 = job(Some("alac_at"));
+        alac_at_24.source_channels = Some(2);
+        alac_at_24.source_layout = Some("stereo".into());
+        alac_at_24.source_sample_format = Some("s32".into());
+        assert!(alac_at_24.validated_arguments().is_err());
+
+        let mut alac_at_flt = alac_at_24.clone();
+        alac_at_flt.source_sample_format = Some("fltp".into());
+        assert!(alac_at_flt.validated_arguments().is_err());
+
+        let mut alac_at_16 = alac_at_24;
+        alac_at_16.source_sample_format = Some("s16".into());
+        assert!(alac_at_16.validated_arguments().is_ok());
+
+        // libopus refuses layouts whose speaker roles would drop LFE or fold channels.
+        for bad in ["2.1", "3.1", "4.1", "6.0", "7.0", "5.1.2"] {
+            let mut opus = job(Some("libopus"));
+            opus.source_channels = super::channels_in(bad);
+            opus.source_layout = Some(bad.to_owned());
+            assert!(
+                opus.validated_arguments().is_err(),
+                "libopus should refuse {bad} instead of dropping LFE or remapping"
+            );
+        }
+
+        // aac_at refuses every layout outside AAC_AT_SAFE_LAYOUTS (and its surround equivalents).
+        for bad in ["quad", "4.0", "6.0", "6.1", "7.0", "7.1", "7.1(wide)", "5.1.2", "octagonal"] {
+            let mut aac_at = job(Some("aac_at"));
+            aac_at.source_channels = super::channels_in(bad);
+            aac_at.source_layout = Some(bad.to_owned());
+            assert!(
+                aac_at.validated_arguments().is_err(),
+                "aac_at should refuse {bad}"
+            );
+        }
+
+        // Unmuxable pseudo-encoders are filtered out of audio_encoders_in.
+        let names: Vec<String> = audio_encoders_in(
+            " ------\n A....D anull  null audio\n A....D comfortnoise  RFC 3389\n A....D dsd_msbf  DSD\n A....D flac  FLAC\n",
+        )
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+        assert_eq!(names, vec!["flac"]);
     }
 
     #[test]
@@ -1830,7 +2012,10 @@ Input #0, matroska,webm, from 'a.mkv':
         // The same for the file's own title, which would otherwise be offered as
         // the title of the mux.
         for codec in [None, Some("libopus")] {
-            let arguments = job(codec).arguments();
+            let mut j = job(codec);
+            j.source_channels = Some(2);
+            j.source_layout = Some("stereo".to_owned());
+            let arguments = j.arguments();
             let what = codec.unwrap_or("a pass-through");
 
             assert_eq!(
@@ -1862,7 +2047,10 @@ Input #0, matroska,webm, from 'a.mkv':
         // it did not. A copy is the other way round: the bytes are the same
         // bytes, and the source's numbers are still true of them.
         let copied = job(None).arguments();
-        let encoded = job(Some("libopus")).arguments();
+        let mut opus = job(Some("libopus"));
+        opus.source_channels = Some(2);
+        opus.source_layout = Some("stereo".to_owned());
+        let encoded = opus.arguments();
 
         assert!(
             !copied.iter().any(|argument| argument == "NUMBER_OF_BYTES="),
@@ -1913,6 +2101,7 @@ Input #0, matroska,webm, from 'a.mkv':
             Source {
                 channels: Some(6),
                 channel_layout: Some("5.1(side)".to_owned()),
+                sample_format: Some("fltp".to_owned()),
                 bitrate_bps: Some(384_000),
                 duration_ms: Some(10_000),
                 kind: Some("Audio".to_owned()),
@@ -1936,6 +2125,8 @@ Input #0, matroska,webm, from '/tmp/audio_2s.mka':
         assert_eq!(parsed.output_ts_offset_us, Some(1_999_997));
 
         let mut j = job(Some("libopus"));
+        j.source_channels = Some(2);
+        j.source_layout = Some("stereo".to_owned());
         j.output_ts_offset_us = parsed.output_ts_offset_us;
         assert_eq!(
             value_of(&j.arguments(), "-output_ts_offset"),
@@ -2217,12 +2408,11 @@ Input #0, mpegts, from 'transport.ts':
             "native aac should not receive CANONICAL filter: {native_aac:?}"
         );
 
-        // Lossy libopus with no declared layouts gets canonical normalization.
-        let opus = job(Some("libopus")).arguments();
-        assert_eq!(
-            value_of(&opus, "-af"),
-            Some(OsStr::new("aformat=channel_layouts=7.1|6.1|5.1|5.0|quad|3.0|stereo|mono")),
-            "opus should use fallback canonical layout filter"
+        // Lossy libopus with unknown source layout fails closed instead of using a wildcard.
+        let opus_unknown = job(Some("libopus"));
+        assert!(
+            opus_unknown.validated_arguments().is_err(),
+            "libopus with unknown source layout must refuse instead of emitting wildcard CANONICAL"
         );
 
         // With known source channel count, libopus targets the exact canonical layout.
@@ -2551,11 +2741,14 @@ Input #0, mpegts, from 'multi.ts':
     #[test]
     fn tta_is_lossless_6_1_is_canonical_and_drain_handles_multibyte_tail() {
         assert!(super::is_lossless_codec("tta"));
-        let args = job(Some("libopus")).arguments();
+        let mut opus = job(Some("libopus"));
+        opus.source_channels = Some(7);
+        opus.source_layout = Some("6.1(back)".to_owned());
+        let args = opus.arguments();
         let af = value_of(&args, "-af")
             .and_then(OsStr::to_str)
-            .expect("libopus should have -af fallback");
-        assert!(af.contains("|6.1|"), "CANONICAL fallback missing 6.1: {af}");
+            .expect("libopus should normalize 6.1(back) to 6.1");
+        assert_eq!(af, "aformat=channel_layouts=6.1");
         assert!(
             value_of(&job(Some("tta")).arguments(), "-af").is_none(),
             "lossless tta should not inject channel-layout normalization"
@@ -2569,7 +2762,10 @@ Input #0, mpegts, from 'multi.ts':
 
     #[test]
     fn aac_at_adds_audiotoolbox_sample_rate_filter() {
-        let args = job(Some("aac_at")).arguments();
+        let mut j = job(Some("aac_at"));
+        j.source_channels = Some(2);
+        j.source_layout = Some("stereo".to_owned());
+        let args = j.arguments();
         let af = value_of(&args, "-af")
             .and_then(OsStr::to_str)
             .expect("aac_at should include -af");
@@ -2855,9 +3051,11 @@ mod proptests {
             let job = Job {
                 source: PathBuf::from("/tmp/in.mkv"),
                 layouts: layout.clone(),
+                sample_formats: Vec::new(),
                 lossless: codec.is_some_and(super::is_lossless_codec),
                 source_channels: None,
                 source_layout: None,
+                source_sample_format: None,
                 track: 1,
                 output: PathBuf::from("/tmp/out.mka"),
                 codec: codec.map(str::to_owned),
@@ -2866,7 +3064,10 @@ mod proptests {
                 duration_ms: Some(10_000),
                 output_ts_offset_us: None,
             };
-            let args = job.arguments();
+            let Ok(args) = job.validated_arguments() else {
+                // Constrained codecs with unknown source layout or bitrate on copy/lossless fail closed.
+                return Ok(());
+            };
             prop_assert!(args.windows(2).any(|w| w[0] == "-map_metadata:g" && w[1] == "-1"));
             let af = args
                 .windows(2)
@@ -2936,9 +3137,11 @@ mod proptests {
             let job = Job {
                 source: PathBuf::from("/tmp/in.mkv"),
                 layouts: declared_layouts.clone(),
+                sample_formats: Vec::new(),
                 lossless: super::is_lossless_codec(codec),
                 source_channels: Some(source_channels),
                 source_layout: source_layout.map(str::to_owned),
+                source_sample_format: None,
                 track: 1,
                 output: PathBuf::from("/tmp/out.mka"),
                 codec: Some(codec.to_owned()),

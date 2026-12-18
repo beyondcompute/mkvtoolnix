@@ -9718,6 +9718,91 @@ scenario "validate and mux refuse multiple tracks from the same input file appen
          "Control 2 expected 2 audio tracks ~2s, got tracks=#{audio_2s.size} dur=#{dur_2s.inspect}")
 end
 
+scenario "setTrack reports skipped properties on partially applied rows" do |c, tmp_dir|
+  state = c.result("merge.open", "path" => fixture(tmp_dir, "appended.mtxcfg"))
+  subtitle = state["tracks"].find { |t| t["type"] == "subtitles" && !t["appended"] }
+  child    = state["tracks"].find { |t| t["appended"] }
+  expect(subtitle && child, "fixture needs a subtitle track and an appended track")
+
+  sub_out = c.result("merge.setTrack",
+                     "tracks" => [ subtitle["id"] ],
+                     "props"  => { "name" => "Signs", "defaultDuration" => "25p" })
+  expect(sub_out["applied"] == [ { "id" => subtitle["id"], "name" => "Signs" } ],
+         "expected only name applied on subtitle, got #{sub_out['applied'].inspect}")
+  expect(sub_out["skipped"] == [ { "id" => subtitle["id"], "key" => "defaultDuration", "reason" => "type-mismatch" } ],
+         "expected defaultDuration type-mismatch skip, got #{sub_out['skipped'].inspect}")
+
+  app_out = c.result("merge.setTrack",
+                     "tracks" => [ child["id"] ],
+                     "props"  => { "name" => "Inherited", "delay" => "100" })
+  expect(app_out["applied"] == [ { "id" => child["id"], "delay" => "100" } ],
+         "expected only delay applied on appended track, got #{app_out['applied'].inspect}")
+  expect(app_out["skipped"] == [ { "id" => child["id"], "key" => "name", "reason" => "appended" } ],
+         "expected name appended skip, got #{app_out['skipped'].inspect}")
+end
+
+scenario "prefs.languages refuses non-positive limits" do |c, _tmp_dir|
+  [ 0, -5 ].each do |bad_limit|
+    reply = c.call("prefs.languages", "query" => "en", "limit" => bad_limit)
+    err = reply["error"]
+    expect(err && err["code"] == -32602,
+           "expected -32602 for limit #{bad_limit}, got #{reply.inspect}")
+  end
+end
+
+scenario "renaming an attachment to small_cover.png clears stale generated cover data" do |c, tmp_dir|
+  wav    = write_wav(File.join(tmp_dir, "base.wav"), 4_800)
+  poster = write_png(File.join(tmp_dir, "poster.png"), 200, 300, [ 40, 80, 120 ])
+  custom = write_png(File.join(tmp_dir, "custom_thumb.png"), 120, 180, [ 160, 40, 40 ])
+
+  c.result("merge.new", "paths" => [ wav ])
+  added = c.result("merge.addAttachments", "paths" => [ custom ])
+  other = added["tracks"].find { |t| t["type"] == "attachment" && t["name"] == "custom_thumb.png" }
+  expect(other, "expected added external attachment")
+
+  choices = [ { "path" => poster }, { "generate" => true }, nil, nil ]
+  plan = c.result("merge.previewCoverArt", "choices" => choices)
+  applied = c.result("merge.applyCoverArt", "choices" => choices, "preview" => plan)
+  expect(applied["tracks"].any? { |t| t.dig("properties", "generatedCover") },
+         "precondition failed: expected generated cover row")
+  expect(c.result("merge.coverArt")["slots"][1] == { "generate" => true },
+         "precondition failed: expected slot 1 generate recipe")
+
+  renamed = c.result("merge.setTrack", "tracks" => [ other["id"] ], "props" => { "name" => "small_cover.png" })
+  expect(renamed["state"]["tracks"].none? { |t| t.dig("properties", "generatedCover") },
+         "generated cover row survived renaming another attachment to small_cover.png")
+  expect(c.result("merge.coverArt")["slots"][1] != { "generate" => true },
+         "slot 1 still reports generate: true after manual small_cover.png rename")
+
+  out = File.join(tmp_dir, "cover_renamed.mkv")
+  probed = run_mux_and_verify(c, out)
+  names = probed.fetch("attachments").map { |a| a.fetch("file_name") }.sort
+  expect(names == %w[cover.png small_cover.png],
+         "expected unique cover.png and small_cover.png after mux, got #{names.inspect}")
+end
+
+scenario "re-picking an unchecked external image in coverArt re-enables it without duplicating" do |c, tmp_dir|
+  wav    = write_wav(File.join(tmp_dir, "base.wav"), 4_800)
+  poster = write_png(File.join(tmp_dir, "ext_cover.png"), 120, 180, [ 20, 140, 60 ])
+
+  c.result("merge.new", "paths" => [ wav ])
+  added = c.result("merge.addAttachments", "paths" => [ poster ])
+  ext = added["tracks"].find { |t| t["type"] == "attachment" && t["name"] == "ext_cover.png" }
+  expect(ext, "expected added external attachment")
+
+  c.result("merge.setCopy", "tracks" => [ ext["id"] ], "copy" => false)
+
+  choices = [ { "path" => poster }, nil, nil, nil ]
+  plan = c.result("merge.previewCoverArt", "choices" => choices)
+  applied = c.result("merge.applyCoverArt", "choices" => choices, "preview" => plan)
+  atts = applied["tracks"].select { |t| t["type"] == "attachment" }
+  expect(atts.size == 1, "expected existing external attachment reused without duplication, got #{atts.inspect}")
+  expect(atts.first["id"] == ext["id"] && atts.first["copy"] == true,
+         "expected existing external attachment re-enabled, got #{atts.first.inspect}")
+  expect(atts.first["name"] == "cover.png",
+         "expected reused external attachment renamed to cover.png, got #{atts.first.inspect}")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

@@ -25,7 +25,7 @@ editing and muxing remain available. Baseline capabilities are `encode`,
 |---|---|
 | `encode.probe` | `{available}`, plus `version` and `path` when ffmpeg is available |
 | `encode.encoders` | `{encoders}` containing entries with `name`, `description`, `common`, and `lossless` |
-| `encode.source {source, selector}` | `{channels, bitrate, durationMs}`. Unknown values can be null. Bitrate is in bits per second. |
+| `encode.source {source, selector}` | `{channels, bitrate, durationMs, layout?, sampleFormat?}`. Unknown values can be null or omitted. Bitrate is in bits per second. |
 
 The encoder list is queried from the local `ffmpeg`, excludes experimental
 encoders, and places common encoders first. An unavailable `ffmpeg` is a valid
@@ -41,9 +41,13 @@ encoders, and places common encoders first. An unavailable `ffmpeg` is a valid
 
 Optional `channels` requests an explicit downmix (`1` for mono, `2` for stereo, `6` for 5.1)
 using FFmpeg `aresample=ochl=<layout>:rematrix_maxval=1.0`; omitting `channels`
-preserves the source channel layout. `encode.run` refuses `channels` with stream
-copy (`codec` omitted), unsupported channel targets, and same-channel or upmix
-requests (`target >= source`).
+preserves the source channel layout without silently dropping LFE or remapping
+speaker roles (and refuses unsupported layouts or unknown layouts on constrained
+encoders). `encode.run` refuses `channels` with stream copy (`codec` omitted),
+unsupported channel targets, downmixing without a known source channel count,
+same-channel or upmix requests (`target >= source`), and `bitrate` on stream
+copy, lossless encoders, or fixed-bitrate PCM codecs (`pcm_alaw`, `pcm_mulaw`,
+`pcm_vidc`).
 
 Both `encode.source` and `encode.run` require a single tagged `selector`
 object (`kind` tag, unknown fields rejected):
