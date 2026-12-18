@@ -23,6 +23,19 @@ managing cover art, plus chapter/tag editing in `$EDITOR`.
 
 [TUI manual here](tui-rust/README.md).
 
+<details>
+<summary><strong>Fun code stats</strong></summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="doc/frontend-decoupling/code-stats-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="doc/frontend-decoupling/code-stats-light.svg">
+  <img alt="MKVToolNix Fork — Codebase Anatomy" src="doc/frontend-decoupling/code-stats-light.svg">
+</picture>
+
+> Generated from `git diff release-104.0..HEAD` via `just code-stats`
+
+</details>
+
 ## More details
 
 - **Headless C++ core (`mkvtoolnix-core`):** Exposes project

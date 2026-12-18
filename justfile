@@ -277,6 +277,11 @@ sanitizers-clean:
 coverage:
     rake tests:coverage
 
+# Regenerate README codebase statistics SVGs (light and dark) from git history
+[group('verify')]
+code-stats:
+    python3 tools/development/gen_code_stats_svg.py
+
 # List upstream/all Rake tasks without 80-column truncation
 [group('verify')]
 [positional-arguments]
