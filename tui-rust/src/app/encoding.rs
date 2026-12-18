@@ -338,7 +338,7 @@ impl Encode {
         self.choices()
             .get(self.at)
             .and_then(|choice| choice.name.as_deref())
-            .map(|name| self.effective_limits_for(name, self.downmix))
+            .map(|name| self.effective_limits_for(name, self.selected_channels()))
             .unwrap_or_default()
     }
 
@@ -359,6 +359,18 @@ impl Encode {
         opts
     }
 
+    fn channel_options_for(&self, name: &str) -> Vec<Option<u16>> {
+        let active_cap = CodecLimits::of(name).max_channels;
+        self.channel_options()
+            .into_iter()
+            .filter(|opt| match (opt, active_cap) {
+                (None, Some(cap)) => self.source.channels() <= cap,
+                (Some(ch), Some(cap)) => *ch <= cap,
+                (_, None) => true,
+            })
+            .collect()
+    }
+
     /// Channel options valid for the currently selected encoder, or empty for stream copy.
     pub fn active_channel_options(&self) -> Vec<Option<u16>> {
         let Some(name) = self
@@ -368,14 +380,7 @@ impl Encode {
         else {
             return Vec::new();
         };
-        let active_cap = CodecLimits::of(name).max_channels;
-        self.channel_options()
-            .into_iter()
-            .filter(|opt| match (opt, active_cap) {
-                (Some(ch), Some(cap)) => *ch <= cap,
-                _ => true,
-            })
-            .collect()
+        self.channel_options_for(name)
     }
 
     pub fn has_downmix(&self) -> bool {
@@ -445,11 +450,30 @@ impl Encode {
     /// Target channel count implied by the current downmix selection, or `None`
     /// when preserving source channels or on pass-through copy.
     pub fn selected_channels(&self) -> Option<u16> {
-        let choice = *self.choices().get(self.at)?;
-        let name = choice.name.as_deref()?;
-        let limits = CodecLimits::of(name);
-        self.downmix
-            .map(|ch| limits.max_channels.map_or(ch, |cap| cap.min(ch)))
+        let opts = self.active_channel_options();
+        if opts.is_empty() {
+            return None;
+        }
+        match self.downmix {
+            None => {
+                if opts.contains(&None) {
+                    None
+                } else {
+                    opts[0]
+                }
+            }
+            Some(wanted) => {
+                if opts.contains(&Some(wanted)) {
+                    Some(wanted)
+                } else {
+                    opts.iter()
+                        .copied()
+                        .flatten()
+                        .find(|&ch| ch <= wanted)
+                        .or(opts[0])
+                }
+            }
+        }
     }
 
     pub fn channel_option_label(&self, option: Option<u16>) -> String {
@@ -687,21 +711,19 @@ impl Encode {
         let mut best_w = crate::layout::display_width(&best_summary);
 
         for choice in &self.every {
-            for opt in self.channel_options() {
-                let to = match choice.name.as_deref() {
-                    None => "copy".to_owned(),
-                    Some(name) => {
-                        let limits = self.effective_limits_for(name, opt);
-                        let eff_ch = self.source.effective_channels(limits);
-                        let ch = channel_count_label(eff_ch);
-                        if choice.lossless {
-                            format!("{name} \u{b7} lossless \u{b7} {ch}")
-                        } else {
-                            let top = self.ladder_for_limits(limits).last().copied().unwrap_or(0);
-                            let rate = bitrate_with_per_channel(top, eff_ch);
-                            format!("{name} \u{b7} {rate} \u{b7} {ch}")
-                        }
-                    }
+            let Some(name) = choice.name.as_deref() else {
+                continue;
+            };
+            for opt in self.channel_options_for(name) {
+                let limits = self.effective_limits_for(name, opt);
+                let eff_ch = self.source.effective_channels(limits);
+                let ch = channel_count_label(eff_ch);
+                let to = if choice.lossless {
+                    format!("{name} \u{b7} lossless \u{b7} {ch}")
+                } else {
+                    let top = self.ladder_for_limits(limits).last().copied().unwrap_or(0);
+                    let rate = bitrate_with_per_channel(top, eff_ch);
+                    format!("{name} \u{b7} {rate} \u{b7} {ch}")
                 };
                 let candidate = format!("{from}  \u{2192}  {to}");
                 let w = crate::layout::display_width(&candidate);
@@ -762,7 +784,7 @@ impl Encode {
             if choice.lossless {
                 continue;
             }
-            for opt in self.channel_options() {
+            for opt in self.channel_options_for(name) {
                 let limits = self.effective_limits_for(name, opt);
                 let rungs = self.ladder_for_limits(limits);
                 if rungs.is_empty() {
@@ -2308,7 +2330,7 @@ mod tests {
         app.key_in_encode(KeyCode::Left, KeyModifiers::NONE);
         assert_eq!(app.encoding().expect("box").panel(), EncodePanel::Codec);
 
-        // On `libmp3lame` (max 2 ch), 7.1 omits 5.1 and leaves [keep, stereo, mono].
+        // On `libmp3lame` (max 2 ch), 7.1 omits impossible `keep` and `5.1`, leaving [stereo, mono].
         let mut mp3_app = at_audio(Encoders::Ready(vec![Encoder {
             name: Some("libmp3lame".into()),
             description: "MP3".into(),
@@ -2321,17 +2343,108 @@ mod tests {
         });
         assert_eq!(
             mp3_app.encoding().expect("box").active_channel_options(),
-            vec![None, Some(2), Some(1)]
+            vec![Some(2), Some(1)]
         );
-        mp3_app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
-        mp3_app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
-        mp3_app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
         assert_eq!(mp3_app.encoding().expect("box").selected_channels(), Some(2));
+        mp3_app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        mp3_app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
         mp3_app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
         assert_eq!(mp3_app.encoding().expect("box").selected_channels(), Some(1));
         mp3_app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
-        mp3_app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
-        assert_eq!(mp3_app.encoding().expect("box").selected_channels(), None);
+        assert_eq!(mp3_app.encoding().expect("box").selected_channels(), Some(2));
+        assert_eq!(
+            mp3_app.commit_encode(),
+            Some(Request::Encode {
+                track: "t2".to_owned(),
+                codec: Some("libmp3lame".to_owned()),
+                bitrate: Some("128k".to_owned()),
+                channels: Some(2),
+            })
+        );
+
+        // On `ac3` (max 6 ch), 7.1 omits impossible `keep` and defaults explicitly to 5.1.
+        let mut ac3_app = at_audio(Encoders::Ready(vec![Encoder {
+            name: Some("ac3".into()),
+            description: "AC-3".into(),
+            common: true,
+            lossless: false,
+        }]));
+        ac3_app.open_encode(Source {
+            channels: Some(8),
+            bitrate_bps: Some(1_500_000),
+        });
+        assert_eq!(
+            ac3_app.encoding().expect("box").active_channel_options(),
+            vec![Some(6), Some(2), Some(1)]
+        );
+        assert_eq!(ac3_app.encoding().expect("box").selected_channels(), Some(6));
+        assert!(
+            ac3_app.encoding().expect("box").target_summary().ends_with("6 ch"),
+            "{}",
+            ac3_app.encoding().expect("box").target_summary()
+        );
+        assert!(matches!(
+            ac3_app.commit_encode(),
+            Some(Request::Encode {
+                codec: Some(ref c),
+                channels: Some(6),
+                ..
+            }) if c == "ac3"
+        ));
+
+        // Switching libopus -> ac3 -> libmp3lame -> libopus clamps explicitly while preserving `keep`.
+        let mut switch_app = at_audio(Encoders::Ready(vec![
+            Encoder {
+                name: Some("libopus".into()),
+                description: "Opus".into(),
+                common: true,
+                lossless: false,
+            },
+            Encoder {
+                name: Some("ac3".into()),
+                description: "AC-3".into(),
+                common: true,
+                lossless: false,
+            },
+            Encoder {
+                name: Some("libmp3lame".into()),
+                description: "MP3".into(),
+                common: true,
+                lossless: false,
+            },
+        ]));
+        switch_app.open_encode(Source {
+            channels: Some(8),
+            bitrate_bps: Some(1_500_000),
+        });
+        // `at_audio` is AC-3, so `open_encode` preselects `ac3` (Some(6)); switching to
+        // libopus -> ac3 -> libmp3lame -> libopus clamps explicitly while preserving `keep`.
+        assert_eq!(switch_app.encoding().expect("box").selected_channels(), Some(6));
+        switch_app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(switch_app.encoding().expect("box").selected_channels(), None);
+        switch_app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(switch_app.encoding().expect("box").selected_channels(), Some(6));
+        switch_app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(switch_app.encoding().expect("box").selected_channels(), Some(2));
+        switch_app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
+        switch_app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(switch_app.encoding().expect("box").selected_channels(), None);
+
+        // 10-ch source on libopus (max 8 ch) omits `keep` and defaults explicitly to 5.1 (6 ch).
+        let mut atmos_app = at_audio(Encoders::Ready(vec![Encoder {
+            name: Some("libopus".into()),
+            description: "Opus".into(),
+            common: true,
+            lossless: false,
+        }]));
+        atmos_app.open_encode(Source {
+            channels: Some(10),
+            bitrate_bps: Some(1_500_000),
+        });
+        let atmos = atmos_app.encoding().expect("box");
+        assert_eq!(atmos.active_channel_options(), vec![Some(6), Some(2), Some(1)]);
+        assert_eq!(atmos.selected_channels(), Some(6));
+        assert_eq!(atmos.effective_channels(), 6);
 
         // Pass-through disables both Bitrate & Channels and clears channels on commit.
         let mut pass_app = at_audio(Encoders::Ready(vec![

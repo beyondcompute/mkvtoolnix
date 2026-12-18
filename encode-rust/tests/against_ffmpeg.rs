@@ -1593,4 +1593,102 @@ fn downmixing_surround_to_stereo_and_51_works_and_refuses_invalid_targets() {
         );
         assert!(!refused_out.exists());
     }
+
+    let encoders_reply = sidecar.call("encode.encoders", json!({}));
+    let has_encoder = |name: &str| {
+        encoders_reply["result"]["encoders"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|e| e["name"].as_str() == Some(name)))
+    };
+
+    if has_encoder("libmp3lame") {
+        // 7.1 keep and 7.1 -> 5.1 on libmp3lame (max stereo) must be refused instead of silently remixing.
+        for params in [
+            json!({
+                "source": src_71.to_string_lossy(),
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": refused_out.to_string_lossy(),
+                "codec": "libmp3lame",
+                "bitrate": "192k"
+            }),
+            json!({
+                "source": src_71.to_string_lossy(),
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": refused_out.to_string_lossy(),
+                "codec": "libmp3lame",
+                "bitrate": "192k",
+                "channels": 6
+            }),
+        ] {
+            let err = sidecar.call("encode.run", params);
+            assert!(err.get("error").is_some(), "expected libmp3lame refusal: {err}");
+            assert!(!refused_out.exists());
+        }
+
+        // Explicit 7.1 -> stereo succeeds and writes stereo.
+        let out_mp3 = dir.path().join("out_mp3_20.mka");
+        let run_mp3 = sidecar.call(
+            "encode.run",
+            json!({
+                "source": src_71.to_string_lossy(),
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": out_mp3.to_string_lossy(),
+                "codec": "libmp3lame",
+                "bitrate": "192k",
+                "channels": 2
+            }),
+        );
+        assert!(run_mp3["result"]["started"].as_bool().unwrap_or(false), "{run_mp3}");
+        let finished_mp3 = sidecar.wait_for("encode.finished");
+        assert_eq!(finished_mp3["params"]["status"], "ok", "{finished_mp3}");
+        let probed_mp3 = sidecar.call(
+            "encode.source",
+            json!({
+                "source": out_mp3.to_string_lossy(),
+                "selector": { "kind": "audio-ordinal", "index": 0 }
+            }),
+        );
+        assert_eq!(probed_mp3["result"]["channels"], 2, "{probed_mp3}");
+    }
+
+    if has_encoder("ac3") {
+        // 7.1 keep on ac3 (max 5.1) must be refused instead of silently remixing.
+        let err = sidecar.call(
+            "encode.run",
+            json!({
+                "source": src_71.to_string_lossy(),
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": refused_out.to_string_lossy(),
+                "codec": "ac3",
+                "bitrate": "448k"
+            }),
+        );
+        assert!(err.get("error").is_some(), "expected ac3 keep refusal: {err}");
+        assert!(!refused_out.exists());
+
+        // Explicit 7.1 -> 5.1 succeeds and writes 6 channels.
+        let out_ac3 = dir.path().join("out_ac3_51.mka");
+        let run_ac3 = sidecar.call(
+            "encode.run",
+            json!({
+                "source": src_71.to_string_lossy(),
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": out_ac3.to_string_lossy(),
+                "codec": "ac3",
+                "bitrate": "448k",
+                "channels": 6
+            }),
+        );
+        assert!(run_ac3["result"]["started"].as_bool().unwrap_or(false), "{run_ac3}");
+        let finished_ac3 = sidecar.wait_for("encode.finished");
+        assert_eq!(finished_ac3["params"]["status"], "ok", "{finished_ac3}");
+        let probed_ac3 = sidecar.call(
+            "encode.source",
+            json!({
+                "source": out_ac3.to_string_lossy(),
+                "selector": { "kind": "audio-ordinal", "index": 0 }
+            }),
+        );
+        assert_eq!(probed_ac3["result"]["channels"], 6, "{probed_ac3}");
+    }
 }

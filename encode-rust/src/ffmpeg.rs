@@ -89,11 +89,10 @@ impl Ffmpeg {
     ///
     /// and `-mapping_family 1`, the usual advice, does not help: the objection
     /// is to the layout's *name*, not the family. Tried, and it fails
-    /// identically. What works is converting it, and the conversion is
-    /// `aformat=channel_layouts=...` with a list of what the encoder accepts --
-    /// ffmpeg picks the nearest and inserts the remap. 5.1(side) becomes 5.1;
-    /// on libmp3lame, which declares only mono and stereo, 5.1 becomes stereo
-    /// instead of failing.
+    /// identically. Declared layouts both guide same-channel remaps
+    /// (`5.1(side)` -> `5.1`) via `aformat=channel_layouts=...` and let
+    /// `mtx-encode` refuse unsupported channel counts instead of silently
+    /// downmixing them.
     ///
     /// Empty when the encoder declares nothing, which several do.
     pub fn channel_layouts(&self, encoder: &str) -> Vec<String> {
@@ -409,6 +408,8 @@ fn plan_lossy_layout(
         );
     }
 
+    let effective_channels = source_channels.or_else(|| source_layout.and_then(channels_in));
+
     if !declared_layouts.is_empty() {
         if let Some(layout) = source_layout {
             if declared_layouts.iter().any(|candidate| candidate == layout) {
@@ -420,7 +421,7 @@ fn plan_lossy_layout(
                 return Ok(Some(equiv.to_owned()));
             }
         }
-        if let Some(channels) = source_channels {
+        if let Some(channels) = effective_channels {
             let matching: Vec<&str> = declared_layouts
                 .iter()
                 .map(String::as_str)
@@ -439,6 +440,10 @@ fn plan_lossy_layout(
                 }
                 return Ok(Some(matching.join("|")));
             }
+            return Err(format!(
+                "{codec} does not support {channels}-channel audio (supported layouts: {}); choose a downmix target or another encoder",
+                declared_layouts.join(", ")
+            ));
         }
         return Ok(Some(declared_layouts.join("|")));
     }
@@ -446,14 +451,17 @@ fn plan_lossy_layout(
     // Only `libopus` needs canonical layout normalization when an encoder declares nothing;
     // native `aac`, lossless codecs (`flac`), etc. handle layouts directly.
     if codec == "libopus" {
-        if let Some(channels) = source_channels
-            && let Some(target) = libopus_canonical_layout(channels)
-        {
-            return Ok(if source_layout == Some(target) {
-                None
-            } else {
-                Some(target.to_owned())
-            });
+        if let Some(channels) = effective_channels {
+            return match libopus_canonical_layout(channels) {
+                Some(target) => Ok(if source_layout == Some(target) {
+                    None
+                } else {
+                    Some(target.to_owned())
+                }),
+                None => Err(format!(
+                    "libopus does not support {channels}-channel audio; choose a downmix target or another encoder"
+                )),
+            };
         }
         return Ok(Some(CANONICAL.to_owned()));
     }
@@ -461,24 +469,42 @@ fn plan_lossy_layout(
     Ok(None)
 }
 
-fn downmix_target_layout(target: u16, declared_layouts: &[String]) -> Result<&str, String> {
-    match target {
-        1 => Ok("mono"),
-        2 => Ok("stereo"),
-        6 => {
-            if !declared_layouts.is_empty() && !declared_layouts.iter().any(|l| l == "5.1") {
-                Ok(declared_layouts
-                    .iter()
-                    .find(|l| l.as_str() == "5.1(side)")
-                    .map_or("5.1", String::as_str))
-            } else {
-                Ok("5.1")
-            }
+fn downmix_target_layout<'a>(
+    codec: &str,
+    target: u16,
+    declared_layouts: &'a [String],
+) -> Result<&'a str, String> {
+    let preferred = match target {
+        1 => "mono",
+        2 => "stereo",
+        6 => "5.1",
+        other => {
+            return Err(format!(
+                "unsupported target channel count {other}; supported downmix targets are 1 (mono), 2 (stereo), and 6 (5.1)"
+            ));
         }
-        other => Err(format!(
-            "unsupported target channel count {other}; supported downmix targets are 1 (mono), 2 (stereo), and 6 (5.1)"
-        )),
+    };
+    if declared_layouts.is_empty() {
+        return Ok(preferred);
     }
+    if let Some(exact) = declared_layouts.iter().find(|l| l.as_str() == preferred) {
+        return Ok(exact.as_str());
+    }
+    if target == 6
+        && let Some(side) = declared_layouts.iter().find(|l| l.as_str() == "5.1(side)")
+    {
+        return Ok(side.as_str());
+    }
+    if let Some(same_count) = declared_layouts
+        .iter()
+        .find(|l| channels_in(l) == Some(target))
+    {
+        return Ok(same_count.as_str());
+    }
+    Err(format!(
+        "{codec} does not support {target}-channel audio (supported layouts: {}); choose a lower downmix target or another encoder",
+        declared_layouts.join(", ")
+    ))
 }
 
 /// Plans the `channel_layouts` parameter for `-af aformat`, or refuses an
@@ -614,7 +640,7 @@ impl Job {
                                 "cannot downmix {src}-channel audio to {target} channels"
                             ));
                         }
-                        Some(downmix_target_layout(target, &self.layouts)?)
+                        Some(downmix_target_layout(codec, target, &self.layouts)?)
                     }
                 };
                 let effective_channels = self.target_channels.or(self.source_channels);
@@ -1692,6 +1718,95 @@ Input #0, matroska,webm, from 'a.mkv':
         copy.source_channels = Some(6);
         copy.target_channels = Some(2);
         assert!(copy.validated_arguments().is_err());
+    }
+
+    #[test]
+    fn lossy_encoders_refuse_unsupported_keep_and_downmix_channel_counts() {
+        let mp3_layouts: Vec<String> = ["mono", "stereo"].into_iter().map(str::to_owned).collect();
+        let ac3_layouts: Vec<String> = [
+            "mono",
+            "stereo",
+            "3.0(back)",
+            "3.0",
+            "quad(side)",
+            "quad",
+            "4.0",
+            "5.0(side)",
+            "5.0",
+            "2.1",
+            "3.1",
+            "4.1",
+            "5.1(side)",
+            "5.1",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+
+        // 7.1 -> libmp3lame: keep and 5.1 refused; explicit stereo succeeds cleanly.
+        let mut mp3_keep = job(Some("libmp3lame"));
+        mp3_keep.layouts = mp3_layouts.clone();
+        mp3_keep.source_channels = Some(8);
+        mp3_keep.source_layout = Some("7.1".into());
+        assert!(mp3_keep.validated_arguments().is_err());
+
+        let mut mp3_51 = mp3_keep.clone();
+        mp3_51.target_channels = Some(6);
+        assert!(mp3_51.validated_arguments().is_err());
+
+        let mut mp3_stereo = mp3_keep.clone();
+        mp3_stereo.target_channels = Some(2);
+        assert_eq!(
+            value_of(&mp3_stereo.validated_arguments().expect("mp3 7.1->stereo"), "-af")
+                .and_then(OsStr::to_str),
+            Some("aresample=ochl=stereo:rematrix_maxval=1.0")
+        );
+
+        // 5.1 -> libmp3lame keep refused.
+        let mut mp3_51_keep = mp3_keep;
+        mp3_51_keep.source_channels = Some(6);
+        mp3_51_keep.source_layout = Some("5.1".into());
+        assert!(mp3_51_keep.validated_arguments().is_err());
+
+        // 7.1 -> ac3: keep refused; explicit 5.1 succeeds cleanly.
+        let mut ac3_keep = job(Some("ac3"));
+        ac3_keep.layouts = ac3_layouts;
+        ac3_keep.source_channels = Some(8);
+        ac3_keep.source_layout = Some("7.1".into());
+        assert!(ac3_keep.validated_arguments().is_err());
+
+        let mut ac3_51 = ac3_keep;
+        ac3_51.target_channels = Some(6);
+        assert_eq!(
+            value_of(&ac3_51.validated_arguments().expect("ac3 7.1->5.1"), "-af")
+                .and_then(OsStr::to_str),
+            Some("aresample=ochl=5.1:rematrix_maxval=1.0")
+        );
+
+        // Mono-only encoder refuses stereo keep and 7.1->stereo, allows 7.1->mono.
+        let mut mono_only = job(Some("custom_mono"));
+        mono_only.layouts = vec!["mono".to_owned()];
+        mono_only.source_channels = Some(2);
+        mono_only.source_layout = Some("stereo".into());
+        assert!(mono_only.validated_arguments().is_err());
+
+        mono_only.source_channels = Some(8);
+        mono_only.source_layout = Some("7.1".into());
+        mono_only.target_channels = Some(2);
+        assert!(mono_only.validated_arguments().is_err());
+
+        mono_only.target_channels = Some(1);
+        assert_eq!(
+            value_of(&mono_only.validated_arguments().expect("7.1->mono"), "-af")
+                .and_then(OsStr::to_str),
+            Some("aresample=ochl=mono:rematrix_maxval=1.0")
+        );
+
+        // 10-ch (5.1.4) -> libopus keep refused instead of silent CANONICAL downmix.
+        let mut opus_10 = job(Some("libopus"));
+        opus_10.source_channels = Some(10);
+        opus_10.source_layout = Some("5.1.4".into());
+        assert!(opus_10.validated_arguments().is_err());
     }
 
     /// The pair either side of a flag, so an assertion says "this value, for
@@ -2774,6 +2889,111 @@ mod proptests {
                 prop_assert!(!args.iter().any(|a| a == OsStr::new("-b:a")));
             } else {
                 prop_assert!(args.iter().any(|a| a == OsStr::new("-b:a")));
+            }
+        }
+
+        #[test]
+        fn validated_arguments_never_silently_changes_channel_count(
+            codec in prop_oneof![
+                Just("libmp3lame"),
+                Just("ac3"),
+                Just("eac3"),
+                Just("aac_at"),
+                Just("libopus"),
+                Just("aac"),
+                Just("flac"),
+                Just("alac"),
+            ],
+            declared_layouts in prop_oneof![
+                Just(vec![]),
+                Just(vec!["mono".to_owned()]),
+                Just(vec!["mono".to_owned(), "stereo".to_owned()]),
+                Just(vec!["mono".to_owned(), "stereo".to_owned(), "5.1(side)".to_owned()]),
+                Just(vec!["mono".to_owned(), "stereo".to_owned(), "5.1".to_owned(), "5.1(side)".to_owned()]),
+                Just(vec!["mono".to_owned(), "stereo".to_owned(), "3.0".to_owned(), "5.1(side)".to_owned(), "7.1(wide)".to_owned()]),
+            ],
+            (source_channels, source_layout) in prop_oneof![
+                Just((1u16, Some("mono"))),
+                Just((2u16, Some("stereo"))),
+                Just((3u16, Some("3.0"))),
+                Just((4u16, Some("quad"))),
+                Just((5u16, Some("5.0"))),
+                Just((6u16, Some("5.1"))),
+                Just((6u16, Some("5.1(side)"))),
+                Just((7u16, Some("6.1"))),
+                Just((8u16, Some("7.1"))),
+                Just((8u16, Some("7.1(wide)"))),
+                Just((10u16, Some("5.1.4"))),
+                Just((8u16, None)),
+            ],
+            target_channels in prop_oneof![
+                Just(None),
+                Just(Some(1u16)),
+                Just(Some(2u16)),
+                Just(Some(6u16)),
+            ],
+        ) {
+            let job = Job {
+                source: PathBuf::from("/tmp/in.mkv"),
+                layouts: declared_layouts.clone(),
+                lossless: super::is_lossless_codec(codec),
+                source_channels: Some(source_channels),
+                source_layout: source_layout.map(str::to_owned),
+                track: 1,
+                output: PathBuf::from("/tmp/out.mka"),
+                codec: Some(codec.to_owned()),
+                bitrate: None,
+                target_channels,
+                duration_ms: Some(10_000),
+                output_ts_offset_us: None,
+            };
+            if let Ok(args) = job.validated_arguments() {
+                let expected = target_channels.unwrap_or(source_channels);
+                if !declared_layouts.is_empty() {
+                    prop_assert!(
+                        declared_layouts.iter().any(|l| super::channels_in(l) == Some(expected)),
+                        "codec={codec} accepted expected={expected} without matching layout in {declared_layouts:?}"
+                    );
+                }
+                if let Some(af) = args
+                    .windows(2)
+                    .find(|w| w[0] == "-af")
+                    .and_then(|w| w[1].to_str())
+                {
+                    for part in af.split(',') {
+                        if let Some(rest) = part.strip_prefix("aformat=") {
+                            for opt in rest.split(':') {
+                                if let Some(layouts) = opt.strip_prefix("channel_layouts=") {
+                                    for layout in layouts.split('|') {
+                                        prop_assert_eq!(
+                                            super::channels_in(layout),
+                                            Some(expected),
+                                            "aformat layout {} changed channel count for codec={}, af={}",
+                                            layout,
+                                            codec,
+                                            af
+                                        );
+                                    }
+                                }
+                            }
+                        } else if let Some(rest) = part.strip_prefix("aresample=ochl=") {
+                            let ochl = rest.split(':').next().unwrap_or(rest);
+                            prop_assert_eq!(
+                                target_channels,
+                                Some(expected),
+                                "aresample ran without explicit target_channels: af={}",
+                                af
+                            );
+                            prop_assert_eq!(
+                                super::channels_in(ochl),
+                                Some(expected),
+                                "aresample target {} did not match expected={}",
+                                ochl,
+                                expected
+                            );
+                        }
+                    }
+                }
             }
         }
 
