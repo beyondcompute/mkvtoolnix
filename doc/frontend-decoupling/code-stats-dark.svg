@@ -2,102 +2,101 @@
 <rect width="1200" height="870" rx="14" fill="#0d1117"/>
 <text x="28" y="42" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="700">MKVToolNix Fork — Codebase Anatomy</text>
 <text x="28" y="64" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13">Code lines vs upstream release-104.0 (excludes translations, docs, XML fixtures &amp; JSON)</text>
-<text x="1172" y="42" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">git diff release-104.0..HEAD</text>
+<text x="1172" y="42" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">release-104.0..6d2e6658d · 2026-12-18</text>
 <rect x="24" y="84" width="368" height="282" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1"/>
 <text x="44" y="114" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600">(a) Repository Code Footprint</text>
-<text x="372" y="114" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600">357k LOC</text>
-<path d="M 208.00 234.00 L 208.00 184.00 A 50.00 50.00 0 0 1 218.32 282.92 Z" fill="#484f58" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<path d="M 208.00 234.00 L 218.32 282.92 A 50.00 50.00 0 0 1 177.96 273.97 Z" fill="#6e7681" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<path d="M 208.00 234.00 L 177.96 273.97 A 50.00 50.00 0 0 1 175.08 196.37 Z" fill="#2f81f7" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<path d="M 208.00 234.00 L 175.08 196.37 A 50.00 50.00 0 0 1 208.00 184.00 Z" fill="#f85149" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<polyline points="257.7,228.8 267.8,227.8 273.8,227.8" fill="none" stroke="#484f58" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="277.8" y="217.8" text-anchor="start" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Untouched</text>
-<text x="277.8" y="231.3" text-anchor="start" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">upstream</text>
-<text x="277.8" y="244.8" text-anchor="start" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">46.7%</tspan> · 166,662</text>
-<polyline points="197.2,282.8 193.6,299.1 186.0,299.1" fill="none" stroke="#6e7681" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="182.0" y="295.8" text-anchor="end" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Vendored (lib/)</text>
-<text x="182.0" y="309.3" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">13.6%</tspan> · 48,426</text>
-<polyline points="158.0,235.9 148.0,236.2 142.0,236.2" fill="none" stroke="#2f81f7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="138.0" y="226.2" text-anchor="end" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Fork-added</text>
-<text x="138.0" y="239.7" text-anchor="end" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">code</text>
-<text x="138.0" y="253.2" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">28.3%</tspan> · 101,030</text>
-<polyline points="190.4,187.2 184.7,172.1 178.7,172.1" fill="none" stroke="#f85149" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="174.7" y="168.8" text-anchor="end" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Modified upstream</text>
-<text x="174.7" y="182.3" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">11.4%</tspan> · 40,834</text>
+<text x="372" y="114" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600">358k LOC</text>
+<path d="M 208.00 234.00 L 208.00 184.00 A 50.00 50.00 0 0 1 218.76 282.83 Z" fill="#484f58" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M 208.00 234.00 L 218.76 282.83 A 50.00 50.00 0 0 1 178.42 274.31 Z" fill="#6e7681" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M 208.00 234.00 L 178.42 274.31 A 50.00 50.00 0 0 1 175.16 196.30 Z" fill="#2f81f7" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M 208.00 234.00 L 175.16 196.30 A 50.00 50.00 0 0 1 208.00 184.00 Z" fill="#f85149" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<polyline points="257.7,228.6 267.7,227.5 273.7,227.5" fill="none" stroke="#484f58" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="277.7" y="217.5" text-anchor="start" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Untouched</text>
+<text x="277.7" y="231.0" text-anchor="start" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">upstream</text>
+<text x="277.7" y="244.5" text-anchor="start" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">46.5%</tspan> · 166,662</text>
+<polyline points="197.7,282.9 194.2,299.3 186.0,299.3" fill="none" stroke="#6e7681" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="182.0" y="296.0" text-anchor="end" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Vendored (lib/)</text>
+<text x="182.0" y="309.5" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">13.5%</tspan> · 48,426</text>
+<polyline points="158.0,236.1 148.0,236.5 142.0,236.5" fill="none" stroke="#2f81f7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="138.0" y="226.5" text-anchor="end" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Fork-added</text>
+<text x="138.0" y="240.0" text-anchor="end" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">code</text>
+<text x="138.0" y="253.5" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">28.5%</tspan> · 102,112</text>
+<polyline points="190.5,187.2 184.8,172.1 178.8,172.1" fill="none" stroke="#f85149" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="174.8" y="168.8" text-anchor="end" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Modified upstream</text>
+<text x="174.8" y="182.3" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">11.4%</tspan> · 40,834</text>
 <line x1="44" y1="332" x2="372" y2="332" stroke="#30363d" stroke-width="1"/>
 <text x="44" y="352" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11">89 modified files diff: +1,493 / -382 LOC</text>
 <rect x="416" y="84" width="368" height="282" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1"/>
 <text x="436" y="114" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600">(b) Fork-Added Languages</text>
-<text x="764" y="114" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600">101k LOC</text>
-<path d="M 600.00 234.00 L 600.00 184.00 A 50.00 50.00 0 1 1 552.07 248.24 Z" fill="#2f81f7" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<path d="M 600.00 234.00 L 552.07 248.24 A 50.00 50.00 0 0 1 562.42 201.02 Z" fill="#db6d28" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<path d="M 600.00 234.00 L 562.42 201.02 A 50.00 50.00 0 0 1 593.72 184.40 Z" fill="#f85149" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<path d="M 600.00 234.00 L 593.72 184.40 A 50.00 50.00 0 0 1 600.00 184.00 Z" fill="#3fb950" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<polyline points="640.1,263.9 650.1,271.4 656.1,271.4" fill="none" stroke="#2f81f7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="660.1" y="268.1" text-anchor="start" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Rust</text>
-<text x="660.1" y="281.6" text-anchor="start" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">70.4%</tspan> · 71,128</text>
-<polyline points="551.2,223.3 541.1,221.1 535.1,221.1" fill="none" stroke="#db6d28" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="531.1" y="217.8" text-anchor="end" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">C++</text>
-<text x="531.1" y="231.3" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">16.1%</tspan> · 16,225</text>
-<polyline points="576.5,189.8 569.3,176.2 563.3,176.2" fill="none" stroke="#f85149" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="559.3" y="172.9" text-anchor="end" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Ruby (tests)</text>
-<text x="559.3" y="186.4" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">11.5%</tspan> · 11,651</text>
+<text x="764" y="114" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600">102k LOC</text>
+<path d="M 600.00 234.00 L 600.00 184.00 A 50.00 50.00 0 1 1 551.97 247.90 Z" fill="#2f81f7" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M 600.00 234.00 L 551.97 247.90 A 50.00 50.00 0 0 1 562.36 201.08 Z" fill="#db6d28" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M 600.00 234.00 L 562.36 201.08 A 50.00 50.00 0 0 1 593.76 184.39 Z" fill="#f85149" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M 600.00 234.00 L 593.76 184.39 A 50.00 50.00 0 0 1 600.00 184.00 Z" fill="#3fb950" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<polyline points="640.0,264.0 650.0,271.6 656.0,271.6" fill="none" stroke="#2f81f7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="660.0" y="268.3" text-anchor="start" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Rust</text>
+<text x="660.0" y="281.8" text-anchor="start" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">70.5%</tspan> · 72,006</text>
+<polyline points="551.2,223.2 541.1,220.9 535.1,220.9" fill="none" stroke="#db6d28" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="531.1" y="217.7" text-anchor="end" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">C++</text>
+<text x="531.1" y="231.2" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">15.9%</tspan> · 16,256</text>
+<polyline points="576.5,189.9 569.3,176.2 563.3,176.2" fill="none" stroke="#f85149" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="559.3" y="173.0" text-anchor="end" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Ruby (tests)</text>
+<text x="559.3" y="186.5" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">11.6%</tspan> · 11,816</text>
 <polyline points="596.9,184.1 610.0,167.0 622.0,167.0" fill="none" stroke="#3fb950" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="626.0" y="163.8" text-anchor="start" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Shell &amp; Python</text>
-<text x="626.0" y="177.2" text-anchor="start" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">2.0%</tspan> · 2,026</text>
+<text x="626.0" y="177.2" text-anchor="start" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">2.0%</tspan> · 2,034</text>
 <line x1="436" y1="332" x2="764" y2="332" stroke="#30363d" stroke-width="1"/>
 <text x="436" y="352" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11">Ruby covers RPC/corpus tests &amp; release scripts</text>
 <rect x="808" y="84" width="368" height="282" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1"/>
 <text x="828" y="114" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600">(d) Fork Code: Prod vs Tests</text>
-<text x="1156" y="114" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600">101k LOC</text>
-<path d="M 992.00 234.00 L 992.00 184.00 A 50.00 50.00 0 0 1 1014.25 278.78 Z" fill="#2f81f7" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<path d="M 992.00 234.00 L 1014.25 278.78 A 50.00 50.00 0 0 1 949.97 206.92 Z" fill="#3fb950" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<path d="M 992.00 234.00 L 949.97 206.92 A 50.00 50.00 0 0 1 981.28 185.16 Z" fill="#a371f7" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<path d="M 992.00 234.00 L 981.28 185.16 A 50.00 50.00 0 0 1 992.00 184.00 Z" fill="#d29922" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<polyline points="1040.7,222.6 1050.8,220.2 1056.8,220.2" fill="none" stroke="#2f81f7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="1060.8" y="210.2" text-anchor="start" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Production</text>
-<text x="1060.8" y="223.7" text-anchor="start" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">(Rust + C++)</text>
-<text x="1060.8" y="237.2" text-anchor="start" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">42.7%</tspan> · 43,100</text>
-<polyline points="954.7,267.3 945.0,276.1 939.0,276.1" fill="none" stroke="#3fb950" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="935.0" y="272.8" text-anchor="end" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Rust tests</text>
-<text x="935.0" y="286.3" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">41.4%</tspan> · 41,874</text>
-<polyline points="963.5,192.9 955.1,180.9 949.1,180.9" fill="none" stroke="#a371f7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="945.1" y="170.9" text-anchor="end" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">RPC, corpus</text>
-<text x="945.1" y="184.4" text-anchor="end" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">&amp; Qt tests</text>
-<text x="945.1" y="197.9" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">12.5%</tspan> · 12,583</text>
-<polyline points="986.6,184.3 1002.0,167.0 1014.0,167.0" fill="none" stroke="#d29922" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1156" y="114" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600">102k LOC</text>
+<path d="M 992.00 234.00 L 992.00 184.00 A 50.00 50.00 0 0 1 1015.43 278.17 Z" fill="#2f81f7" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M 992.00 234.00 L 1015.43 278.17 A 50.00 50.00 0 0 1 949.96 206.93 Z" fill="#3fb950" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M 992.00 234.00 L 949.96 206.93 A 50.00 50.00 0 0 1 981.37 185.14 Z" fill="#a371f7" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M 992.00 234.00 L 981.37 185.14 A 50.00 50.00 0 0 1 992.00 184.00 Z" fill="#d29922" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<polyline points="1040.5,221.9 1050.6,219.4 1056.6,219.4" fill="none" stroke="#2f81f7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1060.6" y="209.4" text-anchor="start" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Production</text>
+<text x="1060.6" y="222.9" text-anchor="start" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">(Rust + C++)</text>
+<text x="1060.6" y="236.4" text-anchor="start" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">42.2%</tspan> · 43,131</text>
+<polyline points="955.2,267.8 945.5,276.8 939.5,276.8" fill="none" stroke="#3fb950" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="935.5" y="273.5" text-anchor="end" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Rust tests</text>
+<text x="935.5" y="287.0" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">41.9%</tspan> · 42,752</text>
+<polyline points="963.5,192.9 955.1,180.8 949.1,180.8" fill="none" stroke="#a371f7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="945.1" y="170.8" text-anchor="end" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">RPC, corpus</text>
+<text x="945.1" y="184.3" text-anchor="end" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">&amp; Qt tests</text>
+<text x="945.1" y="197.8" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">12.5%</tspan> · 12,748</text>
+<polyline points="986.7,184.3 1002.0,167.0 1014.0,167.0" fill="none" stroke="#d29922" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="1018.0" y="163.8" text-anchor="start" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Tools &amp; examples</text>
-<text x="1018.0" y="177.2" text-anchor="start" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">3.4%</tspan> · 3,473</text>
+<text x="1018.0" y="177.2" text-anchor="start" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.8"><tspan fill="#e6edf3" font-weight="700">3.4%</tspan> · 3,481</text>
 <line x1="828" y1="332" x2="1156" y2="332" stroke="#30363d" stroke-width="1"/>
-<text x="828" y="352" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11">Prod 27.8k Rust + 15.3k C++ · Rust tests 25.9k/15.9k</text>
+<text x="828" y="352" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11">Prod 27.8k Rust + 15.4k C++ · Rust integ/unit 21.7k/21.1k</text>
 <rect x="24" y="386" width="1152" height="460" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1"/>
 <text x="48" y="418" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="600">(c) Fork Production Subsystems (TUI + Core)</text>
-<text x="1152" y="418" text-anchor="end" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5">43,100 production LOC (excludes inline #[cfg(test)] &amp; test suites)</text>
-<path d="M 239.00 636.00 L 239.00 486.00 A 150.00 150.00 0 0 1 350.71 535.90 Z" fill="#1f6feb" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1152" y="418" text-anchor="end" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5">43,131 production LOC (excludes inline #[cfg(test)] &amp; test suites)</text>
+<path d="M 239.00 636.00 L 239.00 486.00 A 150.00 150.00 0 0 1 350.65 535.83 Z" fill="#1f6feb" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
 <text x="280.6" y="546.9" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">13.4%</text>
-<path d="M 239.00 636.00 L 350.71 535.90 A 150.00 150.00 0 0 1 388.80 628.18 Z" fill="#388bfd" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<text x="333.3" y="601.1" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">10.8%</text>
-<path d="M 239.00 636.00 L 388.80 628.18 A 150.00 150.00 0 0 1 366.08 715.69 Z" fill="#58a6ff" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<text x="337.7" y="665.6" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">9.7%</text>
-<path d="M 239.00 636.00 L 366.08 715.69 A 150.00 150.00 0 0 1 298.46 773.71 Z" fill="#1b8a8f" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<text x="305.4" y="717.4" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">9.6%</text>
-<path d="M 239.00 636.00 L 298.46 773.71 A 150.00 150.00 0 0 1 216.17 784.25 Z" fill="#2ea8a0" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<text x="252.0" y="741.2" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">8.9%</text>
-<path d="M 239.00 636.00 L 216.17 784.25 A 150.00 150.00 0 0 1 179.64 773.75 Z" fill="#39c5cf" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<path d="M 239.00 636.00 L 179.64 773.75 A 150.00 150.00 0 0 1 151.45 757.80 Z" fill="#6cb6ff" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<path d="M 239.00 636.00 L 151.45 757.80 A 150.00 150.00 0 0 1 132.39 741.52 Z" fill="#79c0ff" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<path d="M 239.00 636.00 L 132.39 741.52 A 150.00 150.00 0 0 1 120.28 727.69 Z" fill="#a5d6ff" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<path d="M 239.00 636.00 L 120.28 727.69 A 150.00 150.00 0 0 1 94.87 594.43 Z" fill="#da3633" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<text x="138.8" y="659.1" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">14.9%</text>
-<path d="M 239.00 636.00 L 94.87 594.43 A 150.00 150.00 0 0 1 127.74 535.39 Z" fill="#f85149" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<text x="149.9" y="590.4" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">7.2%</text>
-<path d="M 239.00 636.00 L 127.74 535.39 A 150.00 150.00 0 0 1 170.23 502.69 Z" fill="#db6d28" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<text x="176.8" y="559.2" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">5.7%</text>
-<path d="M 239.00 636.00 L 170.23 502.69 A 150.00 150.00 0 0 1 219.46 487.28 Z" fill="#f0883e" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<text x="208.5" y="542.7" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">5.5%</text>
-<path d="M 239.00 636.00 L 219.46 487.28 A 150.00 150.00 0 0 1 239.00 486.00 Z" fill="#d29922" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
-<path d="M 244.62 475.10 A 161.00 161.00 0 1 1 115.09 738.80" fill="none" stroke="#58a6ff" stroke-width="4" stroke-linecap="round"/>
-<path d="M 108.22 729.90 A 161.00 161.00 0 0 1 233.38 475.10" fill="none" stroke="#f85149" stroke-width="4" stroke-linecap="round"/>
+<path d="M 239.00 636.00 L 350.65 535.83 A 150.00 150.00 0 0 1 388.79 628.01 Z" fill="#388bfd" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="333.3" y="601.0" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">10.8%</text>
+<path d="M 239.00 636.00 L 388.79 628.01 A 150.00 150.00 0 0 1 366.20 715.49 Z" fill="#58a6ff" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="337.8" y="665.5" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">9.7%</text>
+<path d="M 239.00 636.00 L 366.20 715.49 A 150.00 150.00 0 0 1 298.73 773.59 Z" fill="#1b8a8f" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="305.6" y="717.3" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">9.6%</text>
+<path d="M 239.00 636.00 L 298.73 773.59 A 150.00 150.00 0 0 1 216.52 784.31 Z" fill="#2ea8a0" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="252.2" y="741.1" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">8.9%</text>
+<path d="M 239.00 636.00 L 216.52 784.31 A 150.00 150.00 0 0 1 179.99 773.91 Z" fill="#39c5cf" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M 239.00 636.00 L 179.99 773.91 A 150.00 150.00 0 0 1 151.78 758.04 Z" fill="#6cb6ff" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M 239.00 636.00 L 151.78 758.04 A 150.00 150.00 0 0 1 132.69 741.82 Z" fill="#79c0ff" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M 239.00 636.00 L 132.69 741.82 A 150.00 150.00 0 0 1 120.55 728.03 Z" fill="#a5d6ff" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M 239.00 636.00 L 120.55 728.03 A 150.00 150.00 0 0 1 94.73 594.95 Z" fill="#da3633" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="138.9" y="659.4" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">14.9%</text>
+<path d="M 239.00 636.00 L 94.73 594.95 A 150.00 150.00 0 0 1 127.35 535.83 Z" fill="#f85149" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="149.7" y="590.7" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">7.2%</text>
+<path d="M 239.00 636.00 L 127.35 535.83 A 150.00 150.00 0 0 1 170.28 502.67 Z" fill="#db6d28" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="176.6" y="559.3" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">5.8%</text>
+<path d="M 239.00 636.00 L 170.28 502.67 A 150.00 150.00 0 0 1 219.48 487.28 Z" fill="#f0883e" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M 239.00 636.00 L 219.48 487.28 A 150.00 150.00 0 0 1 239.00 486.00 Z" fill="#d29922" stroke="#161b22" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M 244.62 475.10 A 161.00 161.00 0 1 1 115.39 739.16" fill="none" stroke="#58a6ff" stroke-width="4" stroke-linecap="round"/>
+<path d="M 108.49 730.28 A 161.00 161.00 0 0 1 233.38 475.10" fill="none" stroke="#f85149" stroke-width="4" stroke-linecap="round"/>
 <rect x="77.0" y="810.0" width="10" height="10" rx="2.5" fill="#f85149"/>
 <text x="93.0" y="819.0" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600">Core &amp; Glue 35.5%</text>
 <rect x="231.0" y="810.0" width="10" height="10" rx="2.5" fill="#58a6ff"/>
@@ -149,9 +148,9 @@
 <text x="471" y="660.0" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5">Input (mouse, keys, hints)</text>
 <rect x="719" y="652.0" width="270" height="8" rx="4" fill="#262c36"/>
 <rect x="719" y="652.0" width="35.3" height="8" rx="4" fill="#a5d6ff"/>
-<text x="1152" y="660.0" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">841 ( 2.0%)</text>
+<text x="1152" y="660.0" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">841 ( 1.9%)</text>
 <text x="454" y="694.5" fill="#f85149" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700">Core Daemon &amp; Glue</text>
-<text x="1152" y="694.5" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">15,286 LOC (35.5%)</text>
+<text x="1152" y="694.5" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">15,317 LOC (35.5%)</text>
 <line x1="454" y1="700.5" x2="1152" y2="700.5" stroke="#30363d" stroke-width="1"/>
 <rect x="454" y="709.5" width="10" height="10" rx="2.5" fill="#da3633"/>
 <text x="471" y="718.5" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5">Core RPC, framing &amp; session</text>
@@ -166,8 +165,8 @@
 <rect x="454" y="754.5" width="10" height="10" rx="2.5" fill="#db6d28"/>
 <text x="471" y="763.5" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5">Core mux, queue &amp; safety</text>
 <rect x="719" y="755.5" width="270" height="8" rx="4" fill="#262c36"/>
-<rect x="719" y="755.5" width="103.4" height="8" rx="4" fill="#db6d28"/>
-<text x="1152" y="763.5" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">2,465 ( 5.7%)</text>
+<rect x="719" y="755.5" width="104.7" height="8" rx="4" fill="#db6d28"/>
+<text x="1152" y="763.5" text-anchor="end" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">2,496 ( 5.8%)</text>
 <rect x="454" y="777.0" width="10" height="10" rx="2.5" fill="#f0883e"/>
 <text x="471" y="786.0" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5">Core editing &amp; drop rules</text>
 <rect x="719" y="778.0" width="270" height="8" rx="4" fill="#262c36"/>

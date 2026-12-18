@@ -126,6 +126,12 @@ def compute_stats(repo_root: Path) -> dict:
     base = subprocess.check_output(
         ["git", "merge-base", "release-104.0", "HEAD"], cwd=repo_root, text=True
     ).strip()
+    head_short = subprocess.check_output(
+        ["git", "rev-parse", "--short", "HEAD"], cwd=repo_root, text=True
+    ).strip()
+    head_date = subprocess.check_output(
+        ["git", "show", "-s", "--format=%cs", "HEAD"], cwd=repo_root, text=True
+    ).strip()
     tracked = subprocess.check_output(["git", "ls-files"], cwd=repo_root, text=True).splitlines()
     diff_lines = subprocess.check_output(
         ["git", "diff", "--name-status", base], cwd=repo_root, text=True
@@ -187,10 +193,10 @@ def compute_stats(repo_root: Path) -> dict:
                     continue
                 pr, te = rust_prod_test_split(str(full))
                 prod_vs_tests["Prod (Rust)"] += pr
-                if "/tests/" in rel or rel.endswith("tests.rs"):
+                if "/tests/" in rel:
                     prod_vs_tests["Tests (Rust integ)"] += te
                 else:
-                    prod_vs_tests["Tests (Rust inline)"] += te
+                    prod_vs_tests["Tests (Rust unit)"] += te
                 if pr > 0:
                     grp, label = subsystem_of(rel)
                     (tui_subsystems if grp == "tui" else core_subsystems)[label] += pr
@@ -204,6 +210,8 @@ def compute_stats(repo_root: Path) -> dict:
                 (tui_subsystems if grp == "tui" else core_subsystems)[label] += n
 
     return {
+        "head_short": head_short,
+        "head_date": head_date,
         "repo_footprint": repo_footprint,
         "mod_code_files": mod_code_files,
         "mod_ins": mod_ins,
@@ -455,7 +463,7 @@ def render_svg(stats: dict, theme_name: str) -> str:
         f'<rect width="{w}" height="{h}" rx="14" fill="{pal["bg"]}"/>',
         f'<text x="28" y="42" fill="{pal["text"]}" font-family="{FONT_SANS}" font-size="22" font-weight="700">MKVToolNix Fork — Codebase Anatomy</text>',
         f'<text x="28" y="64" fill="{pal["muted"]}" font-family="{FONT_SANS}" font-size="13">Code lines vs upstream release-104.0 (excludes translations, docs, XML fixtures &amp; JSON)</text>',
-        f'<text x="{w - 28}" y="42" text-anchor="end" fill="{pal["muted"]}" font-family="{FONT_MONO}" font-size="12">git diff release-104.0..HEAD</text>',
+        f'<text x="{w - 28}" y="42" text-anchor="end" fill="{pal["muted"]}" font-family="{FONT_MONO}" font-size="12">release-104.0..{esc(stats["head_short"])} · {esc(stats["head_date"])}</text>',
     ]
 
     # (a) Repository Code Footprint (with vendored lib/ right after untouched upstream)
@@ -503,7 +511,7 @@ def render_svg(stats: dict, theme_name: str) -> str:
     # (d) Fork Code: Production vs Tests
     pt = stats["prod_vs_tests"]
     prod_total = pt["Prod (Rust)"] + pt["Prod (C++)"]
-    rust_test_total = pt["Tests (Rust integ)"] + pt["Tests (Rust inline)"]
+    rust_test_total = pt["Tests (Rust integ)"] + pt["Tests (Rust unit)"]
     slices_d = [
         ("Production\n(Rust + C++)", prod_total, pal["d"][0]),
         ("Rust tests", rust_test_total, pal["d"][1]),
@@ -518,7 +526,7 @@ def render_svg(stats: dict, theme_name: str) -> str:
             282,
             "(d) Fork Code: Prod vs Tests",
             slices_d,
-            f"Prod {fmt_k(pt['Prod (Rust)'])} Rust + {fmt_k(pt['Prod (C++)'])} C++ · Rust tests {fmt_k(pt['Tests (Rust integ)'])}/{fmt_k(pt['Tests (Rust inline)'])}",
+            f"Prod {fmt_k(pt['Prod (Rust)'])} Rust + {fmt_k(pt['Prod (C++)'])} C++ · Rust integ/unit {fmt_k(pt['Tests (Rust integ)'])}/{fmt_k(pt['Tests (Rust unit)'])}",
             pal,
         )
     )

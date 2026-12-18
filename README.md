@@ -32,7 +32,7 @@ managing cover art, plus chapter/tag editing in `$EDITOR`.
   <img alt="MKVToolNix Fork — Codebase Anatomy" src="doc/frontend-decoupling/code-stats-light.svg">
 </picture>
 
-> Generated from `git diff release-104.0..HEAD` via `just code-stats`
+> Generated via `just code-stats`, may be out-of-date with the `HEAD`.
 
 </details>
 
