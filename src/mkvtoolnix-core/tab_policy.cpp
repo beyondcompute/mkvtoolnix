@@ -18,6 +18,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QSet>
 
 namespace mtx::gui::Core {
 
@@ -54,6 +55,33 @@ hasCopiedAttachments(Merge::MuxConfig const &config) {
   }
 
   return false;
+}
+
+std::optional<QString>
+checkRepeatedAppendSource(Merge::MuxConfig const &config) {
+  for (auto const &parentTrack : config.m_tracks) {
+    if (parentTrack->m_appendedTo || !parentTrack->isRegular())
+      continue;
+
+    QSet<Merge::SourceFile const *> seenFiles;
+    if (parentTrack->m_file)
+      seenFiles.insert(parentTrack->m_file);
+
+    for (auto const &appended : parentTrack->m_appendedTracks) {
+      if (!appended->m_muxThis || !appended->isRegular() || !appended->m_file)
+        continue;
+
+      if (seenFiles.contains(appended->m_file)) {
+        auto name = QFileInfo{appended->m_file->m_fileName}.fileName();
+        return Q("File \"%1\" has multiple tracks appended to the same output track. Select only one track from that file for this output track before multiplexing.")
+          .arg(name.isEmpty() ? appended->m_file->m_fileName : name);
+      }
+
+      seenFiles.insert(appended->m_file);
+    }
+  }
+
+  return {};
 }
 
 }
@@ -160,6 +188,9 @@ checkReadyToMux(Merge::MuxConfig const &config) {
 
   if (effectiveWebmMode(config) && hasCopiedAttachments(config))
     return QY("WebM does not support attachments. Uncheck or remove all attachments before multiplexing.");
+
+  if (auto appendError = checkRepeatedAppendSource(config); appendError)
+    return appendError;
 
   return {};
 }

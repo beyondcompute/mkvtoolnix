@@ -57,7 +57,7 @@ settings.
 | `merge.save {path, persistMetadata?}` | atomically writes one, or answers an error without replacing the previous file. Refuses paths that point to an open source file and is refused while a mux or extraction is running |
 | `merge.state` | the whole state, display-shaped |
 | `merge.buildOptions` | the mkvmerge command line it would run |
-| `merge.validate` | wraps `findErrorInStructure`, never `verifyStructure` |
+| `merge.validate` | wraps `findErrorInStructure` plus readiness checks (destination, WebM attachments, and refusing repeated source files appended to one output track); never `verifyStructure` |
 | `merge.run {overwrite?, allowIncomplete?}` | validates inputs and standalone `chapters`, starts a mux, and returns `{started, state}` |
 | `merge.abort` | asks the running mux to stop and returns `{stopping, state}` |
 | `merge.extract {track, path, overwrite?}` | extracts a text subtitle, embedded attachment, or embedded chapters XML to disk and returns `{started, state}` |
@@ -226,8 +226,11 @@ Open files can also switch between top-level and appended via
 keeping their IDs, properties, and measured sizes. `merge.appendFiles` accepts
 either `paths` or `files`, not both. It refuses un-appending a top-level file
 or appending a file that already has children (only one append level exists).
-Appending copies `copy` from the matched target track (and excludes surplus
-tracks appended to the last target); un-appending preserves selections.
+Appending copies `copy` from the matched target track, excluding mismatched-type
+fallback tracks; extra same-type tracks from one appended file attach to the
+last matching parent track and stay editable, while `merge.validate` and
+`merge.run` refuse multiplexing if more than one copied track from the same
+input file is appended to one output track. Un-appending preserves selections.
 
 `merge.chaptersOf` returns chapters in timestamp order — including nested,
 hidden, and disabled entries — with `at` (`00:00:00.000` simple format),

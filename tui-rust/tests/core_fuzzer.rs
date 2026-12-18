@@ -607,7 +607,9 @@ fn assert_state_invariants(
     let tracks = snap.state["tracks"].as_array().expect("tracks array");
     let dest = snap.state["global"]["destination"].as_str().unwrap_or("");
 
-    // 0. Core's own `MuxConfig::findErrorInStructure()` must NEVER fail.
+    // 0. Core's own `MuxConfig::findErrorInStructure()` must NEVER fail, while
+    // `checkReadyToMux()` may reject missing destination, WebM attachments, or
+    // a repeated input file in one output track's copied append chain.
     let valid_ok = validation["ok"].as_bool().unwrap_or(false);
     let webm = snap.state["global"]["effectiveWebm"]
         .as_bool()
@@ -615,15 +617,22 @@ fn assert_state_invariants(
     let has_copied_attachment = tracks.iter().any(|t| {
         t["type"].as_str() == Some("attachment") && t["copy"].as_bool() == Some(true)
     });
+    let has_same_file_overflow = has_same_file_overflow_append(tracks);
     if !valid_ok {
         let err = validation["error"].as_str().unwrap_or("");
         prop_assert!(
             (dest.is_empty() && err.contains("destination file name"))
                 || (webm
                     && has_copied_attachment
-                    && err.contains("WebM does not support attachments")),
-            "{context}: merge.validate reported structural/unexpected error (dest={dest:?}, webm={webm}, has_copied_attachment={has_copied_attachment}): {err}"
+                    && err.contains("WebM does not support attachments"))
+                || (has_same_file_overflow
+                    && err.contains("multiple tracks appended to the same output track")),
+            "{context}: merge.validate reported structural/unexpected error (dest={dest:?}, webm={webm}, has_copied_attachment={has_copied_attachment}, has_same_file_overflow={has_same_file_overflow}): {err}"
         );
+    } else if !dest.is_empty() && !(webm && has_copied_attachment) && has_same_file_overflow {
+        return Err(TestCaseError::fail(format!(
+            "{context}: merge.validate accepted repeated input file in one output track's append chain"
+        )));
     }
 
     // 1. Unique file IDs and monotonic non-ABA allocation (newly appearing IDs on non-history ops).
@@ -1541,6 +1550,41 @@ fn verify_core_merge_run(
         .collect();
 
     let _ = client.take_notifications();
+    if expect_self_append_err {
+        let res = client.call("merge.run", json!({"overwrite": true, "allowIncomplete": true}));
+        prop_assert!(
+            matches!(
+                &res,
+                Err(CallError::Rpc(e))
+                    if e.code == -32602
+                        && e.message.contains("multiple tracks appended to the same output track")
+            ),
+            "{ctx}: expected immediate -32602 refusal on repeated-file append, got {res:?}"
+        );
+        prop_assert!(
+            !out_guard.0.exists(),
+            "{ctx}: refused repeated-file append created output {}",
+            out_guard.0.display()
+        );
+        let state = client
+            .call("merge.state", json!({}))
+            .map_err(|e| {
+                TestCaseError::fail(common::format_client_error(
+                    &format!("{ctx}: merge.state after refused merge.run"),
+                    client,
+                    &e,
+                ))
+            })?;
+        prop_assert_eq!(
+            state["muxing"].as_bool(),
+            Some(false),
+            "{}: muxing remained true after refused merge.run",
+            ctx
+        );
+        stats.mux_self_append_err += 1;
+        return Ok(());
+    }
+
     let started = client
         .call("merge.run", json!({"overwrite": true, "allowIncomplete": true}))
         .map_err(|e| {
@@ -1585,17 +1629,6 @@ fn verify_core_merge_run(
     );
 
     let status = finished["status"].as_str().unwrap_or("");
-    if expect_self_append_err {
-        prop_assert_eq!(
-            status,
-            "failed",
-            "{}: expected failed merge.run on overflow self-append: {}",
-            ctx,
-            finished
-        );
-        stats.mux_self_append_err += 1;
-        return Ok(());
-    }
 
     if expect_incompat_append_err {
         prop_assert_eq!(
