@@ -853,12 +853,19 @@ fn incompatible_lossless_alac_on_71_refuses_and_keeps_project_intact() {
     let alac_setup = harness.app.encoding().expect("encoding dialog still open");
     assert_eq!(
         alac_setup.active_channel_options(),
-        vec![Some(6), Some(2), Some(1)],
+        vec![
+            encode_protocol::ChannelPlan::Downmix(encode_protocol::DownmixTarget::Surround51),
+            encode_protocol::ChannelPlan::Downmix(encode_protocol::DownmixTarget::Stereo),
+            encode_protocol::ChannelPlan::Downmix(encode_protocol::DownmixTarget::Mono),
+        ],
         "TUI must omit impossible keep (8 ch) on alac for 7.1 input"
     );
-    assert_eq!(alac_setup.selected_channels(), Some(6));
+    assert_eq!(
+        alac_setup.selected_channels(),
+        encode_protocol::ChannelPlan::Downmix(encode_protocol::DownmixTarget::Surround51)
+    );
 
-    // Even when a caller bypasses the TUI and sends `channels: None`, the sidecar still refuses.
+    // Even when a caller bypasses the TUI and sends `ChannelPlan::Keep`, the sidecar still refuses.
     let orig_id = harness.app.state.tracks[0].id.clone();
     let track_count_before = harness.app.state.tracks.len();
     harness.app.stop_encoding();
@@ -868,9 +875,10 @@ fn incompatible_lossless_alac_on_71_refuses_and_keeps_project_intact() {
         &mut harness.app,
         mkvtui::command::Request::Encode {
             track: orig_id.clone(),
-            codec: Some("alac".to_owned()),
-            bitrate: None,
-            channels: None,
+            spec: encode_protocol::EncodeSpec::NoBitrate {
+                codec: "alac".to_owned(),
+                channels: encode_protocol::ChannelPlan::Keep,
+            },
         },
         &mut None,
     );
@@ -1656,7 +1664,8 @@ fn reencode_downmix_51_to_stereo_and_71_to_51_through_tui() {
                 .app
                 .encoding()
                 .expect("dialog")
-                .selected_channels(),
+                .selected_channels()
+                .channels(),
             Some(expected_ch as u16)
         );
 

@@ -510,6 +510,7 @@ fn dispatch_with_gate(
                 duration_ms: about.duration_ms,
                 layout: about.channel_layout,
                 sample_format: about.sample_format,
+                sample_rate: about.sample_rate_hz,
             })
         }
 
@@ -560,35 +561,74 @@ fn start(
         &asked.selector,
     )?;
 
-    let codec = asked.codec.clone();
-    let encoder_info = match codec.as_deref() {
-        Some(name) => state.encoder_info(&found, name)?,
-        None => EncoderInfo::default(),
-    };
-    let lossless = match codec.as_deref() {
-        Some(name) => state.is_lossless(&found, name)?,
-        None => false,
+    let mode = match asked.spec {
+        wire::EncodeSpec::Copy => ffmpeg::JobMode::Copy,
+        wire::EncodeSpec::NoBitrate { codec, channels } => {
+            let encoder = state.encoder_info(&found, &codec)?;
+            let lossless = state.is_lossless(&found, &codec)?;
+            if lossless {
+                ffmpeg::JobMode::Lossless {
+                    codec,
+                    encoder,
+                    channels,
+                }
+            } else {
+                ffmpeg::JobMode::FixedBitrate {
+                    codec,
+                    encoder,
+                    channels,
+                }
+            }
+        }
+        wire::EncodeSpec::Lossy {
+            codec,
+            bitrate,
+            channels,
+        } => {
+            let encoder = state.encoder_info(&found, &codec)?;
+            let lossless = state.is_lossless(&found, &codec)?;
+            if lossless && bitrate.is_some() {
+                return Err((-32602, format!("bitrate cannot be set for {codec}")));
+            }
+            if lossless {
+                ffmpeg::JobMode::Lossless {
+                    codec,
+                    encoder,
+                    channels,
+                }
+            } else if encode_protocol::is_fixed_bitrate_codec(&codec) {
+                if bitrate.is_some() {
+                    return Err((-32602, format!("bitrate cannot be set for {codec}")));
+                }
+                ffmpeg::JobMode::FixedBitrate {
+                    codec,
+                    encoder,
+                    channels,
+                }
+            } else {
+                ffmpeg::JobMode::Lossy {
+                    codec,
+                    encoder,
+                    bitrate,
+                    channels,
+                }
+            }
+        }
     };
     let job = Job {
         source: source.into(),
-        layouts: encoder_info.layouts,
-        sample_formats: encoder_info.sample_formats,
-        lossless,
         source_channels: about.channels,
         source_layout: about.channel_layout,
         source_sample_format: about.sample_format,
         track: resolved_track,
         output: target.into(),
-        codec,
-        bitrate: asked.bitrate.clone(),
-        target_channels: asked.channels,
+        mode,
         duration_ms: asked.duration_ms.or(about.duration_ms),
         output_ts_offset_us: about.output_ts_offset_us,
     };
 
-    let raw_arguments = job
-        .validated_arguments()
-        .map_err(|why| (-32602, why))?;
+    let plan = job.plan().map_err(|why| (-32602, why))?;
+    let raw_arguments = plan.arguments();
 
     {
         let mut inner = state.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -657,10 +697,7 @@ fn start(
         .map(|argument| argument.to_string_lossy().into_owned())
         .collect();
 
-    let staged_job = Job {
-        output: staged_file.clone(),
-        ..job.clone()
-    };
+    let staged_plan = plan.with_output(staged_file.clone());
 
     let output = Arc::clone(output);
     let worker_state = Arc::clone(state);
@@ -680,8 +717,8 @@ fn start(
 
         let outcome = run(
             &found,
-            &job,
-            &staged_job,
+            &plan,
+            &staged_plan,
             &staged_file,
             &output,
             &worker_state,
@@ -704,14 +741,14 @@ fn start(
 
 fn run(
     found: &Ffmpeg,
-    job: &Job,
-    staged_job: &Job,
+    plan: &ffmpeg::EncodePlan,
+    staged_plan: &ffmpeg::EncodePlan,
     staged_file: &std::path::Path,
     output: &Arc<Output>,
     state: &Arc<State>,
     guard: &mut WorkerGuard,
 ) -> wire::Finished {
-    let mut running = match Running::start(found, staged_job) {
+    let mut running = match Running::start(found, staged_plan) {
         Ok(running) => running,
         Err(error) => {
             return failed(error.to_string());
@@ -743,8 +780,8 @@ fn run(
 
             if let Some(microseconds) = ffmpeg::out_time_of(&line) {
                 let progress = wire::Progress {
-                    percent: job
-                        .duration_ms
+                    percent: plan
+                        .duration_ms()
                         .map(|total| ffmpeg::percent_from(microseconds, total)),
                     out_time_ms: Some(microseconds / 1000),
                 };
@@ -799,15 +836,15 @@ fn run(
 
     match status {
         Ok(status) if status.success() => {
-            match publish(staged_file, &job.output) {
+            match publish(staged_file, plan.output()) {
                 Ok(()) => {
                     guard.commit_staging();
-                    let bytes = std::fs::metadata(&job.output)
+                    let bytes = std::fs::metadata(plan.output())
                         .map(|meta| meta.len())
                         .unwrap_or(0);
                     wire::Finished {
                         status: wire::Outcome::Ok,
-                        output: Some(job.output.to_string_lossy().into_owned()),
+                        output: Some(plan.output().to_string_lossy().into_owned()),
                         bytes: Some(bytes),
                         exit_code: None,
                         error: None,
@@ -815,7 +852,7 @@ fn run(
                 }
                 Err(err) => {
                     let message = if err.kind() == std::io::ErrorKind::AlreadyExists {
-                        format!("the output already exists: {}", job.output.display())
+                        format!("the output already exists: {}", plan.output().display())
                     } else {
                         format!("failed to publish output: {err}")
                     };

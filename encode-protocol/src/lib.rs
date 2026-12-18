@@ -102,6 +102,34 @@ pub fn libopus_canonical_layout(layout: &str) -> Option<&'static str> {
     }
 }
 
+/// Layouts accepted by FFmpeg's `pcm_bluray` encoder.
+pub const PCM_BLURAY_SUPPORTED_LAYOUTS: &[&str] = &[
+    "mono",
+    "stereo",
+    "3.0",
+    "3.0(back)",
+    "4.0",
+    "quad(side)",
+    "5.0(side)",
+    "5.1(side)",
+    "7.0",
+    "7.1",
+];
+
+/// Layouts accepted by FFmpeg's `pcm_dvd` encoder.
+pub const PCM_DVD_SUPPORTED_LAYOUTS: &[&str] = &["mono", "stereo", "5.1(side)", "7.1"];
+
+/// Maximum sample rate (Hz) accepted natively by `codec` without resampling, when capped.
+pub fn max_sample_rate_hz(codec: &str) -> Option<u32> {
+    match codec {
+        "libopus" | "opus" | "aac_at" | "ac3" | "ac3_fixed" | "eac3" | "libmp3lame" | "mp3"
+        | "mp2" | "mp2fixed" | "libtwolame" => Some(48_000),
+        "aac" | "pcm_dvd" => Some(96_000),
+        "pcm_bluray" => Some(192_000),
+        _ => None,
+    }
+}
+
 /// Largest valid AC-3 bitrate `<= kbps` (or the minimum `32` kb/s).
 pub fn snap_ac3_bitrate(kbps: u32) -> u32 {
     AC3_VALID_BITRATES_KBPS
@@ -177,33 +205,249 @@ pub struct SourceOf {
     pub selector: TrackSelector,
 }
 
+/// Explicit downmix targets accepted by the encoder sidecar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DownmixTarget {
+    Mono,
+    Stereo,
+    Surround51,
+}
+
+impl DownmixTarget {
+    /// All supported downmix targets ordered from widest to narrowest.
+    pub const ALL_DESCENDING: [Self; 3] = [Self::Surround51, Self::Stereo, Self::Mono];
+
+    pub const fn channels(self) -> u16 {
+        match self {
+            Self::Mono => 1,
+            Self::Stereo => 2,
+            Self::Surround51 => 6,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Mono => "mono",
+            Self::Stereo => "stereo",
+            Self::Surround51 => "5.1",
+        }
+    }
+
+    pub const fn preferred_layout(self) -> &'static str {
+        match self {
+            Self::Mono => "mono",
+            Self::Stereo => "stereo",
+            Self::Surround51 => "5.1",
+        }
+    }
+
+    pub const fn try_from_channels(channels: u16) -> Option<Self> {
+        match channels {
+            1 => Some(Self::Mono),
+            2 => Some(Self::Stereo),
+            6 => Some(Self::Surround51),
+            _ => None,
+        }
+    }
+}
+
+impl Serialize for DownmixTarget {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u16(self.channels())
+    }
+}
+
+impl<'de> Deserialize<'de> for DownmixTarget {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let channels = u16::deserialize(deserializer)?;
+        Self::try_from_channels(channels).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "unsupported target channel count {channels}; supported downmix targets are 1 (mono), 2 (stereo), and 6 (5.1)"
+            ))
+        })
+    }
+}
+
+/// Whether an encode preserves the source channel layout or downmixes explicitly.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ChannelPlan {
+    #[default]
+    Keep,
+    Downmix(DownmixTarget),
+}
+
+impl ChannelPlan {
+    pub const fn target(self) -> Option<DownmixTarget> {
+        match self {
+            Self::Keep => None,
+            Self::Downmix(target) => Some(target),
+        }
+    }
+
+    pub const fn channels(self) -> Option<u16> {
+        match self {
+            Self::Keep => None,
+            Self::Downmix(target) => Some(target.channels()),
+        }
+    }
+}
+
+impl From<Option<DownmixTarget>> for ChannelPlan {
+    fn from(value: Option<DownmixTarget>) -> Self {
+        match value {
+            None => Self::Keep,
+            Some(target) => Self::Downmix(target),
+        }
+    }
+}
+
+/// Validated encoding specification for `encode.run`.
+///
+/// Illegal wire combinations (`copy` with bitrate or downmix, or lossless /
+/// fixed-bitrate PCM with bitrate) cannot be constructed in this type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EncodeSpec {
+    Copy,
+    NoBitrate {
+        codec: String,
+        channels: ChannelPlan,
+    },
+    Lossy {
+        codec: String,
+        bitrate: Option<String>,
+        channels: ChannelPlan,
+    },
+}
+
+impl EncodeSpec {
+    pub fn codec(&self) -> Option<&str> {
+        match self {
+            Self::Copy => None,
+            Self::NoBitrate { codec, .. } | Self::Lossy { codec, .. } => Some(codec.as_str()),
+        }
+    }
+
+    pub fn bitrate(&self) -> Option<&str> {
+        match self {
+            Self::Lossy { bitrate, .. } => bitrate.as_deref(),
+            Self::Copy | Self::NoBitrate { .. } => None,
+        }
+    }
+
+    pub fn channels(&self) -> ChannelPlan {
+        match self {
+            Self::Copy => ChannelPlan::Keep,
+            Self::NoBitrate { channels, .. } | Self::Lossy { channels, .. } => *channels,
+        }
+    }
+
+    pub const fn is_copy(&self) -> bool {
+        matches!(self, Self::Copy)
+    }
+}
+
 /// `encode.run`: start one.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "RawRun", into = "RawRun")]
 pub struct Run {
     pub source: String,
     /// Required stream selector shared with `encode.source`.
     pub selector: TrackSelector,
     pub output: String,
-    /// Absent means copy, which is the pass-through -- it proves the whole path
-    /// without an encoder being involved.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub codec: Option<String>,
-    /// Absent for a lossless codec, where a bitrate means nothing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bitrate: Option<String>,
-    /// Target channel count for explicit downmixing (`1` for mono, `2` for stereo, `6` for 5.1).
-    /// Absent keeps the source channel layout.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub channels: Option<u16>,
+    pub spec: EncodeSpec,
     /// What the caller already knows, so the sidecar need not ask ffmpeg. Absent
     /// is the usual case.
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRun {
+    source: String,
+    selector: TrackSelector,
+    output: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    codec: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bitrate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    channels: Option<DownmixTarget>,
     #[serde(
         default,
         rename = "durationMs",
         skip_serializing_if = "Option::is_none"
     )]
-    pub duration_ms: Option<u64>,
+    duration_ms: Option<u64>,
+}
+
+impl TryFrom<RawRun> for Run {
+    type Error = String;
+
+    fn try_from(raw: RawRun) -> Result<Self, Self::Error> {
+        let spec = match raw.codec {
+            None => {
+                if raw.channels.is_some() {
+                    return Err("channels cannot be set with stream copy (no codec)".to_owned());
+                }
+                if raw.bitrate.is_some() {
+                    return Err("bitrate cannot be set with stream copy (no codec)".to_owned());
+                }
+                EncodeSpec::Copy
+            }
+            Some(codec) => {
+                if codec.trim().is_empty() {
+                    return Err("codec must not be empty".to_owned());
+                }
+                if raw.bitrate.as_deref().is_some_and(|br| br.trim().is_empty()) {
+                    return Err("bitrate must not be empty".to_owned());
+                }
+                let channels: ChannelPlan = raw.channels.into();
+                if is_lossless_codec(&codec) || is_fixed_bitrate_codec(&codec) {
+                    if raw.bitrate.is_some() {
+                        return Err(format!("bitrate cannot be set for {codec}"));
+                    }
+                    EncodeSpec::NoBitrate { codec, channels }
+                } else {
+                    EncodeSpec::Lossy {
+                        codec,
+                        bitrate: raw.bitrate,
+                        channels,
+                    }
+                }
+            }
+        };
+
+        Ok(Self {
+            source: raw.source,
+            selector: raw.selector,
+            output: raw.output,
+            spec,
+            duration_ms: raw.duration_ms,
+        })
+    }
+}
+
+impl From<Run> for RawRun {
+    fn from(run: Run) -> Self {
+        let (codec, bitrate, channels) = match run.spec {
+            EncodeSpec::Copy => (None, None, None),
+            EncodeSpec::NoBitrate { codec, channels } => (Some(codec), None, channels.target()),
+            EncodeSpec::Lossy {
+                codec,
+                bitrate,
+                channels,
+            } => (Some(codec), bitrate, channels.target()),
+        };
+        Self {
+            source: run.source,
+            selector: run.selector,
+            output: run.output,
+            codec,
+            bitrate,
+            channels,
+            duration_ms: run.duration_ms,
+        }
+    }
 }
 
 /// The requests that carry nothing: `core.hello`, `core.shutdown`,
@@ -268,6 +512,8 @@ pub struct About {
     pub layout: Option<String>,
     #[serde(default, rename = "sampleFormat", skip_serializing_if = "Option::is_none")]
     pub sample_format: Option<String>,
+    #[serde(default, rename = "sampleRate", skip_serializing_if = "Option::is_none")]
+    pub sample_rate: Option<u32>,
 }
 
 /// `encode.run`: it started, and this is the command line it started.
@@ -453,9 +699,10 @@ mod tests {
         }))
         .expect("the pass-through form");
         assert!(
-            run.codec.is_none()
-                && run.bitrate.is_none()
-                && run.channels.is_none()
+            run.spec.is_copy()
+                && run.spec.codec().is_none()
+                && run.spec.bitrate().is_none()
+                && run.spec.channels() == ChannelPlan::Keep
                 && run.duration_ms.is_none()
         );
         assert_eq!(
@@ -603,15 +850,17 @@ mod tests {
             source: "two.vob".into(),
             selector: ac3.clone(),
             output: "out.mka".into(),
-            codec: Some("libopus".into()),
-            bitrate: Some("128k".into()),
-            channels: Some(2),
+            spec: EncodeSpec::Lossy {
+                codec: "libopus".into(),
+                bitrate: Some("128k".into()),
+                channels: ChannelPlan::Downmix(DownmixTarget::Stereo),
+            },
             duration_ms: None,
         };
         let wire = serde_json::to_string(&run_with_id).expect("serialize Run");
         assert!(wire.contains(r#""channels":2"#), "unexpected wire: {wire}");
         let back: Run = serde_json::from_str(&wire).expect("deserialize Run");
-        assert_eq!(back.channels, Some(2));
+        assert_eq!(back.spec.channels(), ChannelPlan::Downmix(DownmixTarget::Stereo));
         let run_json = serde_json::to_value(&run_with_id).unwrap();
         assert_eq!(
             run_json["selector"],
@@ -631,6 +880,7 @@ mod tests {
         let min_json = serde_json::to_value(&minimal).unwrap();
         assert!(min_json.get("layout").is_none());
         assert!(min_json.get("sampleFormat").is_none());
+        assert!(min_json.get("sampleRate").is_none());
         let decoded: About = serde_json::from_value(serde_json::json!({
             "channels": 6,
             "bitrate": 448000,
@@ -639,6 +889,7 @@ mod tests {
         .unwrap();
         assert_eq!(decoded.layout, None);
         assert_eq!(decoded.sample_format, None);
+        assert_eq!(decoded.sample_rate, None);
 
         let full = About {
             channels: Some(8),
@@ -646,13 +897,107 @@ mod tests {
             duration_ms: Some(5_000),
             layout: Some("7.1".into()),
             sample_format: Some("s32".into()),
+            sample_rate: Some(96_000),
         };
         let full_json = serde_json::to_value(&full).unwrap();
         assert_eq!(full_json["layout"], "7.1");
         assert_eq!(full_json["sampleFormat"], "s32");
+        assert_eq!(full_json["sampleRate"], 96_000);
         let back: About = serde_json::from_value(full_json).unwrap();
         assert_eq!(back.layout.as_deref(), Some("7.1"));
         assert_eq!(back.sample_format.as_deref(), Some("s32"));
+        assert_eq!(back.sample_rate, Some(96_000));
+    }
+
+    #[test]
+    fn downmix_target_and_run_spec_enforce_valid_combinations() {
+        for (n, expected) in [
+            (1, DownmixTarget::Mono),
+            (2, DownmixTarget::Stereo),
+            (6, DownmixTarget::Surround51),
+        ] {
+            assert_eq!(DownmixTarget::try_from_channels(n), Some(expected));
+            assert_eq!(serde_json::to_value(expected).unwrap(), serde_json::json!(n));
+            assert_eq!(
+                serde_json::from_value::<DownmixTarget>(serde_json::json!(n)).unwrap(),
+                expected
+            );
+        }
+        for bad in [
+            serde_json::json!(0),
+            serde_json::json!(3),
+            serde_json::json!(4),
+            serde_json::json!(8),
+            serde_json::json!("stereo"),
+        ] {
+            assert!(
+                serde_json::from_value::<DownmixTarget>(bad.clone()).is_err(),
+                "invalid downmix target must fail deserialization: {bad}"
+            );
+        }
+
+        let no_br = Run {
+            source: "a.mkv".into(),
+            selector: TrackSelector::AudioOrdinal { index: 0 },
+            output: "b.mka".into(),
+            spec: EncodeSpec::NoBitrate {
+                codec: "flac".into(),
+                channels: ChannelPlan::Downmix(DownmixTarget::Surround51),
+            },
+            duration_ms: None,
+        };
+        let wire = serde_json::to_value(&no_br).unwrap();
+        assert_eq!(wire["codec"], "flac");
+        assert!(wire.get("bitrate").is_none());
+        assert_eq!(wire["channels"], 6);
+        assert_eq!(serde_json::from_value::<Run>(wire).unwrap(), no_br);
+
+        for invalid in [
+            serde_json::json!({
+                "source": "a.mkv",
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": "b.mka",
+                "bitrate": "128k"
+            }),
+            serde_json::json!({
+                "source": "a.mkv",
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": "b.mka",
+                "channels": 2
+            }),
+            serde_json::json!({
+                "source": "a.mkv",
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": "b.mka",
+                "codec": "flac",
+                "bitrate": "320k"
+            }),
+            serde_json::json!({
+                "source": "a.mkv",
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": "b.mka",
+                "codec": "pcm_alaw",
+                "bitrate": "128k"
+            }),
+            serde_json::json!({
+                "source": "a.mkv",
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": "b.mka",
+                "codec": "   "
+            }),
+            serde_json::json!({
+                "source": "a.mkv",
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": "b.mka",
+                "codec": "libopus",
+                "bitrate": ""
+            }),
+        ] {
+            assert!(
+                serde_json::from_value::<Run>(invalid.clone()).is_err(),
+                "invalid Run combination must be rejected at deserialization: {invalid}"
+            );
+        }
     }
 
     #[test]
@@ -676,5 +1021,16 @@ mod tests {
         assert_eq!(snap_ac3_bitrate(288), 256);
         assert_eq!(snap_ac3_bitrate(480), 448);
         assert_eq!(snap_ac3_bitrate(10), 32);
+        assert_eq!(max_sample_rate_hz("libopus"), Some(48_000));
+        assert_eq!(max_sample_rate_hz("aac_at"), Some(48_000));
+        assert_eq!(max_sample_rate_hz("ac3"), Some(48_000));
+        assert_eq!(max_sample_rate_hz("aac"), Some(96_000));
+        assert_eq!(max_sample_rate_hz("pcm_dvd"), Some(96_000));
+        assert_eq!(max_sample_rate_hz("pcm_bluray"), Some(192_000));
+        assert_eq!(max_sample_rate_hz("flac"), None);
+        assert!(PCM_BLURAY_SUPPORTED_LAYOUTS.contains(&"7.1"));
+        assert!(!PCM_BLURAY_SUPPORTED_LAYOUTS.contains(&"quad"));
+        assert!(PCM_DVD_SUPPORTED_LAYOUTS.contains(&"5.1(side)"));
+        assert!(!PCM_DVD_SUPPORTED_LAYOUTS.contains(&"quad"));
     }
 }

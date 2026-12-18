@@ -94,9 +94,11 @@ fn sidecar_discovery_shortlist_and_progress_without_duration_hint() {
             source: source.to_string_lossy().into_owned(),
             selector: mkvtui::wire::TrackSelector::AudioOrdinal { index: 0 },
             output: target.to_string_lossy().into_owned(),
-            codec: Some("libopus".to_owned()),
-            bitrate: Some("64k".to_owned()),
-            channels: None,
+            spec: mkvtui::wire::EncodeSpec::Lossy {
+                codec: "libopus".to_owned(),
+                bitrate: Some("64k".to_owned()),
+                channels: mkvtui::wire::ChannelPlan::Keep,
+            },
             duration_ms: None,
         })
         .expect("the encode started");

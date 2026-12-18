@@ -2497,9 +2497,11 @@ while True:
             &mut run_app,
             Request::Encode {
                 track: "t0".to_owned(),
-                codec: Some("libopus".to_owned()),
-                bitrate: Some("128k".to_owned()),
-                channels: None,
+                spec: encode_protocol::EncodeSpec::Lossy {
+                    codec: "libopus".to_owned(),
+                    bitrate: Some("128k".to_owned()),
+                    channels: encode_protocol::ChannelPlan::Keep,
+                },
             },
             &mut reordering,
         );

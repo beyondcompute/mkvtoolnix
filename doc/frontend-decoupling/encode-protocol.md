@@ -25,7 +25,7 @@ editing and muxing remain available. Baseline capabilities are `encode`,
 |---|---|
 | `encode.probe` | `{available}`, plus `version` and `path` when ffmpeg is available |
 | `encode.encoders` | `{encoders}` containing entries with `name`, `description`, `common`, and `lossless` |
-| `encode.source {source, selector}` | `{channels, bitrate, durationMs, layout?, sampleFormat?}`. Unknown values can be null or omitted. Bitrate is in bits per second. |
+| `encode.source {source, selector}` | `{channels, bitrate, durationMs, layout?, sampleFormat?, sampleRate?}`. Unknown values can be null or omitted. Bitrate is in bits per second; sample rate is in Hz. |
 
 The encoder list is queried from the local `ffmpeg`, excludes experimental
 encoders, and places common encoders first. An unavailable `ffmpeg` is a valid

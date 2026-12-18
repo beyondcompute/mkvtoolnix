@@ -298,9 +298,11 @@ fn busy_guard_failed_encode_and_malformed_finish_leave_stage_usable() {
     let pending_before = h.stage.app.pending_encode().cloned();
     h.apply(Request::Encode {
         track: track_id,
-        codec: Some("libopus".to_owned()),
-        bitrate: None,
-        channels: None,
+        spec: encode_protocol::EncodeSpec::Lossy {
+            codec: "libopus".to_owned(),
+            bitrate: None,
+            channels: encode_protocol::ChannelPlan::Keep,
+        },
     });
     assert_eq!(h.stage.app.message(), Some("an encode is already running"));
     assert_eq!(h.stage.app.pending_encode().cloned(), pending_before);

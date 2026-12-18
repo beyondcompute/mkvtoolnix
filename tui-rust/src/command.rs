@@ -106,9 +106,7 @@ pub enum Request {
     /// Re-encode an audio track via the encoder sidecar.
     Encode {
         track: String,
-        codec: Option<String>,
-        bitrate: Option<String>,
-        channels: Option<u16>,
+        spec: encode_protocol::EncodeSpec,
     },
     /// Abort the active re-encode job.
     AbortEncode,

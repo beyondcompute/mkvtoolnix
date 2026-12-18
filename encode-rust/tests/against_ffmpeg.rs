@@ -654,6 +654,18 @@ fn quad_and_high_rate_audio_encode_cleanly() {
         "ffmpeg failed to create non-silent 96 kHz quad fixture"
     );
 
+    let probed_96k = sidecar.call(
+        "encode.source",
+        json!({
+            "source": source,
+            "selector": { "kind": "audio-ordinal", "index": 0 }
+        }),
+    );
+    assert_eq!(
+        probed_96k["result"]["sampleRate"], 96_000,
+        "expected encode.source to report 96000 Hz sampleRate: {probed_96k}"
+    );
+
     if has_encoder("libopus") {
         let out = directory.path().join("quad.opus.mka");
         let started = sidecar.call(

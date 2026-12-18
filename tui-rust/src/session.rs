@@ -174,12 +174,7 @@ pub fn apply(
             .ask(wire::AbortExtract {})
             .map(|reply| Some(reply.state)),
 
-        Request::Encode {
-            track,
-            codec,
-            bitrate,
-            channels,
-        } => {
+        Request::Encode { track, spec } => {
             if application.pending_encode().is_some() {
                 note = Some(app::Notice::Info("an encode is already running".to_owned()));
                 Ok(None)
@@ -206,9 +201,7 @@ pub fn apply(
                                     source: job.source,
                                     selector: job.selector,
                                     output: job.output,
-                                    codec,
-                                    bitrate,
-                                    channels,
+                                    spec,
                                     duration_ms: None,
                                 })
                                 .map(|_| {
@@ -300,6 +293,7 @@ pub fn apply(
                                     bitrate_bps: about.bitrate,
                                     layout: about.layout,
                                     sample_format: about.sample_format,
+                                    sample_rate_hz: about.sample_rate,
                                 },
                             );
                             Ok(None)

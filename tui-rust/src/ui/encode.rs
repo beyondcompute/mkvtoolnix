@@ -671,11 +671,19 @@ fn render_channels_column(
                 row_prefix_and_style(view, offset == setup.channel_at(), focused);
             let label = if width < 13 {
                 match opt {
-                    None => format!("{} ch", setup.source().channels()),
-                    Some(6) => "5.1".to_owned(),
-                    Some(2) => "2 ch".to_owned(),
-                    Some(1) => "mono".to_owned(),
-                    Some(n) => format!("{n} ch"),
+                    encode_protocol::ChannelPlan::Keep => match setup.source().channels {
+                        Some(n) => format!("{n} ch"),
+                        None => "keep".to_owned(),
+                    },
+                    encode_protocol::ChannelPlan::Downmix(
+                        encode_protocol::DownmixTarget::Surround51,
+                    ) => "5.1".to_owned(),
+                    encode_protocol::ChannelPlan::Downmix(
+                        encode_protocol::DownmixTarget::Stereo,
+                    ) => "2 ch".to_owned(),
+                    encode_protocol::ChannelPlan::Downmix(
+                        encode_protocol::DownmixTarget::Mono,
+                    ) => "mono".to_owned(),
                 }
             } else {
                 setup.channel_option_label(*opt)

@@ -249,9 +249,11 @@ fn sent() -> Vec<(&'static str, &'static str, Value)> {
                     sub_stream_id: Some(0x80),
                 },
                 output: "b.mka".to_owned(),
-                codec: Some("libopus".to_owned()),
-                bitrate: Some("192k".to_owned()),
-                channels: Some(2),
+                spec: wire::EncodeSpec::Lossy {
+                    codec: "libopus".to_owned(),
+                    bitrate: Some("192k".to_owned()),
+                    channels: wire::ChannelPlan::Downmix(wire::DownmixTarget::Stereo),
+                },
                 duration_ms: Some(10_000),
             }
         ),
