@@ -188,9 +188,17 @@ fn row_for<'a>(
     let mut spans: Vec<Span> = Vec::new();
     for (position, ((column, width), cell)) in shown.iter().zip(cells.iter()).enumerate() {
         let mut cell_style = row;
+        let is_unset_lang = *column == Column::Language
+            && !(cursor && view.mode.choosing().is_some())
+            && stream.is_some_and(|s| s.language().eq_ignore_ascii_case("und"));
 
         if column.is_editable_for(track) {
-            cell_style = cell_style.patch(view.theme.editable_cell(cursor_state));
+            let editable = if is_unset_lang {
+                view.theme.empty_editable_cell(cursor_state)
+            } else {
+                view.theme.editable_cell(cursor_state)
+            };
+            cell_style = cell_style.patch(editable);
         } else {
             cell_style = cell_style.patch(view.theme.read_only_cell(cursor_state));
         }
@@ -235,7 +243,11 @@ fn row_for<'a>(
         // Apply `cursor_cell` after `DIM` so `cursor_cell` can clear `DIM` before reversing.
         let mut divider_base = cell_style;
         if cursor && view.focus == Focus::Tracks && view.cell == Some(*column) {
-            cell_style = view.theme.cursor_cell(cell_style, view.cell_takes_text);
+            cell_style = if is_unset_lang && view.cell_takes_text {
+                view.theme.empty_cursor_text_cell(cell_style)
+            } else {
+                view.theme.cursor_cell(cell_style, view.cell_takes_text)
+            };
         }
 
         if held {
@@ -1441,5 +1453,113 @@ mod tests {
                 .all(|(col, _)| *col != Column::Tags),
             "Column::Tags must remain hidden when there are no tags rows"
         );
+    }
+
+    #[test]
+    fn unset_und_language_renders_subdued_italic_across_themes_while_real_langs_and_dividers_stay_upright() {
+        use ratatui::style::Modifier;
+        use ratatui::text::Line;
+        use crate::theme::CursorState;
+
+        let json = r#"{
+            "files":[{"id":"f0","fileName":"/tmp/movie.mkv"}],
+            "tracks":[
+                {"id":"t0","type":"audio","file":"f0","trackId":1,"codec":"AAC","language":"und","copy":true},
+                {"id":"t1","type":"audio","file":"f0","trackId":2,"codec":"AC-3","language":"en","copy":true}
+            ]
+        }"#;
+        let state: crate::model::State = serde_json::from_str(json).expect("fixture");
+        let facts = crate::app::Facts::of(&state);
+        let layout = crate::layout::Layout::default().fitted(&state);
+        let body = super::inner(&layout, layout.split(Rect::new(0, 0, 100, 20)).tracks);
+        let shown = layout.columns_for(body.width);
+        let track_und = state.track(crate::model::TrackIndex(0)).expect("und track");
+        let track_en = state.track(crate::model::TrackIndex(1)).expect("en track");
+        let lang_span_of = |line: &Line<'_>| {
+            line.spans
+                .iter()
+                .position(|span| {
+                    let t = span.content.trim();
+                    t == "und" || t == "en" || t.contains('\u{258f}')
+                })
+                .expect("language span")
+        };
+
+        for theme in [
+            crate::theme::Theme::dark(),
+            crate::theme::Theme::light(),
+            crate::theme::Theme::plain(),
+        ] {
+            let browsing = crate::app::Mode::Browsing;
+            let view = super::super::View::test_default(&state, &facts, &layout, &theme, &browsing);
+
+            // Off-cursor: `und` uses empty_editable_cell (italic, muted/dim), `en` uses upright editable_cell.
+            let und_off = super::row_for(track_und, &shown, body.width, &view, false, None);
+            let und_span = &und_off.spans[lang_span_of(&und_off)];
+            assert_eq!(
+                und_span.style.fg,
+                theme.empty_editable_cell(CursorState::None).fg
+            );
+            assert!(und_span.style.add_modifier.contains(Modifier::ITALIC));
+            if theme.mode() == crate::theme::Mode::Plain {
+                assert!(und_span.style.add_modifier.contains(Modifier::DIM));
+            }
+
+            let en_off = super::row_for(track_en, &shown, body.width, &view, false, None);
+            let en_span = &en_off.spans[lang_span_of(&en_off)];
+            assert_eq!(
+                en_span.style.fg,
+                theme.editable_cell(CursorState::None).fg
+            );
+            assert!(!en_span.style.add_modifier.contains(Modifier::ITALIC));
+
+            // Focused text-entry cursor on `und`: italic muted text-entry, while trailing `┃` stays upright.
+            let focused_view = super::super::View {
+                cell: Some(Column::Language),
+                cell_takes_text: true,
+                ..super::super::View::test_default(&state, &facts, &layout, &theme, &browsing)
+            };
+            let und_cur = super::row_for(track_und, &shown, body.width, &focused_view, true, None);
+            let idx = lang_span_of(&und_cur);
+            let cur_span = &und_cur.spans[idx];
+            assert!(cur_span.style.add_modifier.contains(Modifier::ITALIC));
+            if theme.mode() != crate::theme::Mode::Plain {
+                assert_eq!(
+                    cur_span.style.fg,
+                    theme
+                        .empty_cursor_text_cell(theme.empty_editable_cell(CursorState::Focused))
+                        .fg
+                );
+            }
+            let div_span = und_cur.spans[idx + 1..]
+                .iter()
+                .find(|s| s.content.as_ref() == "┃")
+                .expect("trailing divider");
+            assert!(!div_span.style.add_modifier.contains(Modifier::ITALIC));
+
+            // Active typing query (`choosing`) drops italic on the live query text.
+            let mut app = crate::app::App::new(state.clone());
+            app.set_viewport(40, 40, 40, 40);
+            app.set_editable_columns(vec![Column::Copy, Column::Language, Column::Default]);
+            app.act(crate::app::Action::Focus(crate::app::Pane::Tracks));
+            app.act(crate::app::Action::CrossPane(crate::app::Side::Right));
+            app.type_into_cell(
+                "fr".to_owned(),
+                vec![crate::model::Language {
+                    tag: "fre".to_owned(),
+                    name: "French".to_owned(),
+                    common: true,
+                }],
+            );
+            let typing_view = super::super::View {
+                cell: Some(Column::Language),
+                cell_takes_text: true,
+                ..super::super::View::test_default(&state, &facts, &layout, &theme, app.mode())
+            };
+            let typing = super::row_for(track_und, &shown, body.width, &typing_view, true, None);
+            let query_span = &typing.spans[lang_span_of(&typing)];
+            assert!(query_span.content.contains("fr\u{258f}"));
+            assert!(!query_span.style.add_modifier.contains(Modifier::ITALIC));
+        }
     }
 }

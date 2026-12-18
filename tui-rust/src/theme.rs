@@ -568,6 +568,30 @@ impl Theme {
         style.fg(colour).add_modifier(Modifier::ITALIC)
     }
 
+    /// Subdued style for an unset value in an editable table cell (e.g. `und` language).
+    pub fn empty_editable_cell(&self, cursor: CursorState) -> Style {
+        let base = self.editable_cell(cursor);
+        match cursor {
+            CursorState::None => self
+                .plain_only(base, Modifier::DIM)
+                .fg(self.empty_editable_text)
+                .add_modifier(Modifier::ITALIC),
+            CursorState::Idle | CursorState::Focused => match self.mode {
+                Mode::Light => base
+                    .fg(self.excluded_cursor_text)
+                    .add_modifier(Modifier::ITALIC),
+                Mode::Dark | Mode::Plain => base.add_modifier(Modifier::ITALIC),
+            },
+        }
+    }
+
+    /// Subdued focused text-entry cell style when resting on an unset value (e.g. `und`).
+    pub fn empty_cursor_text_cell(&self, style: Style) -> Style {
+        self.cursor_cell(style, true)
+            .fg(self.empty_focused_text)
+            .add_modifier(Modifier::ITALIC)
+    }
+
     /// Background for the unfilled portion of a progress bar.
     pub fn editable_background(&self) -> Style {
         Style::default().bg(self.editable_ground)
@@ -585,7 +609,7 @@ impl Theme {
         Style::default()
             .fg(self.divider)
             .add_modifier(Modifier::BOLD)
-            .remove_modifier(Modifier::UNDERLINED)
+            .remove_modifier(Modifier::UNDERLINED | Modifier::ITALIC)
     }
 
     /// Column caption style over editable columns.
@@ -1228,6 +1252,22 @@ mod contrast {
                 ("empty editable control", theme.empty_control_value(false)),
                 ("empty focused control", theme.empty_control_value(true)),
                 (
+                    "empty editable cell (none)",
+                    theme.empty_editable_cell(CursorState::None),
+                ),
+                (
+                    "empty editable cell (idle)",
+                    theme.empty_editable_cell(CursorState::Idle),
+                ),
+                (
+                    "empty editable cell (focused)",
+                    theme.empty_editable_cell(CursorState::Focused),
+                ),
+                (
+                    "empty cursor text cell",
+                    theme.empty_cursor_text_cell(theme.empty_editable_cell(CursorState::Focused)),
+                ),
+                (
                     "accent on editable cell",
                     theme.editable_cell(CursorState::None).fg(theme.accent),
                 ),
@@ -1778,6 +1818,10 @@ mod tests {
                 "cursor_cell(reversed)".into(),
                 theme.cursor_cell(theme.normal(), false),
             ),
+            (
+                "empty_cursor_text_cell".into(),
+                theme.empty_cursor_text_cell(theme.empty_editable_cell(CursorState::Focused)),
+            ),
             ("attachable_dim".into(), theme.attachable_dim()),
             ("attachment_mark(false)".into(), theme.attachment_mark(false)),
             ("attachment_mark(true)".into(), theme.attachment_mark(true)),
@@ -1799,6 +1843,7 @@ mod tests {
                 ),
                 ("read_only_cell", theme.read_only_cell(cursor)),
                 ("editable_cell", theme.editable_cell(cursor)),
+                ("empty_editable_cell", theme.empty_editable_cell(cursor)),
                 ("secondary_cell", theme.secondary_cell(cursor)),
                 (
                     "changed_value",
