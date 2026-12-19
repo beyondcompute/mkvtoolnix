@@ -486,7 +486,7 @@ writeSimpleTagsXml(QList<std::pair<QString, QString>> const &entries,
   try {
     libmatroska::KaxTags tags;
     auto *tag = new libmatroska::KaxTag;
-    tag->PushElement(*new libmatroska::KaxTagTargets);
+    (void)get_child<libmatroska::KaxTagTargets>(*tag);
     for (auto const &[name, value] : entries) {
       auto *simple = new libmatroska::KaxTagSimple;
       mtx::tags::set_simple(*simple, to_utf8(name), to_utf8(value));

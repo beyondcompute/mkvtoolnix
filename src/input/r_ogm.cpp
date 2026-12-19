@@ -304,12 +304,13 @@ ogm_reader_c::read_headers() {
 }
 
 ogm_demuxer_cptr
-ogm_reader_c::find_demuxer(int serialno) {
+ogm_reader_c::find_demuxer(int serialno,
+                           bool include_unused) {
   size_t i;
 
   for (i = 0; i < sdemuxers.size(); i++)
     if (sdemuxers[i]->serialno == serialno) {
-      if (sdemuxers[i]->in_use)
+      if (sdemuxers[i]->in_use || (include_unused && (std::string{sdemuxers[i]->get_type()} != "unknown")))
         return sdemuxers[i];
       return ogm_demuxer_cptr{};
     }
@@ -411,7 +412,7 @@ ogm_reader_c::handle_new_stream_and_packets(ogg_page *og) {
   ogm_demuxer_cptr dmx;
 
   handle_new_stream(og);
-  dmx = find_demuxer(ogg_page_serialno(og));
+  dmx = find_demuxer(ogg_page_serialno(og), true);
   if (dmx)
     process_header_packets(*dmx);
 }
@@ -572,7 +573,7 @@ void
 ogm_reader_c::process_header_page(ogg_page *og) {
   ogm_demuxer_cptr dmx;
 
-  dmx = find_demuxer(ogg_page_serialno(og));
+  dmx = find_demuxer(ogg_page_serialno(og), true);
   if (!dmx ||dmx->headers_read)
     return;
 
@@ -618,7 +619,7 @@ ogm_reader_c::read_headers_internal() {
       size_t i;
       for (i = 0; i < sdemuxers.size(); i++) {
         ogm_demuxer_cptr &dmx = sdemuxers[i];
-        if (!dmx->headers_read && dmx->in_use) {
+        if (!dmx->headers_read && (dmx->in_use || (std::string{dmx->get_type()} != "unknown"))) {
           done = false;
           break;
         }

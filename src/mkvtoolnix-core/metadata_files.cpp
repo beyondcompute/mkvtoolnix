@@ -1,8 +1,11 @@
 #include "common/common_pch.h"
 
+#include <memory>
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QSet>
 #include <QTemporaryDir>
 
@@ -166,6 +169,30 @@ isPathInsideDir(QString const &filePath,
 #endif
 }
 
+bool
+filesHaveSameContent(QString const &a,
+                     QString const &b) {
+  QFileInfo infoA{a};
+  QFileInfo infoB{b};
+  if (!infoA.isFile() || !infoB.isFile() || (infoA.size() != infoB.size()))
+    return false;
+
+  QFile fileA{a};
+  QFile fileB{b};
+  if (!fileA.open(QIODevice::ReadOnly) || !fileB.open(QIODevice::ReadOnly))
+    return false;
+
+  constexpr qint64 chunkSize = 64 * 1024;
+  while (true) {
+    auto bytesA = fileA.read(chunkSize);
+    auto bytesB = fileB.read(chunkSize);
+    if ((fileA.error() != QFile::NoError) || (fileB.error() != QFile::NoError) || (bytesA != bytesB))
+      return false;
+    if (bytesA.isEmpty())
+      return fileA.atEnd() && fileB.atEnd();
+  }
+}
+
 } // namespace
 
 void
@@ -173,7 +200,8 @@ saveWithMetadata(Merge::MuxConfigPtr const &config,
                  QString const &target,
                  std::function<void(Merge::MuxConfigPtr const &)> const &save,
                  QString const &onlyUnderDir,
-                 QSet<QString> const &extraManagedPaths) {
+                 QSet<QString> const &extraManagedPaths,
+                 QHash<QString, QString> *publishedCache) {
   auto eachTrack = [](Merge::MuxConfig const &mux, auto const &visit) {
     auto walk = [&visit](auto const &self, Merge::SourceFile const &file) -> void {
       for (auto const &track : file.m_tracks)
@@ -239,25 +267,55 @@ saveWithMetadata(Merge::MuxConfigPtr const &config,
     return;
   }
 
-  parent.mkpath(Q("."));
-  QTemporaryDir assets{parent.filePath(Q("mkvtoolnix-metadata-XXXXXX"))};
-  if (!assets.isValid())
-    throw Util::ProcessX{to_utf8(QY("Creating a directory for the project's metadata in '%1' failed: %2").arg(parent.path(), assets.errorString()))};
-
+  auto const canonicalParent = canonicalOrCleanDir(parentDir);
   QHash<QString, QString> copies;
+  QStringList uncachedPathsToCopy;
   for (auto const &path : pathsToCopy) {
     auto key = metadataPathKey(path);
     if (key.isEmpty() || copies.contains(key))
       continue;
-    auto source = QFile{path};
-    auto suffix = QFileInfo{path}.suffix();
-    auto name   = QString::number(copies.size() + 1);
-    if (!suffix.isEmpty())
-      name += Q(".") + suffix;
-    auto destination = QDir::toNativeSeparators(assets.filePath(name));
-    if (!source.copy(destination))
-      throw Util::ProcessX{to_utf8(QY("Copying the metadata file '%1' failed: %2").arg(path, source.errorString()))};
-    copies.insert(key, destination);
+    if (publishedCache) {
+      auto const cacheKey = canonicalParent + QChar{'\0'} + key;
+      if (publishedCache->contains(cacheKey)) {
+        auto const cachedDest = publishedCache->value(cacheKey);
+        if (!referencedMetadataDirs(QStringList{cachedDest}, parentDir).isEmpty()
+            && filesHaveSameContent(path, cachedDest)) {
+          copies.insert(key, cachedDest);
+          continue;
+        }
+      }
+    }
+    uncachedPathsToCopy.append(path);
+  }
+
+  if (uncachedPathsToCopy.isEmpty() && copies.isEmpty()) {
+    save(config);
+    return;
+  }
+
+  std::unique_ptr<QTemporaryDir> assets;
+  QHash<QString, QString> newlyCopied;
+  if (!uncachedPathsToCopy.isEmpty()) {
+    parent.mkpath(Q("."));
+    assets = std::make_unique<QTemporaryDir>(parent.filePath(Q("mkvtoolnix-metadata-XXXXXX")));
+    if (!assets->isValid())
+      throw Util::ProcessX{to_utf8(QY("Creating a directory for the project's metadata in '%1' failed: %2").arg(parent.path(), assets->errorString()))};
+
+    for (auto const &path : uncachedPathsToCopy) {
+      auto key = metadataPathKey(path);
+      if (key.isEmpty() || copies.contains(key))
+        continue;
+      auto source = QFile{path};
+      auto suffix = QFileInfo{path}.suffix();
+      auto name   = QString::number(newlyCopied.size() + 1);
+      if (!suffix.isEmpty())
+        name += Q(".") + suffix;
+      auto destination = QDir::toNativeSeparators(assets->filePath(name));
+      if (!source.copy(destination))
+        throw Util::ProcessX{to_utf8(QY("Copying the metadata file '%1' failed: %2").arg(path, source.errorString()))};
+      copies.insert(key, destination);
+      newlyCopied.insert(canonicalParent + QChar{'\0'} + key, destination);
+    }
   }
 
   // Rewrite both the row markers and the mux options on the saved snapshot.
@@ -275,7 +333,12 @@ saveWithMetadata(Merge::MuxConfigPtr const &config,
   });
 
   save(saved);
-  assets.setAutoRemove(false);
+  if (assets)
+    assets->setAutoRemove(false);
+  if (publishedCache) {
+    for (auto it = newlyCopied.constBegin(); it != newlyCopied.constEnd(); ++it)
+      publishedCache->insert(it.key(), it.value());
+  }
 }
 
 QSet<QString>

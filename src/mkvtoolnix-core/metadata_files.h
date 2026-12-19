@@ -2,6 +2,7 @@
 
 #include <functional>
 
+#include <QHash>
 #include <QSet>
 #include <QStringList>
 
@@ -25,7 +26,8 @@ bool hasStandaloneChapters(Merge::MuxConfig const &config);
 void saveWithMetadata(Merge::MuxConfigPtr const &config, QString const &target,
                       std::function<void(Merge::MuxConfigPtr const &)> const &save,
                       QString const &onlyUnderDir = {},
-                      QSet<QString> const &extraManagedPaths = {});
+                      QSet<QString> const &extraManagedPaths = {},
+                      QHash<QString, QString> *publishedCache = nullptr);
 
 QSet<QString> referencedMetadataDirs(QStringList const &paths, QString const &parentDir);
 QSet<QString> referencedMetadataDirs(Merge::MuxConfig const &config, QString const &parentDir);

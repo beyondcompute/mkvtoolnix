@@ -169,6 +169,7 @@ Session::reset() {
   m_tagReadErrors.clear();
   m_scratchTagsDir.reset();
   m_standaloneChaptersEdits.clear();
+  m_publishedMetadataCache.clear();
   {
     std::lock_guard<std::mutex> lock{m_measurementsMutex};
     m_measurements.clear();
@@ -637,6 +638,11 @@ QSet<QString> const &
 Session::standaloneChaptersEdits()
   const {
   return m_standaloneChaptersEdits;
+}
+
+QHash<QString, QString> &
+Session::publishedMetadataCache() {
+  return m_publishedMetadataCache;
 }
 
 }

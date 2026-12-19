@@ -110,7 +110,7 @@ public:
   virtual bool probe_file() override;
 
 private:
-  virtual ogm_demuxer_cptr find_demuxer(int serialno);
+  virtual ogm_demuxer_cptr find_demuxer(int serialno, bool include_unused = false);
   virtual file_status_e read(generic_packetizer_c *packetizer, bool force = false) override;
   virtual int read_page(ogg_page *);
   virtual void handle_new_stream(ogg_page *);

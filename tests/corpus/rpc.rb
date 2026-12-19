@@ -4154,15 +4154,20 @@ scenario "persistMetadata saves retain published directories while jobs.remove c
 
   c.result("merge.save", "path" => saved, "persistMetadata" => true)
   second_dirs = Dir.glob(File.join(tmp_dir, "mkvtoolnix-metadata-*")).sort
-  expect(second_dirs.size == 2, "expected prior metadata dir to be retained on ordinary save, got #{second_dirs.inspect}")
-  expect(first_dirs.all? { |d| second_dirs.include?(d) }, "expected first metadata dir to remain on disk")
+  expect(second_dirs == first_dirs, "expected unchanged resave to reuse metadata dir, got #{second_dirs.inspect} vs #{first_dirs.inspect}")
+
+  write_chapters_xml(chapters, "Chapter 2")
+  c.result("merge.save", "path" => saved, "persistMetadata" => true)
+  edited_dirs = Dir.glob(File.join(tmp_dir, "mkvtoolnix-metadata-*")).sort
+  expect(edited_dirs.size == 2, "expected prior metadata dir to be retained on ordinary save when content changes, got #{edited_dirs.inspect}")
+  expect(first_dirs.all? { |d| edited_dirs.include?(d) }, "expected first metadata dir to remain on disk")
 
   # Reopening and resaving the same project must reuse the existing readable metadata dir without cloning another.
   c.result("merge.open", "path" => saved)
   c.result("merge.save", "path" => saved, "persistMetadata" => true)
   resaved_dirs = Dir.glob(File.join(tmp_dir, "mkvtoolnix-metadata-*")).sort
-  expect(resaved_dirs == second_dirs,
-         "reopen+resave created unexpected metadata dir: #{resaved_dirs.inspect} vs #{second_dirs.inspect}")
+  expect(resaved_dirs == edited_dirs,
+         "reopen+resave created unexpected metadata dir: #{resaved_dirs.inspect} vs #{edited_dirs.inspect}")
 
   job1 = c.result("jobs.add")
   job2 = c.result("jobs.add")
@@ -9979,6 +9984,256 @@ scenario "merge.editTracks reports key on skipped properties for partially appli
   ])
   expect(res2["skipped"] == [ { "id" => sub["id"], "key" => "defaultDuration", "reason" => "type-mismatch" } ],
          "expected skipped entry with key on copy+property partial apply, got #{res2['skipped'].inspect}")
+end
+
+scenario "Ogg Vorbis and Ogg Opus keep cover art and chapters when audio is deselected" do |c, tmp_dir|
+  require "base64"
+  ffmpeg = system("ffmpeg", "-version", out: File::NULL, err: File::NULL)
+  raise SkipScenario, "ffmpeg is unavailable" unless ffmpeg
+
+  wav = write_wav(File.join(tmp_dir, "stereo.wav"), 2 * 48_000 * 2, channels: 2, rate: 48_000)
+  png = write_png(File.join(tmp_dir, "cover.png"), 12, 12, [ 40, 120, 200 ])
+  png_bytes = File.binread(png)
+  pic_b64 = Base64.strict_encode64([ 3, 9, "image/png", 0, "", 12, 12, 24, 0, png_bytes.bytesize, png_bytes ].pack("NNA*NA*NNNNNA*"))
+  view_dir = File.join(tmp_dir, "view")
+  FileUtils.mkdir_p(view_dir)
+  replacement_cover = write_png(File.join(tmp_dir, "new_cover.png"), 24, 36, [ 200, 60, 40 ])
+
+  %w[ogg opus].each do |ext|
+    codec = ext == "ogg" ? "vorbis" : "libopus"
+    extra = ext == "ogg" ? [ "-strict", "-2" ] : []
+    src = File.join(tmp_dir, "tagged.#{ext}")
+    _out, err, st = Open3.capture3("ffmpeg", "-v", "error", "-y", "-i", wav, "-c:a", codec, *extra,
+                                   "-metadata:s:a:0", "METADATA_BLOCK_PICTURE=#{pic_b64}",
+                                   "-metadata:s:a:0", "CHAPTER001=00:00:00.000",
+                                   "-metadata:s:a:0", "CHAPTER001NAME=Intro",
+                                   "-metadata:s:a:0", "CHAPTER002=00:00:00.500",
+                                   "-metadata:s:a:0", "CHAPTER002NAME=Main",
+                                   src)
+    raise SkipScenario, "ffmpeg #{codec} failed: #{err}" unless st.success? && File.file?(src)
+
+    id_json = JSON.parse(Open3.capture2(MKVMERGE, "-J", src).first)
+    expect((id_json["attachments"] || []).size == 1 && (id_json["chapters"] || []).size == 1,
+           "precondition failed for #{ext}: #{id_json.inspect}")
+
+    state = c.result("merge.new", "paths" => [ src ])
+    file_id = state["files"].first.fetch("id")
+    audio = state["tracks"].find { |t| t["type"] == "audio" }
+    att = state["tracks"].find { |t| t["type"] == "attachment" }
+    chap = state["tracks"].find { |t| t["type"] == "chapters" }
+    expect(audio && att && chap, "expected audio, attachment, and chapters rows for #{ext}: #{state['tracks'].inspect}")
+
+    # viewAttachment succeeds on .ogg / .opus
+    viewed = c.result("merge.viewAttachment", "track" => att["id"], "into" => view_dir)
+    expect(File.binread(viewed["path"]) == png_bytes, "viewAttachment bytes mismatch for #{ext}")
+
+    # merge.chaptersOf returns both chapters
+    ch_res = c.result("merge.chaptersOf", "file" => file_id)
+    expect(ch_res["chapters"].map { |ch| [ ch["at"], ch["name"] ] } == [ [ "00:00:00.000", "Intro" ], [ "00:00:00.500", "Main" ] ],
+           "unexpected chaptersOf for #{ext}: #{ch_res.inspect}")
+
+    # merge.extract succeeds for both attachment and chapters
+    ext_att = File.join(tmp_dir, "extracted_#{ext}.png")
+    c.result("merge.extract", "track" => att["id"], "path" => ext_att, "overwrite" => true)
+    fin_att = c.wait_for_notification("merge.extractFinished")["params"]
+    expect(fin_att["status"] == "ok" && File.binread(ext_att) == png_bytes,
+           "attachment extract failed for #{ext}: #{fin_att.inspect}")
+
+    ext_chap = File.join(tmp_dir, "extracted_#{ext}.xml")
+    c.result("merge.extract", "track" => chap["id"], "path" => ext_chap, "overwrite" => true)
+    fin_chap = c.wait_for_notification("merge.extractFinished")["params"]
+    expect(%w[ok warnings].include?(fin_chap["status"]) && fin_chap["errors"] == 0 &&
+           File.read(ext_chap).include?("Intro") && File.read(ext_chap).include?("Main"),
+           "chapters extract failed for #{ext}: #{fin_chap.inspect}")
+
+    # Mux with audio deselected preserves cover art and chapters (and omits audio)
+    c.result("merge.setCopy", "tracks" => [ audio["id"] ], "copy" => false)
+    out_mkv = File.join(tmp_dir, "no_audio_#{ext}.mkv")
+    c.result("merge.set", "key" => "destination", "value" => out_mkv)
+    c.result("merge.run", "overwrite" => true)
+    fin_mux = c.wait_for_notification("merge.finished")["params"]
+    expect(%w[ok warnings].include?(fin_mux["status"]) && fin_mux["errors"] == 0,
+           "no-audio mux failed for #{ext}: #{fin_mux.inspect}")
+    mux_json = JSON.parse(Open3.capture2(MKVMERGE, "-J", out_mkv).first)
+    expect(mux_json["tracks"].none? { |t| t["type"] == "audio" } &&
+           (mux_json["attachments"] || []).size == 1 &&
+           (mux_json["chapters"] || []).size == 1,
+           "no-audio mux dropped cover art or chapters for #{ext}: #{mux_json.inspect}")
+
+    # applyCoverArt succeeds on .ogg / .opus
+    choices = [ { "path" => replacement_cover }, nil, nil, nil ]
+    preview = c.result("merge.previewCoverArt", "choices" => choices)
+    applied = c.result("merge.applyCoverArt", "choices" => choices, "preview" => preview)
+    expect(applied["tracks"].any? { |t| t["type"] == "attachment" && t["name"] == "cover.png" },
+           "applyCoverArt failed on #{ext}: #{applied['tracks'].inspect}")
+  end
+end
+
+scenario "installEncodedTrack preserves FLAC tags and clears overridden on origTags" do |c, tmp_dir|
+  require_ffmpeg_flac(c)
+  wav = write_wav(File.join(tmp_dir, "flac_src.wav"), 48_000, channels: 1, rate: 48_000)
+  src_flac = File.join(tmp_dir, "song.flac")
+  _o, err, st = Open3.capture3("ffmpeg", "-v", "error", "-y", "-i", wav,
+                               "-metadata", "ARTIST=FLAC Band",
+                               "-metadata", "ALBUM=Test Album",
+                               "-metadata", "TITLE=Track One",
+                               "-c:a", "flac", src_flac)
+  raise SkipScenario, "ffmpeg flac failed: #{err}" unless st.success? && File.file?(src_flac)
+
+  repl_mka = File.join(tmp_dir, "tagless_repl.mka")
+  expect(system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", repl_mka, wav), "repl_mka build failed")
+
+  state = c.result("merge.new", "paths" => [ src_flac ])
+  orig_audio = state["tracks"].find { |t| t["type"] == "audio" }.fetch("id")
+  orig_tags = state["tracks"].find { |t| t["type"] == "tags" }
+  expect(orig_tags && orig_tags["copy"] == true, "precondition: FLAC tags row missing: #{state['tracks'].inspect}")
+
+  c.result("merge.installEncodedTrack", "track" => orig_audio, "path" => repl_mka)
+  flac_out = File.join(tmp_dir, "flac_encoded.mka")
+  xml_flac = mux_and_extract_tags(c, flac_out)
+  expect(xml_flac.include?("FLAC Band") && xml_flac.include?("Test Album"),
+         "installEncodedTrack dropped FLAC tags:\n#{xml_flac}")
+  flac_probe = JSON.parse(Open3.capture2(MKVMERGE, "-J", flac_out).first)
+  has_title = flac_probe.dig("container", "properties", "title") == "Track One" ||
+              flac_probe["tracks"].any? { |t| t.dig("properties", "track_name") == "Track One" }
+  expect(has_title, "installEncodedTrack dropped FLAC TITLE:\n#{flac_probe.inspect}")
+
+  # Overridden Matroska origTags clears overridden on origTags when moving to replTags, and undo restores it.
+  orig_xml = File.join(tmp_dir, "mka_orig.xml")
+  edit_xml = File.join(tmp_dir, "mka_edit.xml")
+  File.write(orig_xml, "<Tags><Tag><Targets/><Simple><Name>ARTIST</Name><String>Orig</String></Simple></Tag></Tags>")
+  File.write(edit_xml, "<Tags><Tag><Targets/><Simple><Name>ARTIST</Name><String>Edit</String></Simple></Tag></Tags>")
+  src_mka = File.join(tmp_dir, "src_mka.mka")
+  repl_tagged = File.join(tmp_dir, "repl_tagged.mka")
+  expect(system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", src_mka, "--tags", "0:#{orig_xml}", wav), "src_mka build failed")
+  expect(system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", repl_tagged, "--tags", "0:#{orig_xml}", wav), "repl_tagged build failed")
+
+  st2 = c.result("merge.new", "paths" => [ src_mka ])
+  a2 = st2["tracks"].find { |t| t["type"] == "audio" }.fetch("id")
+  t2 = st2["tracks"].find { |t| t["type"] == "tags" }.fetch("id")
+  c.result("merge.replaceMetadata", "track" => t2, "path" => edit_xml)
+  ins2 = c.result("merge.installEncodedTrack", "track" => a2, "path" => repl_tagged)
+  orig_t_after = ins2["state"]["tracks"].find { |t| t["id"] == t2 }
+  repl_file = ins2["state"]["tracks"].find { |t| t["id"] == ins2["track"] }.fetch("file")
+  repl_t_after = ins2["state"]["tracks"].find { |t| t["type"] == "tags" && t["file"] == repl_file }
+  expect(!orig_t_after["overridden"] && orig_t_after["copy"] == false,
+         "origTags remained overridden after installEncodedTrack: #{orig_t_after.inspect}")
+  expect(repl_t_after && repl_t_after["overridden"] == true && repl_t_after["copy"] == true,
+         "replTags lost override: #{repl_t_after.inspect}")
+
+  undone = c.result("merge.undo")
+  expect(undone["tracks"].find { |t| t["id"] == t2 }["overridden"] == true,
+         "undo did not restore origTags overridden state")
+end
+
+scenario "repeated merge.save reuses metadata dir without leaking orphans" do |c, tmp_dir|
+  count_meta_dirs = lambda do |dir|
+    Dir.children(dir).count { |name| name.start_with?("mkvtoolnix-metadata-") && File.directory?(File.join(dir, name)) }
+  end
+
+  # Case A: persistMetadata: true with edited chapters
+  save_a = File.join(tmp_dir, "save_a")
+  scratch = File.join(tmp_dir, "scratch")
+  FileUtils.mkdir_p([ save_a, scratch ])
+  chap_v1 = write_chapters_xml(File.join(scratch, "chap.xml"), "Chapter V1")
+  src_mkv = bare_mkv(tmp_dir, "chap_src.mkv", 2, [ "--chapters", chap_v1 ])
+
+  st = c.result("merge.new", "paths" => [ src_mkv ])
+  chap_row = st["tracks"].find { |t| t["type"] == "chapters" }.fetch("id")
+  c.result("merge.replaceMetadata", "track" => chap_row, "path" => chap_v1)
+
+  proj_a = File.join(save_a, "a.mtxcfg")
+  proj_b = File.join(save_a, "b.mtxcfg")
+  3.times { c.result("merge.save", "path" => proj_a, "persistMetadata" => true) }
+  c.result("merge.save", "path" => proj_b, "persistMetadata" => true)
+  expect(count_meta_dirs.call(save_a) == 1,
+         "expected 1 metadata dir after repeated saves + sibling save, got #{count_meta_dirs.call(save_a)}")
+
+  # Editing live scratch file in place produces updated content on next save.
+  write_chapters_xml(chap_v1, "Chapter V2")
+  c.result("merge.save", "path" => proj_a, "persistMetadata" => true)
+  re_v2 = c.result("merge.open", "path" => proj_a)
+  chap_v2 = re_v2["tracks"].find { |t| t["type"] == "chapters" }
+  expect(chap_v2 && File.read(chap_v2["replacement"]).include?("Chapter V2"),
+         "in-place scratch edit was not copied on resave: #{chap_v2.inspect}")
+
+  # Deleting published file triggers re-copy from live scratch on next save.
+  c.result("merge.new", "paths" => [ src_mkv ])
+  chap_row2 = c.result("merge.state")["tracks"].find { |t| t["type"] == "chapters" }.fetch("id")
+  c.result("merge.replaceMetadata", "track" => chap_row2, "path" => chap_v1)
+  save_rec = File.join(tmp_dir, "save_rec")
+  FileUtils.mkdir_p(save_rec)
+  proj_rec = File.join(save_rec, "rec.mtxcfg")
+  c.result("merge.save", "path" => proj_rec, "persistMetadata" => true)
+  published = JSON.parse(File.read(proj_rec)).dig("global", "chapters")
+  expect(published && File.file?(published), "expected published chapter path in #{proj_rec}")
+  File.delete(published)
+  c.result("merge.save", "path" => proj_rec, "persistMetadata" => true)
+  re_rec = c.result("merge.open", "path" => proj_rec)
+  chap_rec = re_rec["tracks"].find { |t| t["type"] == "chapters" }
+  expect(chap_rec && File.file?(chap_rec["replacement"]) && File.read(chap_rec["replacement"]).include?("Chapter V2"),
+         "deleted published asset was not recovered on resave: #{chap_rec.inspect}")
+
+  # Case B: persistMetadata: false after installEncodedTrack using m_scratchTagsDir
+  save_b = File.join(tmp_dir, "save_b")
+  FileUtils.mkdir_p(save_b)
+  wav = write_wav(File.join(tmp_dir, "tag_wav.wav"), 48_000, channels: 1, rate: 48_000)
+  tags_xml = File.join(tmp_dir, "src_tags.xml")
+  File.write(tags_xml, "<Tags><Tag><Targets/><Simple><Name>ARTIST</Name><String>ScratchArtist</String></Simple></Tag></Tags>")
+  tagged_mka = File.join(tmp_dir, "tagged_src.mka")
+  repl_mka = File.join(tmp_dir, "repl_src.mka")
+  expect(system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", tagged_mka, "--tags", "0:#{tags_xml}", wav), "tagged_mka failed")
+  expect(system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", repl_mka, wav), "repl_mka failed")
+
+  st_b = c.result("merge.new", "paths" => [ tagged_mka ])
+  a_b = st_b["tracks"].find { |t| t["type"] == "audio" }.fetch("id")
+  c.result("merge.installEncodedTrack", "track" => a_b, "path" => repl_mka)
+  proj_enc = File.join(save_b, "enc.mtxcfg")
+  3.times { c.result("merge.save", "path" => proj_enc, "persistMetadata" => false) }
+  expect(count_meta_dirs.call(save_b) == 1,
+         "expected 1 metadata dir after repeated non-persist saves, got #{count_meta_dirs.call(save_b)}")
+  re_enc = c.result("merge.open", "path" => proj_enc)
+  re_audio = re_enc["tracks"].find { |t| t["type"] == "audio" && t["copy"] }
+  expect(re_audio && File.file?(re_audio["tags"]) && File.read(re_audio["tags"]).include?("ScratchArtist"),
+         "reopened project lost preserved scratch tags: #{re_audio.inspect}")
+end
+
+scenario "merge.chaptersOf bridges non-Matroska MP4 chapters and returns empty for plain MP4" do |c, tmp_dir|
+  ffmpeg = system("ffmpeg", "-version", out: File::NULL, err: File::NULL)
+  raise SkipScenario, "ffmpeg is unavailable" unless ffmpeg
+
+  wav = write_wav(File.join(tmp_dir, "mp4_in.wav"), 2 * 48_000 * 2, channels: 1, rate: 48_000)
+  meta = File.join(tmp_dir, "ffmeta.txt")
+  File.write(meta, <<~META)
+    ;FFMETADATA1
+    [CHAPTER]
+    TIMEBASE=1/1000
+    START=0
+    END=1000
+    title=Opening
+    [CHAPTER]
+    TIMEBASE=1/1000
+    START=1000
+    END=2000
+    title=Ending
+  META
+
+  chap_mp4 = File.join(tmp_dir, "chapters.mp4")
+  plain_mp4 = File.join(tmp_dir, "plain.mp4")
+  ok1 = system("ffmpeg", "-v", "error", "-y", "-i", wav, "-i", meta, "-map_metadata", "1", "-c:a", "aac", chap_mp4)
+  ok2 = system("ffmpeg", "-v", "error", "-y", "-i", wav, "-c:a", "aac", plain_mp4)
+  raise SkipScenario, "ffmpeg mp4 build failed" unless ok1 && ok2
+
+  state = c.result("merge.new", "paths" => [ chap_mp4, plain_mp4 ])
+  ids = state["files"].to_h { |f| [ File.basename(f["fileName"]), f["id"] ] }
+
+  ch_res = c.result("merge.chaptersOf", "file" => ids["chapters.mp4"])
+  expect(ch_res["chapters"].map { |ch| [ ch["at"], ch["name"] ] } == [ [ "00:00:00.000", "Opening" ], [ "00:00:01.000", "Ending" ] ],
+         "unexpected MP4 chaptersOf: #{ch_res.inspect}")
+
+  empty_res = c.result("merge.chaptersOf", "file" => ids["plain.mp4"])
+  expect(empty_res["chapters"] == [] && empty_res["editions"] == 0,
+         "expected empty chaptersOf for plain MP4, got #{empty_res.inspect}")
 end
 
 puts

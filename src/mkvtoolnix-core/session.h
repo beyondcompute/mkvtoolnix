@@ -96,6 +96,7 @@ public:
   // copy them beside the .mtxcfg without relocating untouched user chapter imports.
   void markStandaloneChaptersEdit(QString const &path);
   QSet<QString> const &standaloneChaptersEdits() const;
+  QHash<QString, QString> &publishedMetadataCache();
 
   // ---- muxing -------------------------------------------------------------
   //
@@ -292,6 +293,7 @@ private:
   std::unique_ptr<QTemporaryDir> m_scratchTagsDir;
   unsigned int                   m_nextTagExportId{};
   QSet<QString>                  m_standaloneChaptersEdits;
+  QHash<QString, QString>        m_publishedMetadataCache;
 };
 
 }

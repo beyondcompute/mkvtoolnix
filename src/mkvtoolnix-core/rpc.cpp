@@ -7,6 +7,7 @@
 #include <QRegularExpression>
 
 #include <QFileInfo>
+#include <QTemporaryDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -1190,7 +1191,7 @@ Server::dispatch(Rpc::Request const &request) {
     return DispatchResult::error(RpcError::InvalidParams,
                                  m_session.extracting()
                                    ? (isSave ? Q("the configuration cannot be saved while an extraction is running")
-                                             : Q("the configuration cannot be changed while a subtitle extraction is running"))
+                                             : Q("the configuration cannot be changed while an extraction is running"))
                                    : (isSave ? Q("the configuration cannot be saved while a mux is running")
                                              : Q("the configuration cannot be changed while a mux is running")));
   }
@@ -1329,7 +1330,8 @@ Server::dispatch(Rpc::Request const &request) {
         saveWithMetadata(m_session.config, path, [&path](auto const &snapshot) {
           snapshot->save(path);
         }, command->persistMetadata ? QString{} : scratchDir,
-           command->persistMetadata ? chaptersEdits : QSet<QString>{});
+           command->persistMetadata ? chaptersEdits : QSet<QString>{},
+           &m_session.publishedMetadataCache());
         m_session.config->m_configFileName = path;
       } else
         m_session.config->save(path);
@@ -1697,11 +1699,12 @@ Server::dispatch(Rpc::Request const &request) {
         return DispatchResult::error(RpcError::InvalidParams, bindingError);
     }
 
-    if (containsSource(config.m_files, mtx::fs::to_path(command->path)))
+    auto const path = Merge::resolvePathPreservingLeaf(command->path);
+    if (containsSource(config.m_files, mtx::fs::to_path(path)))
       return DispatchResult::error(RpcError::InvalidParams, Q("the encoded file is already open in the project"));
 
     QString error;
-    auto identified = identifyAll({command->path}, error);
+    auto identified = identifyAll({path}, error);
     if (!identified)
       return DispatchResult::error(RpcError::IdentifyFailed, error);
 
@@ -1736,35 +1739,50 @@ Server::dispatch(Rpc::Request const &request) {
     };
     auto *origTags = findTrackTagsRow(*original);
 
-    // Export checked authored Matroska track tags before mutating `config`, so a
-    // failed read leaves the original selection intact and the completed encode usable.
+    // Export checked authored Matroska or non-Matroska (`m_simpleTags`) track tags
+    // before mutating `config`, so a failed read leaves the original selection intact
+    // and the completed encode usable.
     QString exportedTagsPath;
     if (origTags
         && metadataReplacementPath(*origTags).isEmpty()
         && origTags->m_muxThis
         && original->m_tags.isEmpty()
-        && original->m_file
-        && (original->m_file->m_type == mtx::file_type_e::matroska)) {
-      auto uid         = optionalUIntProperty(*original, Q("uid"));
-      auto trackNumber = optionalUIntProperty(*original, Q("number"));
-      if (!uid && !trackNumber)
-        return DispatchResult::error(RpcError::IdentifyFailed,
-                                     Q("could not resolve source track UID to preserve selected track tags"));
+        && original->m_file) {
+      if (original->m_file->m_type == mtx::file_type_e::matroska) {
+        auto uid         = optionalUIntProperty(*original, Q("uid"));
+        auto trackNumber = optionalUIntProperty(*original, Q("number"));
+        if (!uid && !trackNumber)
+          return DispatchResult::error(RpcError::IdentifyFailed,
+                                       Q("could not resolve source track UID to preserve selected track tags"));
 
-      QString scratchError;
-      auto scratchDir = m_session.ensureScratchTagsDir(scratchError);
-      if (scratchDir.isEmpty())
-        return DispatchResult::error(RpcError::InternalError, scratchError);
+        QString scratchError;
+        auto scratchDir = m_session.ensureScratchTagsDir(scratchError);
+        if (scratchDir.isEmpty())
+          return DispatchResult::error(RpcError::InternalError, scratchError);
 
-      QString tagError;
-      TagExportStatus tagStatus = TagExportStatus::Error;
-      auto leaf = Q("encoded-tags-%1-%2").arg(original->m_id).arg(m_session.nextTagExportId());
-      auto written = writeTagsXml(original->m_file->m_fileName, uid, scratchDir, leaf, tagError, &tagStatus, trackNumber);
-      if (tagStatus == TagExportStatus::Error)
-        return DispatchResult::error(RpcError::IdentifyFailed,
-                                     Q("could not preserve selected track tags from %1: %2").arg(original->m_file->m_fileName, tagError));
-      if (written)
+        QString tagError;
+        TagExportStatus tagStatus = TagExportStatus::Error;
+        auto leaf = Q("encoded-tags-%1-%2").arg(original->m_id).arg(m_session.nextTagExportId());
+        auto written = writeTagsXml(original->m_file->m_fileName, uid, scratchDir, leaf, tagError, &tagStatus, trackNumber);
+        if (tagStatus == TagExportStatus::Error)
+          return DispatchResult::error(RpcError::IdentifyFailed,
+                                       Q("could not preserve selected track tags from %1: %2").arg(original->m_file->m_fileName, tagError));
+        if (written)
+          exportedTagsPath = written->path;
+      } else if (!origTags->m_simpleTags.isEmpty()) {
+        QString scratchError;
+        auto scratchDir = m_session.ensureScratchTagsDir(scratchError);
+        if (scratchDir.isEmpty())
+          return DispatchResult::error(RpcError::InternalError, scratchError);
+
+        QString tagError;
+        auto leaf = Q("encoded-tags-%1-%2").arg(original->m_id).arg(m_session.nextTagExportId());
+        auto written = writeSimpleTagsXml(origTags->m_simpleTags, scratchDir, leaf, tagError);
+        if (!written)
+          return DispatchResult::error(RpcError::IdentifyFailed,
+                                       Q("could not preserve selected track tags from %1: %2").arg(original->m_file->m_fileName, tagError));
         exportedTagsPath = written->path;
+      }
     }
 
     auto before = Snapshot::of(config);
@@ -1790,7 +1808,6 @@ Server::dispatch(Rpc::Request const &request) {
     replacement->m_compression          = original->m_compression;
     replacement->m_cues                 = original->m_cues;
     replacement->m_audioEmphasis        = original->m_audioEmphasis;
-    replacement->m_delay                = original->m_delay;
     replacement->m_delay                = composedDelay ? *composedDelay : original->m_delay;
     replacement->m_stretchBy            = original->m_stretchBy;
     // Custom timestamps are refused upfront above.
@@ -1807,6 +1824,8 @@ Server::dispatch(Rpc::Request const &request) {
         }
         if (sameMetadataPath(original->m_tags, origTags->m_tags))
           original->m_tags.clear();
+        origTags->m_tags.clear();
+        setMuxThis(*origTags, false);
       } else {
         if (!exportedTagsPath.isEmpty()) {
           replacement->m_tags = exportedTagsPath;
@@ -1948,14 +1967,59 @@ Server::dispatch(Rpc::Request const &request) {
     if (!file)
       return DispatchResult::error(RpcError::UnknownObject, Q("no such file: %1").arg(id));
 
-    if (file->m_type != mtx::file_type_e::matroska)
-      return DispatchResult::error(RpcError::IdentifyFailed, Q("editing embedded chapters is only supported for Matroska files"));
-
     QString error;
-    auto chapters = readChapters(file->m_fileName, error);
+    std::optional<Chapters> chapters;
+    if (file->m_type == mtx::file_type_e::matroska) {
+      chapters = readChapters(file->m_fileName, error);
+      if (!chapters)
+        return DispatchResult::error(RpcError::IdentifyFailed, error);
+    } else {
+      if (!QFileInfo{file->m_fileName}.isFile())
+        return DispatchResult::error(RpcError::IdentifyFailed, Q("%1 could not be opened").arg(file->m_fileName));
 
-    if (!chapters)
-      return DispatchResult::error(RpcError::IdentifyFailed, error);
+      auto const hasChapters = std::any_of(file->m_tracks.begin(), file->m_tracks.end(), [](auto const &track) {
+        return track->isChapters();
+      });
+      if (!hasChapters) {
+        chapters = Chapters{};
+      } else {
+        QTemporaryDir scratch;
+        if (!scratch.isValid())
+          return DispatchResult::error(RpcError::InternalError,
+                                       Q("Could not create temporary directory to read chapters: %1").arg(scratch.errorString()));
+
+        auto target = scratch.filePath(Q("chapters.mkv"));
+        QStringList args{
+          Q("--quiet"), Q("--engage"), Q("keep_mp4_global_min_timestamp"),
+          Q("-o"), target,
+          Q("--no-video"), Q("--no-audio"), Q("--no-subtitles"), Q("--no-buttons"),
+          Q("--no-global-tags"), Q("--no-track-tags"), Q("--no-attachments"),
+          Q("("), Merge::resolvePathPreservingLeaf(file->m_fileName),
+        };
+        for (auto const &part : file->m_additionalParts)
+          args << Merge::resolvePathPreservingLeaf(part->m_fileName);
+        args << Q(")");
+
+        QProcess process;
+        process.setProcessChannelMode(QProcess::MergedChannels);
+        process.start(Util::Settings::get().actualMkvmergeExe(), args);
+        if (!process.waitForFinished(15000) || (process.exitStatus() != QProcess::NormalExit) || (process.exitCode() > 1)) {
+          if (process.state() != QProcess::NotRunning) {
+            process.kill();
+            process.waitForFinished(1000);
+          }
+          auto const output = QString::fromUtf8(process.readAllStandardOutput()).trimmed();
+          auto const detail = output.isEmpty()
+                            ? Q("Could not read chapters from %1").arg(file->m_fileName)
+                            : Q("Could not read chapters from %1: %2").arg(file->m_fileName, output);
+          return DispatchResult::error(RpcError::IdentifyFailed, detail);
+        }
+
+        chapters = readChapters(target, error);
+        if (!chapters)
+          return DispatchResult::error(RpcError::IdentifyFailed, error);
+      }
+    }
 
     // Every chapter, flattened but not filtered, with what each one is beside
     // it. A flat list cannot hold nesting, a second edition, a hidden chapter or
@@ -2728,7 +2792,7 @@ Server::dispatch(Rpc::Request const &request) {
     if (!m_session.beginMuxing())
       return DispatchResult::error(RpcError::InvalidParams,
                                    m_session.extracting()
-                                     ? Q("a subtitle extraction is already running")
+                                     ? Q("an extraction is already running")
                                      : Q("a mux is already running"));
 
     launchWorker(m_session, [this, config, overwrite, allowIncomplete, verifiedMatroskaSources]() {
@@ -2994,7 +3058,7 @@ Server::dispatch(Rpc::Request const &request) {
     if (m_session.muxing() || m_session.extracting())
       return DispatchResult::error(RpcError::InvalidParams,
                                    m_session.extracting()
-                                     ? Q("queued jobs cannot run while a subtitle extraction is running")
+                                     ? Q("queued jobs cannot run while an extraction is running")
                                      : Q("queued jobs cannot run while a foreground mux is running"));
 
     JobQueue queue;
