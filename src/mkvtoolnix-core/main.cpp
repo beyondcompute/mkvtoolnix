@@ -36,6 +36,7 @@
 #include "common/list_utils.h"
 #include "common/output.h"
 #include "common/qt.h"
+#include "mkvtoolnix-core/cover_art.h"
 #include "mkvtoolnix-core/destination.h"
 #include "mkvtoolnix-core/drop_rules.h"
 #include "mkvtoolnix-core/file_adder.h"
@@ -398,6 +399,7 @@ main(int argc,
       }
 
       Core::addFilesAndTracks(*config, identified);
+      Core::clearCollidingSmallCoverData(*config);
       Core::applyTitleFromFiles(*config, identified);
       Core::applyDestination(*config, Core::computeDestination(*config, config->m_destination, false, Core::DestinationEnv::defaults()));
 
@@ -486,6 +488,7 @@ main(int argc,
       }
 
       config->m_attachments << admission.attachment;
+      Core::clearCollidingSmallCoverData(*config);
       if (!saveProjectSafely(*config, args[3]))
         return 1;
 
@@ -613,6 +616,7 @@ main(int argc,
       }
 
       Core::appendFilesTo(*config, target, identified);
+      Core::clearCollidingSmallCoverData(*config);
       Core::applyTitleFromFiles(*config, identified);
       Core::applyDestination(*config, Core::computeDestination(*config, config->m_destination, false, Core::DestinationEnv::defaults()));
 

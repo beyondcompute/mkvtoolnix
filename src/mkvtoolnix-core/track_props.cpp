@@ -269,15 +269,15 @@ applyOne(Merge::Track *track,
 QString
 setAttachmentName(Merge::MuxConfig &config,
                   EditableRow const &row,
-                  QString const &name) {
+                  QString const &name,
+                  bool &attachmentNameChanged) {
   QString effectiveName;
-  bool changed = false;
   if (auto track = std::get_if<Merge::Track *>(&row)) {
     auto outputName = name == (*track)->m_name ? QString{} : name;
     if ((*track)->m_attachmentOutputName != outputName) {
       (*track)->m_attachmentOutputName = outputName;
       (*track)->m_smallCoverData.clear();
-      changed = true;
+      attachmentNameChanged = true;
     }
     effectiveName = (*track)->attachmentOutputName();
   } else {
@@ -290,13 +290,11 @@ setAttachmentName(Merge::MuxConfig &config,
       attachment->m_outputName = outputName;
       attachment->m_smallCoverData.clear();
       config.m_attachments[index] = attachment;
-      changed = true;
+      attachmentNameChanged = true;
     }
     effectiveName = attachment->outputName();
   }
 
-  if (changed)
-    clearCollidingSmallCoverData(config);
   return effectiveName;
 }
 
@@ -304,7 +302,8 @@ setAttachmentName(Merge::MuxConfig &config,
 
 SetTracksResult
 setTrackProperties(Merge::MuxConfig &config,
-                   QList<TrackPropertyEdit> const &edits) {
+                   QList<TrackPropertyEdit> const &edits,
+                   bool clearCoverCollisions) {
   SetTracksResult result;
 
   auto const *delayProp   = findTrackProperty(Q("delay"));
@@ -355,6 +354,7 @@ setTrackProperties(Merge::MuxConfig &config,
 
   // Applicability decides where valid edits go. Validation above must visit
   // even skipped properties so a malformed value cannot partially commit a batch.
+  bool attachmentNameChanged = false;
   for (auto const &[row, props] : edits) {
     auto embedded = std::get_if<Merge::Track *>(&row);
     auto track = embedded ? *embedded : nullptr;
@@ -380,7 +380,7 @@ setTrackProperties(Merge::MuxConfig &config,
       }
 
       if ((type == TT::Attachment) && (key == Q("name"))) {
-        outcome.applied[key] = setAttachmentName(config, row, props[key].toString());
+        outcome.applied[key] = setAttachmentName(config, row, props[key].toString(), attachmentNameChanged);
         continue;
       }
 
@@ -405,6 +405,9 @@ setTrackProperties(Merge::MuxConfig &config,
 
     result.outcomes << outcome;
   }
+
+  if (clearCoverCollisions && attachmentNameChanged)
+    clearCollidingSmallCoverData(config);
 
   return result;
 }

@@ -902,19 +902,47 @@ moveReply(Session const &session,
 DispatchResult
 trackEditsReply(Session const &session,
                 QList<TrackOutcome> const &outcomes) {
-  QJsonArray applied, skipped;
-  for (auto const &outcome : outcomes) {
+  auto outcomeId = [&](TrackOutcome const &outcome) {
     auto index = std::get_if<qsizetype>(&outcome.row);
-    auto id = index ? attachmentId(*session.config->m_attachments.at(*index))
-                    : session.idFor(std::get<Merge::Track *>(outcome.row));
+    return index ? attachmentId(*session.config->m_attachments.at(*index))
+                 : session.idFor(std::get<Merge::Track *>(outcome.row));
+  };
+  auto priority = [](SkipReason reason) {
+    return reason == SkipReason::Appended     ? 2
+         : reason == SkipReason::TypeMismatch ? 1
+         :                                      0;
+  };
+
+  QSet<QString> appliedIds;
+  for (auto const &outcome : outcomes)
+    if (!outcome.skippedReason)
+      appliedIds.insert(outcomeId(outcome));
+
+  QJsonArray applied, skipped;
+  QHash<QString, qsizetype> wholeSkipIndex;
+  QHash<QString, SkipReason> wholeSkipReason;
+  for (auto const &outcome : outcomes) {
+    auto id = outcomeId(outcome);
     if (!outcome.skippedReason) {
       auto fields = outcome.applied;
       fields[Q("id")] = id;
       applied << fields;
       for (auto const &[key, reason] : outcome.skippedProperties)
         skipped << QJsonObject{{Q("id"), id}, {Q("key"), key}, {Q("reason"), skipReasonName(reason)}};
-    } else
-      skipped << QJsonObject{{Q("id"), id}, {Q("reason"), skipReasonName(*outcome.skippedReason)}};
+    } else if (appliedIds.contains(id) && !outcome.skippedProperties.isEmpty()) {
+      for (auto const &[key, reason] : outcome.skippedProperties)
+        skipped << QJsonObject{{Q("id"), id}, {Q("key"), key}, {Q("reason"), skipReasonName(reason)}};
+    } else {
+      auto existing = wholeSkipReason.constFind(id);
+      if (existing == wholeSkipReason.cend()) {
+        wholeSkipReason.insert(id, *outcome.skippedReason);
+        wholeSkipIndex.insert(id, skipped.size());
+        skipped << QJsonObject{{Q("id"), id}, {Q("reason"), skipReasonName(*outcome.skippedReason)}};
+      } else if (priority(*outcome.skippedReason) > priority(*existing)) {
+        wholeSkipReason[id] = *outcome.skippedReason;
+        skipped[wholeSkipIndex.value(id)] = QJsonObject{{Q("id"), id}, {Q("reason"), skipReasonName(*outcome.skippedReason)}};
+      }
+    }
   }
   return committedEdit(session, {{Q("applied"), applied}, {Q("skipped"), skipped}});
 }
@@ -1741,6 +1769,7 @@ Server::dispatch(Rpc::Request const &request) {
 
     auto before = Snapshot::of(config);
     openFiles(config, *identified);
+    clearCollidingSmallCoverData(config);
     auto const sourceIndex = config.m_tracks.indexOf(replacement);
     auto const originalIndex = config.m_tracks.indexOf(original);
     config.m_tracks.move(sourceIndex, originalIndex + (sourceIndex > originalIndex ? 1 : 0));
@@ -2559,7 +2588,7 @@ Server::dispatch(Rpc::Request const &request) {
     }
 
     auto before = Snapshot::of(config);
-    auto propertyResults = setTrackProperties(config, properties);
+    auto propertyResults = setTrackProperties(config, properties, /*clearCoverCollisions=*/false);
     if (!propertyResults.error.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, propertyResults.error);
 
@@ -2573,6 +2602,7 @@ Server::dispatch(Rpc::Request const &request) {
       }
     if (hasCopyEdit)
       refreshDestination(config);
+    clearCollidingSmallCoverData(config);
 
     QList<TrackOutcome> outcomes;
     auto property = propertyResults.outcomes.cbegin();

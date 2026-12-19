@@ -7440,12 +7440,14 @@ scenario "external chapter XML resolves embedded conflicts, verifies muxed count
          "expected non-empty replaceMetadata on parked embedded row to fail")
   expect(c.call("merge.setCopy", "tracks" => [ emb_fresh["id"] ], "copy" => true)["error"]["code"] == -32602,
          "expected setCopy(true) on parked embedded row to fail")
-  expect(c.call("merge.editTracks", "edits" => [ { "track" => emb_fresh["id"], "copy" => true } ])["error"]["code"] == -32602,
-         "expected editTracks copy=true on parked embedded row to fail")
+  emb_copy_err = c.call("merge.editTracks", "edits" => [ { "kind" => "copy", "track" => emb_fresh["id"], "copy" => true } ])["error"]
+  expect(emb_copy_err && emb_copy_err["code"] == -32602 && emb_copy_err["message"].to_s.include?("Remove external chapters first"),
+         "expected editTracks copy=true on parked embedded row to fail in handler, got #{emb_copy_err.inspect}")
   expect(c.call("merge.setCopy", "tracks" => [ "chapters" ], "copy" => false)["error"]["code"] == -32602,
          "expected setCopy(false) on standalone chapters to fail")
-  expect(c.call("merge.editTracks", "edits" => [ { "track" => "chapters", "copy" => false } ])["error"]["code"] == -32602,
-         "expected editTracks on standalone chapters to fail")
+  chap_copy_err = c.call("merge.editTracks", "edits" => [ { "kind" => "copy", "track" => "chapters", "copy" => false } ])["error"]
+  expect(chap_copy_err && chap_copy_err["code"] == -32602 && chap_copy_err["message"].to_s.include?("External chapters"),
+         "expected editTracks on standalone chapters to fail in handler, got #{chap_copy_err.inspect}")
 
   # Remove standalone chapters via empty replaceMetadata, reactivate parked row cleanly.
   removed_chap = c.result("merge.replaceMetadata", "track" => "chapters", "path" => "")
@@ -9873,6 +9875,110 @@ scenario "renaming an unchecked attachment to small_cover.png preserves generate
   names = probed.fetch("attachments").map { |a| a.fetch("file_name") }.sort
   expect(names == %w[cover.png small_cover.png],
          "expected unique cover.png and small_cover.png after mux, got #{names.inspect}")
+end
+
+scenario "merge.editTracks settles cover-art small_cover collisions after copy edits" do |c, tmp_dir|
+  wav    = write_wav(File.join(tmp_dir, "base.wav"), 4_800)
+  poster = write_png(File.join(tmp_dir, "poster.png"), 200, 300, [ 40, 80, 120 ])
+  custom = write_png(File.join(tmp_dir, "custom.png"), 120, 180, [ 160, 40, 40 ])
+
+  c.result("merge.new", "paths" => [ wav ])
+  added = c.result("merge.addAttachments", "paths" => [ custom ])
+  other = added["tracks"].find { |t| t["type"] == "attachment" && t["name"] == "custom.png" }
+  expect(other, "expected added attachment")
+
+  choices = [ { "path" => poster }, { "generate" => true }, nil, nil ]
+  plan = c.result("merge.previewCoverArt", "choices" => choices)
+  applied = c.result("merge.applyCoverArt", "choices" => choices, "preview" => plan)
+  expect(applied["tracks"].any? { |t| t.dig("properties", "generatedCover") },
+         "expected generated cover row")
+
+  # 1. Rename + disable in one batch preserves parent generated cover.
+  res = c.result("merge.editTracks", "edits" => [
+    { "kind" => "property", "track" => other["id"], "key" => "name", "value" => "small_cover.png" },
+    { "kind" => "copy", "track" => other["id"], "copy" => false },
+  ])
+  expect(res["state"]["tracks"].any? { |t| t.dig("properties", "generatedCover") },
+         "rename + disable in one batch must preserve generated cover")
+
+  # 2. Re-enabling unchecked small_cover.png via editTracks clears parent generated cover.
+  re = c.result("merge.editTracks", "edits" => [
+    { "kind" => "copy", "track" => other["id"], "copy" => true },
+  ])
+  expect(re["state"]["tracks"].none? { |t| t.dig("properties", "generatedCover") },
+         "re-enabling small_cover.png via editTracks must clear generated cover")
+  undone = c.result("merge.undo")
+  expect(undone["tracks"].any? { |t| t.dig("properties", "generatedCover") },
+         "undo must restore generated cover")
+
+  # 3. Rename + enable in one batch clears parent generated cover.
+  c.result("merge.editTracks", "edits" => [
+    { "kind" => "property", "track" => other["id"], "key" => "name", "value" => "alt.png" },
+  ])
+  both = c.result("merge.editTracks", "edits" => [
+    { "kind" => "property", "track" => other["id"], "key" => "name", "value" => "small_cover.png" },
+    { "kind" => "copy", "track" => other["id"], "copy" => true },
+  ])
+  expect(both["state"]["tracks"].none? { |t| t.dig("properties", "generatedCover") },
+         "rename + enable in one batch must clear generated cover")
+end
+
+scenario "merge.applyCoverArt clears stale small_cover data on unchecked parent covers" do |c, tmp_dir|
+  wav     = write_wav(File.join(tmp_dir, "base.wav"), 4_800)
+  poster1 = write_png(File.join(tmp_dir, "poster1.png"), 200, 300, [ 40, 80, 120 ])
+  poster2 = write_png(File.join(tmp_dir, "poster2.png"), 200, 300, [ 20, 120, 60 ])
+  thumb   = write_png(File.join(tmp_dir, "thumb.png"), 120, 180, [ 180, 90, 20 ])
+
+  c.result("merge.new", "paths" => [ wav ])
+  c1 = [ { "path" => poster1 }, { "generate" => true }, nil, nil ]
+  p1 = c.result("merge.previewCoverArt", "choices" => c1)
+  s1 = c.result("merge.applyCoverArt", "choices" => c1, "preview" => p1)
+  cov1 = s1["tracks"].find { |t| t["type"] == "attachment" && t["name"] == "cover.png" && !t.dig("properties", "generatedCover") }
+  expect(cov1, "expected cover1")
+
+  # Uncheck poster1, then apply poster2 with generated small cover.
+  c.result("merge.setCopy", "tracks" => [ cov1["id"] ], "copy" => false)
+  c2 = [ { "path" => poster2 }, { "generate" => true }, nil, nil ]
+  p2 = c.result("merge.previewCoverArt", "choices" => c2)
+  s2 = c.result("merge.applyCoverArt", "choices" => c2, "preview" => p2)
+  gens2 = s2["tracks"].select { |t| t.dig("properties", "generatedCover") }
+  expect(gens2.size == 1, "expected exactly 1 generated cover row after replacing unchecked parent, got #{gens2.inspect}")
+
+  # Re-enabling cov1 must not produce duplicate generated small_cover rows.
+  s3 = c.result("merge.setCopy", "tracks" => [ cov1["id"] ], "copy" => true)["state"]
+  gens3 = s3["tracks"].select { |t| t.dig("properties", "generatedCover") }
+  expect(gens3.size <= 1, "re-enabling cov1 created duplicate generated covers: #{gens3.inspect}")
+
+  # Uncheck cov1 again and apply explicit slot-1 thumbnail; cov1's generated row must stay gone.
+  cov2 = s3["tracks"].find { |t| t["type"] == "attachment" && t["id"] != cov1["id"] && t["name"] == "cover.png" && !t.dig("properties", "generatedCover") }
+  c.result("merge.setCopy", "tracks" => [ cov2["id"] ], "copy" => false)
+  c3 = [ { "path" => poster1 }, { "path" => thumb }, nil, nil ]
+  p3 = c.result("merge.previewCoverArt", "choices" => c3)
+  s4 = c.result("merge.applyCoverArt", "choices" => c3, "preview" => p3)
+  expect(s4["tracks"].none? { |t| t.dig("properties", "generatedCover") },
+         "explicit slot-1 thumbnail must clear stale unchecked generated covers: #{s4['tracks'].inspect}")
+end
+
+scenario "merge.editTracks reports key on skipped properties for partially applied rows" do |c, tmp_dir|
+  srt = File.join(tmp_dir, "line.srt")
+  File.write(srt, "1\n00:00:00,000 --> 00:00:01,000\nHi\n\n")
+  state = c.result("merge.new", "paths" => [ srt ])
+  sub = state["tracks"].find { |t| t["type"] == "subtitles" }
+  expect(sub, "expected subtitle track")
+
+  res1 = c.result("merge.editTracks", "edits" => [
+    { "kind" => "property", "track" => sub["id"], "key" => "name", "value" => "Signs" },
+    { "kind" => "property", "track" => sub["id"], "key" => "defaultDuration", "value" => "25p" },
+  ])
+  expect(res1["skipped"] == [ { "id" => sub["id"], "key" => "defaultDuration", "reason" => "type-mismatch" } ],
+         "expected skipped entry with key on property+property partial apply, got #{res1['skipped'].inspect}")
+
+  res2 = c.result("merge.editTracks", "edits" => [
+    { "kind" => "copy", "track" => sub["id"], "copy" => true },
+    { "kind" => "property", "track" => sub["id"], "key" => "defaultDuration", "value" => "25p" },
+  ])
+  expect(res2["skipped"] == [ { "id" => sub["id"], "key" => "defaultDuration", "reason" => "type-mismatch" } ],
+         "expected skipped entry with key on copy+property partial apply, got #{res2['skipped'].inspect}")
 end
 
 puts

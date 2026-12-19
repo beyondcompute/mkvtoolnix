@@ -141,6 +141,8 @@ std::optional<ParsedStretchBy> parseStretchByValue(QString const &raw, QString &
 
 // Validates all edits before writing any. Each result reports what reached
 // the track or why the property did not apply.
-SetTracksResult setTrackProperties(Merge::MuxConfig &config, QList<TrackPropertyEdit> const &edits);
+SetTracksResult setTrackProperties(Merge::MuxConfig &config,
+                                   QList<TrackPropertyEdit> const &edits,
+                                   bool clearCoverCollisions = true);
 
 }

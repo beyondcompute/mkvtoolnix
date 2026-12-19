@@ -75,27 +75,37 @@ clearCollidingSmallCoverData(Merge::MuxConfig &config) {
   for (auto const &att : config.m_attachments)
     recordSlot(att->outputName(), att->m_copy);
 
-  if (collidingParents.isEmpty())
-    return;
-
-  auto isCollidingParent = [&](QString const &name) {
-    auto slot = coverSlot(name);
-    return slot && collidingParents.contains(*slot);
-  };
-  auto clearInFile = [&](Merge::SourceFile const &file) {
+  auto clearSmall = [&](Merge::SourceFile const &file, auto const &shouldClear) {
     for (auto const &track : file.m_attachedFiles)
-      if (!track->m_smallCoverData.isEmpty() && isCollidingParent(track->attachmentOutputName()))
+      if (!track->m_smallCoverData.isEmpty() && shouldClear(track->attachmentOutputName(), track->m_muxThis))
         track->m_smallCoverData.clear();
   };
+
+  // Keep at most one active (copied) generated small cover per parent slot (0 or 2),
+  // and clear all generated small covers for any parent slot overridden by a copied slot 1/3.
+  QSet<size_t> keptParentSlots;
+  auto shouldClear = [&](QString const &name, bool copied) {
+    auto slot = coverSlot(name);
+    if (!slot || ((*slot != 0) && (*slot != 2)))
+      return false;
+    if (collidingParents.contains(*slot))
+      return true;
+    if (copied) {
+      if (keptParentSlots.contains(*slot))
+        return true;
+      keptParentSlots.insert(*slot);
+    }
+    return false;
+  };
   for (auto const &file : config.m_files) {
-    clearInFile(*file);
+    clearSmall(*file, shouldClear);
     for (auto const &appended : file->m_appendedFiles)
-      clearInFile(*appended);
+      clearSmall(*appended, shouldClear);
   }
 
   for (qsizetype i = 0; i < config.m_attachments.size(); ++i) {
     auto const &att = config.m_attachments.at(i);
-    if (!att->m_smallCoverData.isEmpty() && isCollidingParent(att->outputName())) {
+    if (!att->m_smallCoverData.isEmpty() && shouldClear(att->outputName(), att->m_copy)) {
       auto copy = std::make_shared<Merge::Attachment>(*att);
       copy->m_smallCoverData.clear();
       config.m_attachments[i] = copy;
@@ -401,6 +411,39 @@ coverArtPlan(Session &session, QJsonArray const &choices, QJsonObject const *app
   // installs their edits in a different order.
   for (qsizetype at = originalCount; at < images.size(); ++at)
     session.config->m_attachments << images[at].external;
+
+  // Clear stale small cover data on displaced or unchecked images occupying a
+  // parent slot whose small-cover slot is now claimed by this plan.
+  for (size_t parentSlot : {size_t{0}, size_t{2}}) {
+    auto smallSlot = parentSlot + 1;
+    if (!selected[smallSlot] && !generated[smallSlot])
+      continue;
+    auto keepAt = selected[parentSlot];
+    for (qsizetype at = 0; at < originalCount; ++at) {
+      if (keepAt && (at == *keepAt))
+        continue;
+      auto const &image = images[at];
+      if (image.small.isEmpty())
+        continue;
+      auto effectiveName = renamed.contains(at) ? renamed.value(at) : image.name;
+      if (coverSlot(effectiveName) != parentSlot)
+        continue;
+      if (image.embedded) {
+        image.embedded->m_smallCoverData.clear();
+      } else {
+        auto index = session.config->m_attachments.indexOf(image.external);
+        if (index >= 0) {
+          auto current = session.config->m_attachments.at(index);
+          if (!current->m_smallCoverData.isEmpty()) {
+            auto updated = std::make_shared<Merge::Attachment>(*current);
+            updated->m_smallCoverData.clear();
+            session.config->m_attachments[index] = updated;
+          }
+        }
+      }
+    }
+  }
+  clearCollidingSmallCoverData(*session.config);
 
   session.recordUndo(Q("editing cover art"), before, *session.config);
   return preview;

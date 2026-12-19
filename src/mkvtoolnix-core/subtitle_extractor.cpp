@@ -92,10 +92,11 @@ extractableSubtitleSpec(Merge::Track const &track,
   }
 
   auto const codecId = track.m_properties.value(Q("codec_id")).toString();
-  if (auto ext = subtitleExtensionFor(track.m_codec, codecId); ext) {
-    if ((fileType != mtx::file_type_e::matroska)
-        && codecId.isEmpty()
-        && (track.m_codec == Q("SubStationAlpha")))
+  auto const ext = (fileType == mtx::file_type_e::matroska && !codecId.isEmpty())
+                     ? subtitleExtensionFor({}, codecId)
+                     : subtitleExtensionFor(track.m_codec, codecId);
+  if (ext) {
+    if ((fileType != mtx::file_type_e::matroska) && (track.m_codec == Q("SubStationAlpha")))
       return SubtitleExtractSpec{*ext, {Q("ass"), Q("ssa")}};
     return SubtitleExtractSpec{*ext, {*ext}};
   }
