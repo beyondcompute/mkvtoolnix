@@ -41,6 +41,7 @@
 #include "mkvtoolnix-core/global_props.h"
 #include "mkvtoolnix-core/languages.h"
 #include "mkvtoolnix-core/metadata_files.h"
+#include "mkvtoolnix-core/process_guard.h"
 #include "mkvtoolnix-core/rpc.h"
 #include "mkvtoolnix-core/rpc_internal.h"
 #include "mkvtoolnix-core/subtitle_extractor.h"
@@ -340,13 +341,18 @@ readExactStdin(char *dst,
 #else
   std::size_t got = 0;
   while (got < count) {
+    if (terminationRequested())
+      return false;
     auto n = ::read(STDIN_FILENO, dst + got, count - got);
     if (n > 0) {
       got += static_cast<std::size_t>(n);
       continue;
     }
-    if ((n < 0) && (errno == EINTR))
+    if ((n < 0) && (errno == EINTR)) {
+      if (terminationRequested())
+        return false;
       continue;
+    }
     return false;
   }
   return true;
@@ -1493,7 +1499,7 @@ int
 Server::serve() {
   std::string body;
 
-  while (!m_shutdown && readMessage(body)) {
+  while (!m_shutdown && !terminationRequested() && readMessage(body)) {
     QJsonParseError parseError;
     auto document = QJsonDocument::fromJson(QByteArray::fromStdString(body), &parseError);
 
@@ -1519,7 +1525,15 @@ Server::serve() {
   std::function<void()> onWait;
   if (m_testScanPause == "before-notify")
     onWait = [this]() { notify(Q("test.waitingForScanWorkers"), {}); };
-  m_session.stopScanning(std::move(onWait));
+  if (!m_session.stopScanning(std::move(onWait))) {
+    std::fprintf(stderr, "mkvtoolnix-core: timed out waiting for worker threads during shutdown\n");
+    std::fflush(stderr);
+#if defined(SYS_WINDOWS)
+    std::_Exit(1);
+#else
+    ::_exit(1);
+#endif
+  }
 
   return 0;
 }

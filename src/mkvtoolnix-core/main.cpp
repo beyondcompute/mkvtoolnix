@@ -44,6 +44,7 @@
 #include "mkvtoolnix-core/file_mover.h"
 #include "mkvtoolnix-core/job_queue.h"
 #include "mkvtoolnix-core/mux_runner.h"
+#include "mkvtoolnix-core/process_guard.h"
 #include "mkvtoolnix-core/rpc.h"
 #include "mkvtoolnix-core/session.h"
 #include "mkvtoolnix-core/tab_policy.h"
@@ -195,6 +196,7 @@ main(int argc,
     _setmode(_fileno(stdout), _O_BINARY);
 #else
     std::signal(SIGPIPE, SIG_IGN);
+    Core::installTerminationSignalHandler();
 #endif
     // The protocol owns stdout. Everything mkvtoolnix's libraries say about
     // themselves -- kax_file_c warning about an unknown ID, a reader remarking
@@ -362,11 +364,13 @@ main(int argc,
         return 0;
       }
 
+      Core::installTerminationSignalHandler();
       Core::MuxCallbacks callbacks;
       callbacks.progress = [](unsigned percent) { std::printf("progress %u\n", percent); };
       callbacks.line     = [](QString const &text, char kind) {
         std::printf("%s %s\n", 'w' == kind ? "warning" : 'e' == kind ? "error" : "info", to_utf8(text).c_str());
       };
+      callbacks.stopping = []() { return Core::terminationRequested(); };
 
       unsigned failed = 0;
       auto ran = queue.runPending(callbacks, &failed);
@@ -445,11 +449,13 @@ main(int argc,
         return 1;
       }
 
+      Core::installTerminationSignalHandler();
       Core::MuxCallbacks callbacks;
       callbacks.progress = [](unsigned percent) { std::printf("progress %u\n", percent); };
       callbacks.line     = [](QString const &text, char kind) {
         std::printf("%s %s\n", 'w' == kind ? "warning" : 'e' == kind ? "error" : "info", to_utf8(text).c_str());
       };
+      callbacks.stopping = []() { return Core::terminationRequested(); };
 
       auto flags = args.mid(3);
       auto outcome = Core::runMux(*config, callbacks, flags.contains(Q("--overwrite")), {}, flags.contains(Q("--allow-incomplete")));

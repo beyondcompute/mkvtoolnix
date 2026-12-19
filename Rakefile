@@ -1537,6 +1537,7 @@ if $build_mkvtoolnix_gui
     qt_dependencies_and_sources("model-harness").
     sources("src/mkvtoolnix-core/gui_link_stubs.cpp").
     sources("src/mkvtoolnix-core/file_extent.cpp").
+    sources("src/mkvtoolnix-core/process_guard.cpp").
     sources("src/mkvtoolnix-core/track_binding.cpp").
     sources($mtxharness_gui_sources).
     sources($mtxharness_gui_mocs).

@@ -5256,6 +5256,183 @@ scenario "abrupt client disconnect stops an active mux without orphaning mkvmerg
   end
 end
 
+scenario "closed mkvmerge stdout does not spin tool_process and still honors merge.abort" do |_c, tmp_dir|
+  cfg = fixture(tmp_dir, "input.mtxcfg")
+  with_fake_mux(tmp_dir, <<~SCRIPT)
+    #exit 0
+    #GUI#progress 0%
+    #close_stdout
+    #sleep 0.6
+  SCRIPT
+
+  env = {
+    "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(tmp_dir, "prefs.ini"),
+    "MKVTOOLNIX_GUI_STATE_DIR"   => tmp_dir,
+    "MTXCORE_TEST_MODE"          => "1",
+    "MTXCORE_FAKE_MUX_SCRIPT"    => File.join(tmp_dir, "mux.script"),
+    "MTXCORE_FAKE_CASE_DIR"      => tmp_dir,
+    "PATH"                       => "#{tmp_dir}#{File::PATH_SEPARATOR}#{ENV['PATH']}",
+  }
+
+  t0 = Process.times
+  pid = Process.spawn(env, CORE, "run", cfg, chdir: tmp_dir, out: File::NULL, err: File::NULL)
+  begin
+    status = Timeout.timeout(5) do
+      loop do
+        reaped, st = Process.waitpid2(pid, Process::WNOHANG)
+        break st if reaped
+        sleep 0.02
+      end
+    end
+    t1 = Process.times
+    expect(status.success?, "expected run to succeed after #close_stdout, got #{status}")
+    child_cpu = (t1.cutime + t1.cstime) - (t0.cutime + t0.cstime)
+    expect(child_cpu < 0.35, "tool_process spun CPU after stdout EOF (cutime+cstime=#{format('%.3f', child_cpu)}s)")
+  ensure
+    begin
+      Process.kill("KILL", pid)
+      Process.waitpid(pid)
+    rescue Errno::ESRCH, Errno::ECHILD
+    end
+  end
+
+  FileUtils.rm_f(File.join(tmp_dir, "out.mkv"))
+
+  pid_file = File.join(tmp_dir, "abort-eof.pid")
+  with_fake_mux(tmp_dir, <<~SCRIPT)
+    #pid #{pid_file}
+    #exit 0
+    #GUI#progress 0%
+    #close_stdout
+    #sleep 30
+  SCRIPT
+
+  eof_client = start_client(tmp_dir)
+  mux_pid = nil
+  begin
+    eof_client.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+    expect(eof_client.result("merge.run")["started"] == true, "expected merge.run to start")
+    eof_client.wait_for_notification("merge.progress")
+    mux_pid = Timeout.timeout(5) do
+      loop do
+        if File.file?(pid_file)
+          text = File.read(pid_file).strip
+          break Integer(text, 10) unless text.empty?
+        end
+        sleep 0.02
+      end
+    end
+
+    expect(eof_client.result("merge.abort")["stopping"] == true, "expected merge.abort to report stopping")
+    finished = Timeout.timeout(5) { eof_client.wait_for_notification("merge.finished").fetch("params") }
+    expect(finished["status"] == "aborted", "expected aborted finish, got #{finished.inspect}")
+
+    reaped = false
+    Timeout.timeout(5) do
+      loop do
+        begin
+          Process.kill(0, mux_pid)
+          sleep 0.02
+        rescue Errno::ESRCH
+          reaped = true
+          break
+        end
+      end
+    end
+    expect(reaped, "mkvmerge child (pid #{mux_pid}) stayed alive after merge.abort on closed stdout")
+  ensure
+    eof_client.close rescue nil
+    if mux_pid
+      Process.kill("KILL", mux_pid) rescue nil
+    end
+  end
+end
+
+scenario "SIGTERM on mkvtoolnix-core serve stops an active mux without orphaning mkvmerge" do |_c, tmp_dir|
+  pid_file = File.join(tmp_dir, "term-mux.pid")
+  with_fake_mux(tmp_dir, <<~SCRIPT)
+    #pid #{pid_file}
+    #exit 0
+    #GUI#progress 0%
+    #sleep 30
+    #GUI#progress 100%
+  SCRIPT
+
+  env = {
+    "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(tmp_dir, "prefs.ini"),
+    "MKVTOOLNIX_GUI_STATE_DIR"   => tmp_dir,
+    "MTXCORE_TEST_MODE"          => "1",
+    "MTXCORE_FAKE_MUX_SCRIPT"    => File.join(tmp_dir, "mux.script"),
+    "MTXCORE_FAKE_CASE_DIR"      => tmp_dir,
+    "PATH"                       => "#{tmp_dir}#{File::PATH_SEPARATOR}#{ENV['PATH']}",
+  }
+
+  in_r, in_w = IO.pipe
+  out_r, out_w = IO.pipe
+  core_pid = Process.spawn(env, CORE, "serve", chdir: tmp_dir, in: in_r, out: out_w, err: File::NULL, pgroup: true)
+  in_r.close
+  out_w.close
+
+  send_msg = lambda do |obj|
+    payload = JSON.generate(obj)
+    in_w.write("Content-Length: #{payload.bytesize}\r\n\r\n#{payload}")
+    in_w.flush
+  end
+
+  mux_pid = nil
+  begin
+    cfg_path = fixture(tmp_dir, "input.mtxcfg")
+    destination = JSON.parse(File.read(cfg_path)).fetch("global").fetch("destination")
+    send_msg.call("jsonrpc" => "2.0", "id" => 1, "method" => "merge.open", "params" => { "path" => cfg_path })
+    send_msg.call("jsonrpc" => "2.0", "id" => 2, "method" => "merge.run", "params" => {})
+
+    mux_pid = Timeout.timeout(5) do
+      loop do
+        if File.file?(pid_file)
+          text = File.read(pid_file).strip
+          break Integer(text, 10) unless text.empty?
+        end
+        sleep 0.02
+      end
+    end
+
+    Process.kill(0, mux_pid)
+    # Signal only the core PID (not the process group) while stdin stays open.
+    Process.kill("TERM", core_pid)
+
+    Timeout.timeout(5) do
+      loop do
+        reaped, _st = Process.waitpid2(core_pid, Process::WNOHANG)
+        break if reaped
+        sleep 0.02
+      end
+    end
+
+    mux_reaped = false
+    Timeout.timeout(5) do
+      loop do
+        begin
+          Process.kill(0, mux_pid)
+          sleep 0.02
+        rescue Errno::ESRCH
+          mux_reaped = true
+          break
+        end
+      end
+    end
+    expect(mux_reaped, "mkvmerge child (pid #{mux_pid}) was orphaned after SIGTERM to core")
+    expect(!File.exist?(destination), "SIGTERM mux left destination #{destination}")
+    litter = Dir.glob(File.join(tmp_dir, ".mkvtoolnix-core-*"))
+    expect(litter.empty?, "SIGTERM mux leaked staging dir(s): #{litter.inspect}")
+  ensure
+    in_w.close unless in_w.closed?
+    out_r.close unless out_r.closed?
+    Process.kill("KILL", -core_pid) rescue nil
+    Process.waitpid(core_pid) rescue nil
+    Process.kill("KILL", mux_pid) rescue nil if mux_pid
+  end
+end
+
 scenario "failed atomic save preserves existing project and cleans up metadata staging dirs" do |c, tmp_dir|
   save_dir = File.join(tmp_dir, "save_target")
   FileUtils.mkdir_p(save_dir, mode: 0o700)

@@ -527,8 +527,9 @@ Session::scanThreadFinished() {
   m_scansFinished.notify_all();
 }
 
-void
-Session::stopScanning(std::function<void()> onWait) {
+bool
+Session::stopScanning(std::function<void()> onWait,
+                      std::chrono::milliseconds timeout) {
   // A mux is registered as one of these threads too, and waiting for one to
   // finish on its own is waiting for the whole mux. Asked first, and through
   // its own lock -- taken and released before the wait below, so the two never
@@ -555,7 +556,7 @@ Session::stopScanning(std::function<void()> onWait) {
     lock.lock();
   }
 
-  m_scansFinished.wait(lock, [this]() {
+  return m_scansFinished.wait_for(lock, timeout, [this]() {
     return m_scanThreads == 0;
   });
 }

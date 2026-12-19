@@ -10,6 +10,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 
 #include "common/qt.h"
 #include "mkvtoolnix-core/tool_process.h"
@@ -172,17 +173,36 @@ runToolProcess(ToolProcessOptions const &options,
       break;
     }
 
+    auto waitStart = std::chrono::steady_clock::now();
     if (!process.waitForReadyRead(200)) {
       drain(false);
       if (QProcess::NotRunning == process.state())
         break;
+      if (callbacks.stopping && callbacks.stopping())
+        continue;
+
+      // QProcess::waitForReadyRead() returns false immediately once stdout hits
+      // EOF even if the child is still alive; waitForFinished sleeps instead of
+      // spinning at 100% CPU.
+      auto elapsed = std::chrono::steady_clock::now() - waitStart;
+      if (elapsed < std::chrono::milliseconds{50}) {
+        if (process.waitForFinished(200))
+          break;
+      }
       continue;
     }
 
     drain(false);
   }
 
-  process.waitForFinished(-1);
+  if (aborted) {
+    if (!process.waitForFinished(5'000)) {
+      process.kill();
+      process.waitForFinished(2'000);
+    }
+  } else {
+    process.waitForFinished(-1);
+  }
   drain(true);
 
   if (aborted) {

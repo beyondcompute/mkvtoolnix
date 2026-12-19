@@ -41,6 +41,10 @@
 #include <cstdio>
 #include <iostream>
 #include <memory>
+#if !defined(SYS_WINDOWS)
+# include <cerrno>
+# include <unistd.h>
+#endif
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -59,6 +63,7 @@
 #include "mkvtoolnix-gui/util/file_identifier.h"
 #include "mkvtoolnix-gui/mime_types.h"
 #include "mkvtoolnix-gui/util/settings.h"
+#include "mkvtoolnix-core/process_guard.h"
 #include "model-harness/main_window_stub.h"
 
 using namespace mtx::gui;
@@ -124,6 +129,33 @@ writeSessionReply(QJsonObject const &obj) {
   std::fwrite(bytes.constData(), 1, static_cast<size_t>(bytes.size()), stdout);
   std::fputc('\n', stdout);
   std::fflush(stdout);
+}
+
+bool
+readSessionLine(std::string &line) {
+#if defined(SYS_WINDOWS)
+  return static_cast<bool>(std::getline(std::cin, line));
+#else
+  line.clear();
+  for (;;) {
+    if (mtx::gui::Core::terminationRequested())
+      return false;
+    char ch = '\0';
+    auto n = ::read(STDIN_FILENO, &ch, 1);
+    if (n > 0) {
+      if (ch == '\n')
+        return true;
+      line.push_back(ch);
+      continue;
+    }
+    if ((n < 0) && (errno == EINTR)) {
+      if (mtx::gui::Core::terminationRequested())
+        return false;
+      continue;
+    }
+    return (n == 0) && !line.empty();
+  }
+#endif
 }
 
 QJsonObject
@@ -275,6 +307,7 @@ main(int argc,
   }
 
   if ((args.size() >= 2) && (args[1] == Q("session"))) {
+    Core::installTerminationSignalHandler();
     Util::Settings::s_headless = true;
     Util::Settings::get().load();
 
@@ -285,7 +318,7 @@ main(int argc,
     }
 
     std::string line;
-    while (std::getline(std::cin, line)) {
+    while (!Core::terminationRequested() && readSessionLine(line)) {
       if (line.empty())
         continue;
 

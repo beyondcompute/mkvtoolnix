@@ -23,6 +23,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <mutex>
@@ -249,7 +250,8 @@ public:
   // down with a segfault -- every time, and only since the walk moved into this
   // process. A subprocess died with its parent; a thread does not.
   // The optional test observer runs once under the lock when there are live workers.
-  void stopScanning(std::function<void()> onWait = {});
+  // Returns false if workers failed to drain before `timeout`.
+  bool stopScanning(std::function<void()> onWait = {}, std::chrono::milliseconds timeout = std::chrono::seconds{15});
 
 private:
   // One mutex for both: they are written by the same thread at the same two

@@ -105,6 +105,12 @@ if mux_script && !mux_script.empty? && ARGV.include?("--gui-mode")
       next
     end
 
+    if line == "#close_stdout"
+      $stdout.flush
+      $stdout.close
+      next
+    end
+
     if line.start_with?("#sleep ")
       sleep line.split.last.to_f
       next
