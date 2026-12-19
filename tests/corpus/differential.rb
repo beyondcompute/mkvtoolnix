@@ -37,6 +37,7 @@ HARNESS = ENV["MTXHARNESS_BIN"] || File.join(ROOT_DIR, "src", "model-harness",  
 
 # Set by Tab rather than by the models, so the harness legitimately lacks them.
 require_relative "normalise"
+require_relative "process_helper"
 
 # Profiles are inputs, and the settings file is written to -- jobQueue/order
 # lands in whatever MKVTOOLNIX_GUI_CONFIG_FILE names -- so each run gets a copy
@@ -59,7 +60,7 @@ def run(bin, tmp_dir, *argv)
     # ~/Library/Caches/bunkus.org/mkvtoolnix-gui for as long as it existed. The
     # core now refuses to start when the relocation did not take.
   }
-  _, stderr, status = Open3.capture3(env, bin, *argv)
+  _, stderr, status = MtxTestProcess.capture_bounded(env, bin, *argv, timeout: 60)
   abort "#{File.basename(bin)} #{argv.first} failed:\n#{stderr}" unless status.success?
 end
 
@@ -83,7 +84,7 @@ def verdict(bin, tmp_dir, config, target, tracks)
     # ~/Library/Caches/bunkus.org/mkvtoolnix-gui for as long as it existed. The
     # core now refuses to start when the relocation did not take.
   }
-  stdout, stderr, status = Open3.capture3(env, bin, "candrop", config, target, *tracks)
+  stdout, stderr, status = MtxTestProcess.capture_bounded(env, bin, "candrop", config, target, *tracks, timeout: 60)
   abort "#{File.basename(bin)} candrop failed:\n#{stderr}" unless status.success?
 
   stdout.strip.split(":").first
@@ -156,7 +157,8 @@ def make_inputs(dir, names)
         "--attachment-name", "attachment.txt",
         "--attachment-mime-type", "text/plain"
       ]
-      system(*cmd) || abort("failed to build #{path}")
+      _, stderr, status = MtxTestProcess.capture_bounded({}, *cmd, timeout: 60)
+      abort("failed to build #{path}:\n#{stderr}") unless status.success?
     else
       File.write(path, "1\n00:00:01,000 --> 00:00:04,000\nText\n\n")
     end
@@ -361,7 +363,7 @@ Dir.mktmpdir("mtx-job-") do |tmp_dir|
       "MKVTOOLNIX_GUI_STATE_DIR"   => File.join(tmp_dir, "state"),
       "MTXCORE_TEST_MODE"          => "1",
     }
-    stdout, stderr, status = Open3.capture3(env, HARNESS, "loadjob", job_file)
+    stdout, stderr, status = MtxTestProcess.capture_bounded(env, HARNESS, "loadjob", job_file, timeout: 60)
     verdict = stdout.lines.grep(/^(loaded|rejected)\b/).first.to_s.strip
 
     if status.success? && verdict.match?(/\Aloaded\b.*\bstatus=1\b/)

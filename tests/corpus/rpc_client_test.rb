@@ -1,6 +1,7 @@
 require "rbconfig"
 require "tmpdir"
 require_relative "rpc_client"
+require_relative "process_helper"
 
 def assert_error(type)
   yield
@@ -73,4 +74,34 @@ assert_error(Client::Timeout) do
   fake_client("sleep 30", shutdown_timeout: 0.2) { |_| }
 end
 
-puts "rpc driver: partial frames, notification order, stderr and child exits passed"
+big_out, big_err, big_status = MtxTestProcess.capture_bounded(
+  {}, RbConfig.ruby, "-e", 'STDOUT.write("o" * 200_000); STDERR.write("e" * 200_000)', timeout: 5
+)
+raise "capture_bounded failed on large pipes" unless big_status.success? && big_out.bytesize == 200_000 && big_err.bytesize == 200_000
+
+Dir.mktmpdir("mtx-proc-timeout-") do |dir|
+  pid_file = File.join(dir, "grandchild.pid")
+  code = <<~'RUBY'
+    pid_file = ARGV[0]
+    grandchild = spawn(RbConfig.ruby, "-e", "sleep 30")
+    File.write(pid_file, grandchild.to_s)
+    Process.wait(grandchild)
+  RUBY
+  assert_error(MtxTestProcess::TimeoutError) do
+    MtxTestProcess.capture_bounded({}, RbConfig.ruby, "-e", code, pid_file, timeout: 0.3)
+  end
+  deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 2.0
+  raise "grandchild pid file was not written" unless File.exist?(pid_file)
+  grandchild_pid = Integer(File.read(pid_file).strip, 10)
+  loop do
+    begin
+      Process.kill(0, grandchild_pid)
+    rescue Errno::ESRCH
+      break
+    end
+    raise "timed-out process group left grandchild #{grandchild_pid} alive" if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+    sleep 0.02
+  end
+end
+
+puts "rpc driver: partial frames, notification order, stderr, child exits and bounded capture passed"

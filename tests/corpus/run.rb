@@ -78,6 +78,7 @@ def normalise(text, case_dir, tmp_dir)
 end
 
 require_relative "normalise"
+require_relative "process_helper"
 
 NOISE = /^(Cache::|FileIdentifier::|language derivation|potential matches|derived language|testing for|saveTextToFile|mkvmerge identification|profiling:)/
 
@@ -218,7 +219,9 @@ def run_case(kase, bin, opts)
 
     puts "  $ #{cmd.join(' ')}" if opts[:verbose]
 
-    stdout, stderr, status = Open3.capture3(env, *cmd, **(spawn_opts || {}))
+    stdout, stderr, status = MtxTestProcess.capture_bounded(
+      env, *cmd, timeout: 60, chdir: spawn_opts&.dig(:chdir)
+    )
 
     if kase.rejects?
       if status.success?

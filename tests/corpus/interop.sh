@@ -31,12 +31,20 @@ import json
 import math
 import os
 from pathlib import Path
+import select
 import shutil
+import signal
 import struct
 import subprocess
 import sys
 import time
 import wave
+
+def _handle_termination_signal(_signum, _frame):
+    sys.exit(143)
+
+signal.signal(signal.SIGTERM, _handle_termination_signal)
+signal.signal(signal.SIGHUP, _handle_termination_signal)
 
 work, core, gui, harness, mkvmerge, mkvextract = (Path(p).resolve() for p in sys.argv[1:])
 state = work / "state"
@@ -131,7 +139,7 @@ with wave.open(str(long_wav), "wb") as audio:
     audio.setparams((1, 2, 8_000, 0, "NONE", "uncompressed"))
     audio.writeframes(b"\0" * (8 * 8_000 * 2))
 full_mka = work / "full.mka"
-subprocess.check_call([mkvmerge, "-q", "--cluster-length", "1000ms", "-o", str(full_mka), str(long_wav)])
+subprocess.check_call([mkvmerge, "-q", "--cluster-length", "1000ms", "-o", str(full_mka), str(long_wav)], timeout=30)
 full_bytes = full_mka.read_bytes()
 short_cut = (len(full_bytes) * 2) // 3
 short_mka = work / "short.mka"
@@ -180,9 +188,9 @@ lead_wav = work / "lead.wav"
 with wave.open(str(lead_wav), "wb") as audio:
     audio.setparams((1, 2, 48_000, 0, "NONE", "uncompressed"))
     audio.writeframes(b"\0" * (2 * 24_000))
-subprocess.check_call([mkvmerge, "-q", "-o", str(qt_real_mka), str(wave_path)])
-subprocess.check_call([mkvmerge, "-q", "-o", str(qt_decoy_mka), str(decoy_wav)])
-subprocess.check_call([mkvmerge, "-q", "-o", str(qt_lead_mka), str(lead_wav)])
+subprocess.check_call([mkvmerge, "-q", "-o", str(qt_real_mka), str(wave_path)], timeout=30)
+subprocess.check_call([mkvmerge, "-q", "-o", str(qt_decoy_mka), str(decoy_wav)], timeout=30)
+subprocess.check_call([mkvmerge, "-q", "-o", str(qt_lead_mka), str(lead_wav)], timeout=30)
 qt_rel_cfg = dir_a / "qt_rel.mtxcfg"
 call("build", qt_rel_cfg, "link_qt/../tone_qt.mka", " leading_qt.mka", cwd=dir_a)
 qt_rel_proj = json.loads(qt_rel_cfg.read_text())
@@ -223,10 +231,10 @@ eng_jpn_reordered = work / "eng_jpn_reordered.mkv"
 eng_jpn_control = work / "eng_jpn_control.mkv"
 subprocess.check_call([mkvmerge, "-q", "-o", str(eng_jpn_src),
                        "--language", "0:eng", str(tone_440_wav),
-                       "--language", "0:jpn", str(tone_880_wav)])
-subprocess.check_call([mkvmerge, "-q", "-o", str(eng_jpn_reordered), "--track-order", "0:1,0:0", str(eng_jpn_src)])
-orig_uids = [t["properties"]["uid"] for t in json.loads(subprocess.check_output([mkvmerge, "-J", str(eng_jpn_src)], text=True))["tracks"]]
-reordered_uids = [t["properties"]["uid"] for t in json.loads(subprocess.check_output([mkvmerge, "-J", str(eng_jpn_reordered)], text=True))["tracks"]]
+                       "--language", "0:jpn", str(tone_880_wav)], timeout=30)
+subprocess.check_call([mkvmerge, "-q", "-o", str(eng_jpn_reordered), "--track-order", "0:1,0:0", str(eng_jpn_src)], timeout=30)
+orig_uids = [t["properties"]["uid"] for t in json.loads(subprocess.check_output([mkvmerge, "-J", str(eng_jpn_src)], text=True, timeout=30))["tracks"]]
+reordered_uids = [t["properties"]["uid"] for t in json.loads(subprocess.check_output([mkvmerge, "-J", str(eng_jpn_reordered)], text=True, timeout=30))["tracks"]]
 assert reordered_uids == [orig_uids[1], orig_uids[0]], f"UIDs did not follow reordered tracks: {orig_uids!r} vs {reordered_uids!r}"
 shutil.copyfile(eng_jpn_src, eng_jpn_control)
 
@@ -269,13 +277,59 @@ assert core_swap_approved_out.read_bytes() == sentinel, "core swapped job overwr
 core_ctrl_saved = json.loads(core_control.read_text())
 assert core_ctrl_saved["status"] == 3, f"expected core control job ok: {core_ctrl_saved}"
 core_ctrl_wav = work / "core_control_extracted.wav"
-subprocess.check_call([mkvextract, "-q", str(core_control_out), "tracks", f"0:{core_ctrl_wav}"])
+subprocess.check_call([mkvextract, "-q", str(core_control_out), "tracks", f"0:{core_ctrl_wav}"], timeout=30)
 verify_440hz_wav(core_ctrl_wav, pcm_440, "core queued control")
 
 print("  handing core jobs to the Qt GUI")
 gui_log = work / "gui.log"
+watchdog_code = """
+import os, select, signal, sys, time
+guard_fd, gui_pid, cap_secs = int(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3])
+deadline = time.monotonic() + cap_secs
+buf = b""
+clean = False
+while True:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        break
+    rlist, _, _ = select.select([guard_fd], [], [], left)
+    if not rlist:
+        break
+    chunk = os.read(guard_fd, 64)
+    if not chunk:
+        break
+    buf += chunk
+    if b"ok" in buf:
+        clean = True
+        break
+if not clean:
+    try:
+        os.killpg(gui_pid, signal.SIGTERM)
+    except ProcessLookupError:
+        sys.exit(0)
+    time.sleep(1.0)
+    try:
+        os.killpg(gui_pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+"""
+guard_r, guard_w = os.pipe()
+watchdog = None
 with gui_log.open("w") as log:
-    process = subprocess.Popen([gui], env=env, stdout=log, stderr=log)
+    process = subprocess.Popen(
+        [gui], env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True
+    )
+try:
+    watchdog = subprocess.Popen(
+        [sys.executable, "-c", watchdog_code, str(guard_r), str(process.pid), "120"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        pass_fds=(guard_r,),
+        start_new_session=True,
+    )
+finally:
+    os.close(guard_r)
 try:
     expected = {ordinary: 3, blocked: 5, approved: 3, replaced: 5, canonical: 3, actual_path: 3,
                 interrupted: 6, split: 5, renamed_completed: 3,
@@ -293,7 +347,7 @@ try:
 
     for path in (output, approved_output, renamed_output, completed_out, wd_out, qt_rel_out):
         assert path.read_bytes().startswith(bytes.fromhex("1a45dfa3")), f"{path.name} is not Matroska"
-    qt_rel_info = json.loads(subprocess.check_output([mkvmerge, "-J", str(qt_rel_out)], text=True))
+    qt_rel_info = json.loads(subprocess.check_output([mkvmerge, "-J", str(qt_rel_out)], text=True, timeout=30))
     qt_rel_ch = [t["properties"]["audio_channels"] for t in qt_rel_info["tracks"]]
     assert qt_rel_ch == [2, 1], f"Qt resolved wrong symlink/leading-space target or order (expected [2, 1]; 6ch is the decoy): {qt_rel_ch!r}"
     assert not short_out.exists(), "Qt recovered a short input without foreground consent"
@@ -302,7 +356,7 @@ try:
     wd_saved = json.loads(wd_job.read_text())
     assert wd_saved.get("workingDirectory") == str(dir_a), f"Qt dropped workingDirectory: {wd_saved.get('workingDirectory')!r}"
     extracted_wd_ch = work / "wd_chapters.txt"
-    subprocess.check_call([mkvextract, "-q", str(wd_out), "chapters", "--simple", str(extracted_wd_ch)])
+    subprocess.check_call([mkvextract, "-q", str(wd_out), "chapters", "--simple", str(extracted_wd_ch)], timeout=30)
     wd_ch_text = extracted_wd_ch.read_text()
     assert "Episode A" in wd_ch_text and "Episode B" not in wd_ch_text, wd_ch_text
     assert collision.read_bytes() == sentinel, "Qt replaced a destination created after enqueue"
@@ -323,17 +377,34 @@ try:
     assert not qt_swap_absent_out.exists(), "Qt swapped job created absent destination"
     assert qt_swap_approved_out.read_bytes() == sentinel, "Qt swapped job overwrote approved destination"
     qt_ctrl_wav = work / "qt_control_extracted.wav"
-    subprocess.check_call([mkvextract, "-q", str(qt_control_out), "tracks", f"0:{qt_ctrl_wav}"])
+    subprocess.check_call([mkvextract, "-q", str(qt_control_out), "tracks", f"0:{qt_ctrl_wav}"], timeout=30)
     verify_440hz_wav(qt_ctrl_wav, pcm_440, "Qt queued control")
     statuses = sorted(line.split()[1] for line in call("queue-list", config).splitlines())
     assert statuses == ["aborted", "failed", "failed", "failed", "failed", "failed", "failed", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok"], statuses
     print("interop: both front ends agree on results and keep unapproved files intact")
 finally:
     if process.poll() is None:
-        process.terminate()
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
         try:
             process.wait(timeout=3)
         except subprocess.TimeoutExpired:
-            process.kill()
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
             process.wait()
+    try:
+        os.write(guard_w, b"ok")
+    except OSError:
+        pass
+    os.close(guard_w)
+    if watchdog is not None and watchdog.poll() is None:
+        try:
+            watchdog.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            watchdog.kill()
+            watchdog.wait()
 TEST_PY

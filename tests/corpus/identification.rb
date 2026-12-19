@@ -15,6 +15,7 @@
 require "json"
 require "fileutils"
 require "tmpdir"
+require_relative "process_helper"
 
 CORPUS_DIR = File.dirname(File.absolute_path(__FILE__))
 ROOT       = File.expand_path("../..", CORPUS_DIR)
@@ -44,8 +45,8 @@ def fixture(name)
 end
 
 def identify(path)
-  output = `#{MKVMERGE.shellescape} -J #{path.shellescape} 2>/dev/null`
-  raise "mkvmerge could not identify #{File.basename(path)}" unless $?.success?
+  output, _, status = MtxTestProcess.capture_bounded({}, MKVMERGE, "-J", path, timeout: 30)
+  raise "mkvmerge could not identify #{File.basename(path)}" unless status.success?
   JSON.parse(output)
 end
 
@@ -59,12 +60,10 @@ end
 # against a file this tree produced.
 def remux(tmp_dir, source, name)
   target = File.join(tmp_dir, name)
-  system(MKVMERGE, "-q", "-o", target, source, out: File::NULL, err: File::NULL) ||
-    raise("mkvmerge could not remux #{File.basename(source)}")
+  _, _, status = MtxTestProcess.capture_bounded({}, MKVMERGE, "-q", "-o", target, source, timeout: 30)
+  raise("mkvmerge could not remux #{File.basename(source)}") unless status.success?
   target
 end
-
-require "shellwords"
 
 abort "identification: mkvmerge is not built (rake apps:mkvmerge)" unless File.executable?(MKVMERGE)
 

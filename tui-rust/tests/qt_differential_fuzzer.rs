@@ -19,9 +19,11 @@ mod common;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -60,8 +62,8 @@ fn connect_core(base_scratch: &Path) -> Option<Client> {
 
 struct HarnessSession {
     child: Child,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
+    stdin: Option<ChildStdin>,
+    stdout_rx: mpsc::Receiver<std::io::Result<String>>,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
     dead: bool,
 }
@@ -70,8 +72,8 @@ impl HarnessSession {
     fn spawn(base_scratch: &Path) -> Option<Self> {
         let binary = common::harness_binary()?;
         let (scratch, qt_home, config) = setup_profile_env(base_scratch, "harness");
-        let mut child = Command::new(&binary)
-            .arg("session")
+        let mut cmd = Command::new(&binary);
+        cmd.arg("session")
             .current_dir(&scratch)
             .env("QT_QPA_PLATFORM", "offscreen")
             .env("MTXCORE_TEST_MODE", "1")
@@ -81,12 +83,32 @@ impl HarnessSession {
             .env("MKVTOOLNIX_GUI_CONFIG_FILE", &config)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("model-harness session should start");
+            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        cmd.process_group(0);
+        let mut child = cmd.spawn().expect("model-harness session should start");
 
         let stdin = child.stdin.take().expect("harness stdin");
-        let stdout = BufReader::new(child.stdout.take().expect("harness stdout"));
+        let stdout = child.stdout.take().expect("harness stdout");
+        let (stdout_tx, stdout_rx) = mpsc::channel();
+        thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        if stdout_tx.send(Ok(line)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        let _ = stdout_tx.send(Err(err));
+                        break;
+                    }
+                }
+            }
+        });
         let stderr = child.stderr.take().expect("harness stderr");
         let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(64)));
         let tail_ref = Arc::clone(&stderr_tail);
@@ -101,8 +123,8 @@ impl HarnessSession {
         });
         Some(Self {
             child,
-            stdin,
-            stdout,
+            stdin: Some(stdin),
+            stdout_rx,
             stderr_tail,
             dead: false,
         })
@@ -128,11 +150,14 @@ impl HarnessSession {
     fn call(&mut self, req: Value) -> Result<Value, String> {
         let mut payload = serde_json::to_string(&req).expect("serialize harness request");
         payload.push('\n');
-        if let Err(e) = self
-            .stdin
-            .write_all(payload.as_bytes())
-            .and_then(|()| self.stdin.flush())
-        {
+        let Some(stdin) = self.stdin.as_mut() else {
+            self.dead = true;
+            return Err(format!(
+                "model-harness stdin is already closed{}",
+                self.format_stderr_tail()
+            ));
+        };
+        if let Err(e) = stdin.write_all(payload.as_bytes()).and_then(|()| stdin.flush()) {
             self.dead = true;
             return Err(format!(
                 "failed to write to model-harness: {e}{}",
@@ -140,24 +165,30 @@ impl HarnessSession {
             ));
         }
 
-        let mut line = String::new();
-        let n = match self.stdout.read_line(&mut line) {
-            Ok(n) => n,
-            Err(e) => {
+        let line = match self.stdout_rx.recv_timeout(Duration::from_secs(30)) {
+            Ok(Ok(line)) if !line.is_empty() => line,
+            Ok(Ok(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                self.dead = true;
+                return Err(format!(
+                    "model-harness session closed stdout unexpectedly{}",
+                    self.format_stderr_tail()
+                ));
+            }
+            Ok(Err(e)) => {
                 self.dead = true;
                 return Err(format!(
                     "failed to read from model-harness: {e}{}",
                     self.format_stderr_tail()
                 ));
             }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                self.dead = true;
+                return Err(format!(
+                    "model-harness session timed out after 30s{}",
+                    self.format_stderr_tail()
+                ));
+            }
         };
-        if n == 0 {
-            self.dead = true;
-            return Err(format!(
-                "model-harness session closed stdout unexpectedly{}",
-                self.format_stderr_tail()
-            ));
-        }
 
         let reply: Value = match serde_json::from_str(line.trim()) {
             Ok(v) => v,
@@ -182,8 +213,22 @@ impl HarnessSession {
 
 impl Drop for HarnessSession {
     fn drop(&mut self) {
-        let _ = self.stdin.write_all(b"{\"op\":\"quit\"}\n");
-        let _ = self.stdin.flush();
+        if let Some(mut stdin) = self.stdin.take() {
+            let _ = stdin.write_all(b"{\"op\":\"quit\"}\n");
+            let _ = stdin.flush();
+        }
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            match self.child.try_wait() {
+                Ok(Some(_)) | Err(_) => return,
+                Ok(None) => thread::sleep(Duration::from_millis(20)),
+            }
+        }
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(-(self.child.id() as libc::pid_t), libc::SIGKILL);
+        }
+        let _ = self.child.kill();
         let _ = self.child.wait();
     }
 }
