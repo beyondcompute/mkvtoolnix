@@ -2464,12 +2464,9 @@ while True:
         let make_app = || {
             let init_state: State = serde_json::from_value(baseline_state.clone()).unwrap();
             let mut app = App::new(init_state);
-            app.learn_encoders(mkvtui::app::Encoders::Ready(vec![mkvtui::app::Encoder {
-                name: Some("libopus".to_owned()),
-                description: "Opus".to_owned(),
-                common: true,
-                lossless: false,
-            }]));
+            app.learn_encoders(mkvtui::app::Encoders::Ready(vec![
+                mkvtui::app::Encoder::codec("libopus", "Opus", true, false, None),
+            ]));
             app
         };
 
@@ -2497,11 +2494,12 @@ while True:
             &mut run_app,
             Request::Encode {
                 track: "t0".to_owned(),
-                spec: encode_protocol::EncodeSpec::Lossy {
-                    codec: "libopus".to_owned(),
-                    bitrate: Some("128k".to_owned()),
-                    channels: encode_protocol::ChannelPlan::Keep,
-                },
+                spec: encode_protocol::EncodeSpec::transcode(
+                    encode_protocol::CodecName::parse("libopus").unwrap(),
+                    Some(encode_protocol::Bitrate::parse("128k").unwrap()),
+                    encode_protocol::ChannelPlan::Keep,
+                )
+                .unwrap(),
             },
             &mut reordering,
         );

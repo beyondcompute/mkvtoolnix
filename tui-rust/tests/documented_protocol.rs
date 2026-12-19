@@ -240,6 +240,11 @@ fn sent() -> Vec<(&'static str, &'static str, Value)> {
             }
         ),
         entry!(
+            "Encoders",
+            wire::Encoders,
+            wire::Encoders { detailed: true }
+        ),
+        entry!(
             "Encode",
             wire::Encode,
             wire::Encode {
@@ -249,12 +254,13 @@ fn sent() -> Vec<(&'static str, &'static str, Value)> {
                     sub_stream_id: Some(0x80),
                 },
                 output: "b.mka".to_owned(),
-                spec: wire::EncodeSpec::Lossy {
-                    codec: "libopus".to_owned(),
-                    bitrate: Some("192k".to_owned()),
-                    channels: wire::ChannelPlan::Downmix(wire::DownmixTarget::Stereo),
-                },
-                duration_ms: Some(10_000),
+                spec: wire::EncodeSpec::transcode(
+                    wire::CodecName::parse("libopus").unwrap(),
+                    Some(wire::Bitrate::parse("192k").unwrap()),
+                    wire::ChannelPlan::Downmix(wire::DownmixTarget::Stereo),
+                )
+                .unwrap(),
+                duration_ms: std::num::NonZeroU64::new(10_000),
             }
         ),
     ];
@@ -272,7 +278,6 @@ fn sent() -> Vec<(&'static str, &'static str, Value)> {
         FileTypes,
         TrackSchema,
         Probe,
-        Encoders,
         AbortEncode,
     );
 

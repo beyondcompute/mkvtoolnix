@@ -30,6 +30,7 @@ pub(crate) fn pending_label(request: &Request) -> Option<&'static str> {
         Request::Extract { .. } => Some("starting extract\u{2026}"),
         Request::Encode { .. } => Some("starting encode\u{2026}"),
         Request::ProbeSource { .. } => Some("inspecting audio\u{2026}"),
+        Request::LoadAllEncoders => Some("inspecting codecs\u{2026}"),
         Request::AddFiles { .. }
         | Request::AppendFiles { .. }
         | Request::AddAttachments { .. } => Some("opening\u{2026}"),
@@ -1156,12 +1157,9 @@ mod tests {
         .expect("state");
 
         let mut app = app::App::starting_from(state, None);
-        app.learn_encoders(app::Encoders::Ready(vec![app::Encoder {
-            name: Some("libopus".to_owned()),
-            description: "Opus".to_owned(),
-            common: true,
-            lossless: false,
-        }]));
+        app.learn_encoders(app::Encoders::Ready(vec![app::Encoder::codec(
+            "libopus", "Opus", true, false, None,
+        )]));
         let mut stage = Stage::new(app, theme::Theme::dark());
         stage.elapsed_ms = 90;
         let mut host = CaptureHost {
@@ -1222,6 +1220,7 @@ mod tests {
         // 4. Opening re-encode modal and pressing Enter dismisses the modal AND paints `starting encode…`.
         stage.app.open_encode(app::Source {
             channels: Some(2),
+            layout: Some("stereo".to_owned()),
             bitrate_bps: Some(128_000),
             ..app::Source::default()
         });

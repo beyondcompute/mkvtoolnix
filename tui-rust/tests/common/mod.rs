@@ -199,7 +199,7 @@ def worker(output_path):
         return
     if mode == "gate_late_abort_refusal_first":
         refused_evt.wait(5.0)
-        send({{"jsonrpc": "2.0", "method": "encode.finished", "params": {{"status": "ok"}}}})
+        send({{"jsonrpc": "2.0", "method": "encode.finished", "params": {{"status": "ok", "output": output_path, "bytes": (os.path.getsize(output_path) if os.path.exists(output_path) else 1)}}}})
         return
     if mode.startswith("gate_") and cfg["release_flag"]:
         while not os.path.exists(cfg["release_flag"]) and not abort_evt.is_set():
@@ -215,7 +215,7 @@ def worker(output_path):
     if mode == "gate_failed":
         send({{"jsonrpc": "2.0", "method": "encode.finished", "params": {{"status": "failed", "error": "injected encode failure"}}}})
         return
-    send({{"jsonrpc": "2.0", "method": "encode.finished", "params": {{"status": "ok"}}}})
+    send({{"jsonrpc": "2.0", "method": "encode.finished", "params": {{"status": "ok", "output": output_path, "bytes": (os.path.getsize(output_path) if os.path.exists(output_path) else 1)}}}})
     finished_evt.set()
 
 while True:
@@ -241,7 +241,7 @@ while True:
     elif method == "encode.encoders":
         send({{"jsonrpc": "2.0", "id": rid, "result": {{"encoders": [{{"name": "libopus", "description": "Opus", "common": True, "lossless": False}}]}}}})
     elif method == "encode.source":
-        send({{"jsonrpc": "2.0", "id": rid, "result": {{"channels": 2, "bitrate": 1536000, "durationMs": 2000}}}})
+        send({{"jsonrpc": "2.0", "id": rid, "result": {{"channels": 2, "layout": "stereo", "bitrate": 1536000, "durationMs": 2000}}}})
     elif method == "encode.run":
         abort_evt.clear()
         finished_evt.clear()

@@ -629,6 +629,12 @@ if "-encoders" in sys.argv:
     print(" A....D libopus              libopus Opus")
     sys.exit(0)
 
+if "encoder=libopus" in sys.argv:
+    print("Encoder libopus [libopus Opus]:")
+    print("    Supported sample rates: 48000 24000 16000 12000 8000")
+    print("    Supported sample formats: s16 flt")
+    sys.exit(0)
+
 if "-progress" not in sys.argv:
     if len(sys.argv) >= 2 and sys.argv[-2] == "-i":
         sys.stderr.write("  Duration: 00:02:00.00, start: 0.000000, bitrate: 1536 kb/s\n")

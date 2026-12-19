@@ -326,12 +326,26 @@ pub struct AppliedTrackEdit {
     pub values: serde_json::Map<String, serde_json::Value>,
 }
 
-/// One track declined by a track edit and the core's reason (`appended`, `type-mismatch`, `nothing-applicable`).
+/// Machine-readable reason a track or property edit was declined by the core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SkipReason {
+    Appended,
+    TypeMismatch,
+    NothingApplicable,
+    #[serde(other)]
+    Other,
+}
+
+/// One track or property declined by a track edit and the core's reason.
 #[derive(Debug, Deserialize)]
 pub struct Skipped {
     #[allow(dead_code)]
     pub id: String,
-    pub reason: String,
+    #[allow(dead_code)]
+    #[serde(default)]
+    pub key: Option<String>,
+    pub reason: SkipReason,
 }
 
 #[derive(Serialize)]
@@ -535,20 +549,14 @@ pub struct FileType {
 // ---------------------------------------------------------------------------
 
 pub use encode_protocol::{
-    About, Encoder, Finished as EncodeFinished, Listing, Probe as Ffmpeg,
-    Progress as EncodeProgress,
-};
-
-pub use encode_protocol::{
-    ChannelPlan, DownmixTarget, EncodeSpec, Outcome as EncodeOutcome, Run as Encode,
-    SourceOf as Source, TrackSelector,
+    About, Bitrate, ChannelPlan, CodecName, DownmixTarget, EncodeSpec, Encoder,
+    EncoderCapabilities, EncodersRequest as Encoders, Finished as EncodeFinished, Listing,
+    Outcome as EncodeOutcome, Probe as Ffmpeg, Progress as EncodeProgress, RateMode,
+    ResampleInfo, Run as Encode, SampleFormat, SourceOf as Source, TrackSelector,
 };
 
 #[derive(Serialize)]
 pub struct Probe {}
-
-#[derive(Serialize)]
-pub struct Encoders {}
 
 #[derive(Serialize)]
 pub struct AbortEncode {}

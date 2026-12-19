@@ -68,12 +68,9 @@ impl Harness {
             .expect("merge.new initial sources")
             .state;
         let mut app = App::new(state);
-        app.learn_encoders(Encoders::Ready(vec![Encoder {
-            name: Some("libopus".to_owned()),
-            description: "Opus".to_owned(),
-            common: true,
-            lossless: false,
-        }]));
+        app.learn_encoders(Encoders::Ready(vec![Encoder::codec(
+            "libopus", "Opus", true, false, None,
+        )]));
         let mut stage = Stage::new(app, Theme::dark());
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).expect("test backend");
         stage.render(&mut terminal).expect("initial render");
@@ -298,11 +295,12 @@ fn busy_guard_failed_encode_and_malformed_finish_leave_stage_usable() {
     let pending_before = h.stage.app.pending_encode().cloned();
     h.apply(Request::Encode {
         track: track_id,
-        spec: encode_protocol::EncodeSpec::Lossy {
-            codec: "libopus".to_owned(),
-            bitrate: None,
-            channels: encode_protocol::ChannelPlan::Keep,
-        },
+        spec: encode_protocol::EncodeSpec::transcode(
+            encode_protocol::CodecName::parse("libopus").unwrap(),
+            None,
+            encode_protocol::ChannelPlan::Keep,
+        )
+        .unwrap(),
     });
     assert_eq!(h.stage.app.message(), Some("an encode is already running"));
     assert_eq!(h.stage.app.pending_encode().cloned(), pending_before);

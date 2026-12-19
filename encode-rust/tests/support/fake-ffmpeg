@@ -41,6 +41,22 @@ if ARGV.include?("-encoders")
   exit 0
 end
 
+if (h_idx = ARGV.index("-h")) && (spec = ARGV[h_idx + 1])&.start_with?("encoder=")
+  encoder = spec.delete_prefix("encoder=")
+  case encoder
+  when "libopus"
+    puts "Encoder libopus [libopus Opus]:"
+    puts "    Supported sample rates: 48000 24000 16000 12000 8000"
+    puts "    Supported sample formats: s16 flt"
+  when "flac"
+    puts "Encoder flac [FLAC (Free Lossless Audio Codec)]:"
+    puts "    Supported sample formats: s16 s32"
+  else
+    puts "Codec '#{encoder}' is not recognized by FFmpeg."
+  end
+  exit 0
+end
+
 # A probe, not an encode. The sidecar asks this synchronously to learn a
 # duration before it starts the worker. Replaying a scripted 30-second encode
 # here made every abort test spend 30 seconds before there was anything to

@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
@@ -94,6 +94,44 @@ struct State {
     capabilities: Mutex<FfmpegCache>,
 }
 
+/// Typed JSON-RPC error returned by sidecar dispatch handlers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RpcError {
+    InvalidParams(String),
+    MethodNotFound(String),
+    Internal(String),
+    FfmpegUnavailable(String),
+    NothingToStop,
+    AlreadyRunning,
+    OutputReserveFailed(String),
+}
+
+impl RpcError {
+    const fn code(&self) -> i64 {
+        match self {
+            Self::InvalidParams(_) => -32602,
+            Self::MethodNotFound(_) => -32601,
+            Self::Internal(_) => -32603,
+            Self::FfmpegUnavailable(_) => -32010,
+            Self::NothingToStop => -32011,
+            Self::AlreadyRunning => -32012,
+            Self::OutputReserveFailed(_) => -32013,
+        }
+    }
+
+    fn message(&self) -> &str {
+        match self {
+            Self::InvalidParams(msg)
+            | Self::MethodNotFound(msg)
+            | Self::Internal(msg)
+            | Self::FfmpegUnavailable(msg)
+            | Self::OutputReserveFailed(msg) => msg,
+            Self::NothingToStop => "nothing is running",
+            Self::AlreadyRunning => "an encode is already running",
+        }
+    }
+}
+
 impl State {
     fn ffmpeg(&self) -> Option<Ffmpeg> {
         if let Some(found) = self
@@ -110,7 +148,7 @@ impl State {
         Some(cache.ffmpeg.get_or_insert(found).clone())
     }
 
-    fn lossless_encoders(&self, found: &Ffmpeg) -> Result<HashSet<String>, (i64, String)> {
+    fn lossless_encoders(&self, found: &Ffmpeg) -> Result<HashSet<String>, RpcError> {
         if let Some(cached) = self
             .capabilities
             .lock()
@@ -120,12 +158,14 @@ impl State {
         {
             return Ok(cached);
         }
-        let discovered = found.lossless_encoders().map_err(|why| (-32010, why))?;
+        let discovered = found
+            .lossless_encoders()
+            .map_err(RpcError::FfmpegUnavailable)?;
         let mut cache = self.capabilities.lock().unwrap_or_else(|e| e.into_inner());
         Ok(cache.lossless.get_or_insert(discovered).clone())
     }
 
-    fn audio_encoders(&self, found: &Ffmpeg) -> Result<Vec<(String, String)>, (i64, String)> {
+    fn audio_encoders(&self, found: &Ffmpeg) -> Result<Vec<(String, String)>, RpcError> {
         if let Some(cached) = self
             .capabilities
             .lock()
@@ -135,22 +175,30 @@ impl State {
         {
             return Ok(cached);
         }
-        let discovered = found.audio_encoders().map_err(|why| (-32010, why))?;
+        let discovered = found
+            .audio_encoders()
+            .map_err(RpcError::FfmpegUnavailable)?;
         let mut cache = self.capabilities.lock().unwrap_or_else(|e| e.into_inner());
         Ok(cache.encoders.get_or_insert(discovered).clone())
     }
 
-    fn is_lossless(&self, found: &Ffmpeg, codec: &str) -> Result<bool, (i64, String)> {
+    fn rate_mode(&self, found: &Ffmpeg, codec: &str) -> Result<wire::RateMode, RpcError> {
+        if wire::is_fixed_bitrate_codec(codec) {
+            return Ok(wire::RateMode::FixedBitrate);
+        }
         if ffmpeg::is_lossless_codec(codec) {
-            return Ok(true);
+            return Ok(wire::RateMode::Lossless);
         }
-        if encode_protocol::is_fixed_bitrate_codec(codec) {
-            return Ok(false);
-        }
-        Ok(self.lossless_encoders(found)?.contains(codec))
+        let listed_lossless = self.lossless_encoders(found)?.contains(codec);
+        Ok(wire::classify_rate_mode(codec, listed_lossless))
     }
 
-    fn encoder_info(&self, found: &Ffmpeg, codec: &str) -> Result<EncoderInfo, (i64, String)> {
+    #[cfg(test)]
+    fn is_lossless(&self, found: &Ffmpeg, codec: &str) -> Result<bool, RpcError> {
+        Ok(self.rate_mode(found, codec)? == wire::RateMode::Lossless)
+    }
+
+    fn encoder_info(&self, found: &Ffmpeg, codec: &str) -> Result<EncoderInfo, RpcError> {
         if let Some(cached) = self
             .capabilities
             .lock()
@@ -161,7 +209,9 @@ impl State {
         {
             return Ok(cached);
         }
-        let discovered = found.encoder_info(codec).map_err(|why| (-32010, why))?;
+        let discovered = found
+            .encoder_info(codec)
+            .map_err(RpcError::FfmpegUnavailable)?;
         let mut cache = self.capabilities.lock().unwrap_or_else(|e| e.into_inner());
         Ok(cache
             .encoders_info
@@ -169,7 +219,8 @@ impl State {
             .or_insert(discovered)
             .clone())
     }
-    fn request_abort(&self) -> Result<wire::Stopping, (i64, String)> {
+
+    fn request_abort(&self) -> Result<wire::Stopping, RpcError> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         match inner.phase {
             RunPhase::Running => {
@@ -181,7 +232,7 @@ impl State {
                 Ok(wire::Stopping { stopping: true })
             }
             RunPhase::Stopping => Ok(wire::Stopping { stopping: true }),
-            RunPhase::Idle | RunPhase::Finishing => Err((-32011, "nothing is running".to_owned())),
+            RunPhase::Idle | RunPhase::Finishing => Err(RpcError::NothingToStop),
         }
     }
 
@@ -358,7 +409,7 @@ pub fn serve() {
             Ok(result) if answering => {
                 output.send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }))
             }
-            Err((code, message)) if answering => output.send(&error(id, code, &message)),
+            Err(err) if answering => output.send(&error(id, err.code(), err.message())),
             _ => {}
         }
         drop(reply_sent);
@@ -378,7 +429,7 @@ fn error(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
-type Answer = Result<Value, (i64, String)>;
+type Answer = Result<Value, RpcError>;
 
 /// One request's parameters, as the shared declaration spells them.
 ///
@@ -389,13 +440,13 @@ type Answer = Result<Value, (i64, String)>;
 /// real track. Now the field names live in `encode-protocol`, shared with the
 /// front-end so that neither end compiles if they disagree, and a message missing
 /// one is an error naming it.
-fn asked<T: serde::de::DeserializeOwned>(params: &Value) -> Result<T, (i64, String)> {
-    serde_json::from_value(params.clone()).map_err(|error| (-32602, error.to_string()))
+fn asked<T: serde::de::DeserializeOwned>(params: &Value) -> Result<T, RpcError> {
+    serde_json::from_value(params.clone()).map_err(|error| RpcError::InvalidParams(error.to_string()))
 }
 
 /// A reply, from the same shared declarations.
 fn answered<T: serde::Serialize>(reply: T) -> Answer {
-    serde_json::to_value(reply).map_err(|error| (-32603, error.to_string()))
+    serde_json::to_value(reply).map_err(|error| RpcError::Internal(error.to_string()))
 }
 
 #[cfg(test)]
@@ -447,8 +498,9 @@ fn dispatch_with_gate(
         // written. The same discipline as the core's language vocabulary: the
         // answer depends on something this side cannot see.
         wire::method::ENCODERS => {
+            let req: wire::EncodersRequest = asked(params)?;
             let Some(found) = state.ffmpeg() else {
-                return Err((-32010, "no ffmpeg".to_owned()));
+                return Err(RpcError::FfmpegUnavailable("no ffmpeg".to_owned()));
             };
 
             let lossless = state.lossless_encoders(&found)?;
@@ -470,12 +522,23 @@ fn dispatch_with_gate(
             // so the rest keep ffmpeg's alphabetical listing.
             encoders.sort_by_key(|(rank, _, _)| rank.unwrap_or(usize::MAX));
 
+            let to_probe: Vec<String> = encoders
+                .iter()
+                .filter(|(rank, _, _)| req.detailed || rank.is_some())
+                .map(|(_, name, _)| name.clone())
+                .collect();
+
+            let probed = probe_encoder_capabilities(state, &found, &to_probe);
+
             let encoders = encoders
                 .into_iter()
                 .map(|(rank, name, description)| wire::Encoder {
                     common: rank.is_some(),
-                    // So a front-end never offers a bitrate for FLAC.
-                    lossless: lossless.contains(&name),
+                    // Consistent with `classify_rate_mode` so fixed-bitrate codecs
+                    // are never mislabelled as lossless.
+                    lossless: wire::classify_rate_mode(&name, lossless.contains(&name))
+                        == wire::RateMode::Lossless,
+                    capabilities: probed.get(&name).cloned(),
                     name,
                     description,
                 })
@@ -491,11 +554,13 @@ fn dispatch_with_gate(
         wire::method::SOURCE => {
             let asked: wire::SourceOf = asked(params)?;
             if asked.source.is_empty() {
-                return Err((-32602, "encode.source needs a source".to_owned()));
+                return Err(RpcError::InvalidParams(
+                    "encode.source needs a source".to_owned(),
+                ));
             }
 
             let Some(found) = state.ffmpeg() else {
-                return Err((-32010, "no ffmpeg".to_owned()));
+                return Err(RpcError::FfmpegUnavailable("no ffmpeg".to_owned()));
             };
 
             let (about, _) = audio_source(
@@ -510,6 +575,7 @@ fn dispatch_with_gate(
                 duration_ms: about.duration_ms,
                 layout: about.channel_layout,
                 sample_format: about.sample_format,
+                bits_per_sample: about.bits_per_sample,
                 sample_rate: about.sample_rate_hz,
             })
         }
@@ -525,8 +591,40 @@ fn dispatch_with_gate(
             encoding: state.encoding.load(Ordering::SeqCst),
         }),
 
-        _ => Err((-32601, format!("no such method: {method}"))),
+        _ => Err(RpcError::MethodNotFound(format!("no such method: {method}"))),
     }
+}
+
+fn probe_encoder_capabilities(
+    state: &State,
+    found: &Ffmpeg,
+    codecs: &[String],
+) -> HashMap<String, EncoderInfo> {
+    if codecs.is_empty() {
+        return HashMap::new();
+    }
+    let next = AtomicUsize::new(0);
+    let results = Mutex::new(HashMap::with_capacity(codecs.len()));
+    let workers = codecs.len().min(8);
+
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let idx = next.fetch_add(1, Ordering::Relaxed);
+                let Some(codec) = codecs.get(idx) else {
+                    break;
+                };
+                if let Ok(info) = state.encoder_info(found, codec) {
+                    results
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(codec.clone(), info);
+                }
+            });
+        }
+    });
+
+    results.into_inner().unwrap_or_else(|e| e.into_inner())
 }
 
 fn start(
@@ -538,19 +636,21 @@ fn start(
     {
         let inner = state.inner.lock().unwrap_or_else(|e| e.into_inner());
         if inner.phase != RunPhase::Idle || state.encoding.load(Ordering::SeqCst) {
-            return Err((-32012, "an encode is already running".to_owned()));
+            return Err(RpcError::AlreadyRunning);
         }
     }
 
     let Some(found) = state.ffmpeg() else {
-        return Err((-32010, "no ffmpeg".to_owned()));
+        return Err(RpcError::FfmpegUnavailable("no ffmpeg".to_owned()));
     };
 
     let asked: wire::Run = asked(params)?;
     let (source, target) = (asked.source.as_str(), asked.output.as_str());
 
     if source.is_empty() || target.is_empty() {
-        return Err((-32602, "encode.run needs a source and an output".to_owned()));
+        return Err(RpcError::InvalidParams(
+            "encode.run needs a source and an output".to_owned(),
+        ));
     }
 
     // What that index actually names, asked before anything is reserved or
@@ -563,56 +663,24 @@ fn start(
 
     let mode = match asked.spec {
         wire::EncodeSpec::Copy => ffmpeg::JobMode::Copy,
-        wire::EncodeSpec::NoBitrate { codec, channels } => {
-            let encoder = state.encoder_info(&found, &codec)?;
-            let lossless = state.is_lossless(&found, &codec)?;
-            if lossless {
-                ffmpeg::JobMode::Lossless {
-                    codec,
-                    encoder,
-                    channels,
-                }
-            } else {
-                ffmpeg::JobMode::FixedBitrate {
-                    codec,
-                    encoder,
-                    channels,
-                }
+        wire::EncodeSpec::Transcode(t) => {
+            let codec = t.codec();
+            let listed = state.audio_encoders(&found)?;
+            if !listed.iter().any(|(name, _)| name == codec.as_str()) {
+                return Err(RpcError::InvalidParams(format!(
+                    "unknown or unsupported audio encoder: {codec}"
+                )));
             }
-        }
-        wire::EncodeSpec::Lossy {
-            codec,
-            bitrate,
-            channels,
-        } => {
-            let encoder = state.encoder_info(&found, &codec)?;
-            let lossless = state.is_lossless(&found, &codec)?;
-            if lossless && bitrate.is_some() {
-                return Err((-32602, format!("bitrate cannot be set for {codec}")));
+            let rate_mode = state.rate_mode(&found, codec.as_str())?;
+            let bitrate = t.bitrate();
+            if bitrate.is_some() && rate_mode != wire::RateMode::VariableBitrate {
+                return Err(RpcError::InvalidParams(format!(
+                    "bitrate cannot be set for {codec}"
+                )));
             }
-            if lossless {
-                ffmpeg::JobMode::Lossless {
-                    codec,
-                    encoder,
-                    channels,
-                }
-            } else if encode_protocol::is_fixed_bitrate_codec(&codec) {
-                if bitrate.is_some() {
-                    return Err((-32602, format!("bitrate cannot be set for {codec}")));
-                }
-                ffmpeg::JobMode::FixedBitrate {
-                    codec,
-                    encoder,
-                    channels,
-                }
-            } else {
-                ffmpeg::JobMode::Lossy {
-                    codec,
-                    encoder,
-                    bitrate,
-                    channels,
-                }
-            }
+            let encoder = state.encoder_info(&found, codec.as_str())?;
+            ffmpeg::JobMode::transcode(codec.clone(), rate_mode, encoder, bitrate, t.channels())
+                .map_err(RpcError::InvalidParams)?
         }
     };
     let job = Job {
@@ -620,20 +688,23 @@ fn start(
         source_channels: about.channels,
         source_layout: about.channel_layout,
         source_sample_format: about.sample_format,
+        source_bits_per_sample: about.bits_per_sample,
         track: resolved_track,
         output: target.into(),
         mode,
-        duration_ms: asked.duration_ms.or(about.duration_ms),
+        duration_ms: asked
+            .duration_ms
+            .or_else(|| about.duration_ms.and_then(std::num::NonZeroU64::new)),
         output_ts_offset_us: about.output_ts_offset_us,
     };
 
-    let plan = job.plan().map_err(|why| (-32602, why))?;
+    let plan = job.plan().map_err(RpcError::InvalidParams)?;
     let raw_arguments = plan.arguments();
 
     {
         let mut inner = state.inner.lock().unwrap_or_else(|e| e.into_inner());
         if inner.phase != RunPhase::Idle || state.encoding.swap(true, Ordering::SeqCst) {
-            return Err((-32012, "an encode is already running".to_owned()));
+            return Err(RpcError::AlreadyRunning);
         }
         inner.phase = RunPhase::Running;
         inner.child = None;
@@ -646,7 +717,9 @@ fn start(
 
     if std::fs::symlink_metadata(target).is_ok() {
         state.finish_worker();
-        return Err((-32013, format!("the output already exists: {target}")));
+        return Err(RpcError::OutputReserveFailed(format!(
+            "the output already exists: {target}"
+        )));
     }
 
     let target_path = std::path::Path::new(target);
@@ -680,14 +753,19 @@ fn start(
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => {
                 state.finish_worker();
-                return Err((-32013, format!("the output could not be reserved: {e}")));
+                return Err(RpcError::OutputReserveFailed(format!(
+                    "the output could not be reserved: {e}"
+                )));
             }
         }
     }
 
     let Some(staging_dir) = staging_dir else {
         state.finish_worker();
-        return Err((-32013, "the output could not be reserved: failed to create unique temporary directory".to_owned()));
+        return Err(RpcError::OutputReserveFailed(
+            "the output could not be reserved: failed to create unique temporary directory"
+                .to_owned(),
+        ));
     };
 
     let staged_file = staging_dir.join(file_name);
@@ -898,24 +976,23 @@ fn audio_source(
     found: &Ffmpeg,
     path: &std::path::Path,
     selector: &wire::TrackSelector,
-) -> Result<(ffmpeg::Source, u64), (i64, String)> {
+) -> Result<(ffmpeg::Source, u64), RpcError> {
     let (about, resolved_track) = found
         .resolve_source(path, selector)
-        .map_err(|message| (-32602, message))?;
+        .map_err(RpcError::InvalidParams)?;
     let checked = checked_audio(about, resolved_track)?;
     Ok((checked, resolved_track))
 }
 
-fn checked_audio(about: ffmpeg::Source, track: u64) -> Result<ffmpeg::Source, (i64, String)> {
+fn checked_audio(about: ffmpeg::Source, track: u64) -> Result<ffmpeg::Source, RpcError> {
     if let Some(kind) = about
         .kind
         .as_deref()
         .filter(|kind| !kind.eq_ignore_ascii_case("audio"))
     {
-        return Err((
-            -32602,
-            format!("track {track} of that file is {kind}, not audio -- the numbering does not match"),
-        ));
+        return Err(RpcError::InvalidParams(format!(
+            "track {track} of that file is {kind}, not audio -- the numbering does not match"
+        )));
     }
 
     Ok(about)
@@ -942,18 +1019,18 @@ mod tests {
             ..Source::default()
         };
         let error = checked_audio(video, 0).expect_err("video stream must be refused");
-        assert_eq!(error.0, -32602);
+        assert_eq!(error.code(), -32602);
         assert!(
-            error.1.contains("track 0 of that file is Video, not audio"),
+            error.message().contains("track 0 of that file is Video, not audio"),
             "{}",
-            error.1
+            error.message()
         );
 
         let subtitle = Source {
             kind: Some("Subtitle".to_owned()),
             ..Source::default()
         };
-        assert_eq!(checked_audio(subtitle, 4).unwrap_err().0, -32602);
+        assert_eq!(checked_audio(subtitle, 4).unwrap_err().code(), -32602);
 
         // Audio (any case) and unknown kind (let ffmpeg report the missing
         // stream or unreadable file on run) pass through.
@@ -983,11 +1060,12 @@ mod tests {
             &output,
             &state,
         );
-        let (code, message) = result.expect_err("empty source must be rejected");
-        assert_eq!(code, -32602);
+        let err = result.expect_err("empty source must be rejected");
+        assert_eq!(err.code(), -32602);
         assert!(
-            message.contains("source"),
-            "unexpected error message: {message}"
+            err.message().contains("source"),
+            "unexpected error message: {}",
+            err.message()
         );
     }
 
@@ -1012,9 +1090,9 @@ mod tests {
                 "selector": { "kind": "mpeg-ps", "streamId": 189, "codec": "ac3" }
             }),
         ] {
-            let (code, _) = dispatch("encode.source", &bad_source, &output, &state)
+            let err = dispatch("encode.source", &bad_source, &output, &state)
                 .expect_err("invalid encode.source selector must fail");
-            assert_eq!(code, -32602, "{bad_source}");
+            assert_eq!(err.code(), -32602, "{bad_source}");
         }
 
         for bad_run in [
@@ -1032,9 +1110,9 @@ mod tests {
                 "output": "/tmp/out.mka"
             }),
         ] {
-            let (code, _) = dispatch("encode.run", &bad_run, &output, &state)
+            let err = dispatch("encode.run", &bad_run, &output, &state)
                 .expect_err("invalid encode.run selector must fail");
-            assert_eq!(code, -32602, "{bad_run}");
+            assert_eq!(err.code(), -32602, "{bad_run}");
         }
     }
 
@@ -1045,7 +1123,7 @@ mod tests {
         let state = Arc::new(State::default());
 
         // Idle: abort rejected
-        assert_eq!(state.request_abort().unwrap_err().0, -32011);
+        assert_eq!(state.request_abort().unwrap_err().code(), -32011);
 
         // Running: abort accepted
         {
@@ -1061,7 +1139,7 @@ mod tests {
             let mut inner = state.inner.lock().unwrap();
             inner.phase = RunPhase::Finishing;
         }
-        assert_eq!(state.request_abort().unwrap_err().0, -32011);
+        assert_eq!(state.request_abort().unwrap_err().code(), -32011);
     }
 
     #[test]
@@ -1221,7 +1299,7 @@ mod tests {
             &state,
         )
         .unwrap_err();
-        assert_eq!(err.0, -32012, "expected busy -32012 before probing: {err:?}");
+        assert_eq!(err.code(), -32012, "expected busy -32012 before probing: {err:?}");
     }
 
     #[cfg(unix)]
@@ -1251,7 +1329,8 @@ mod tests {
                 case \"$*\" in\n\
                   *-codecs*) echo \"Codecs:\"; echo \" DEAI.S flac                 FLAC\" ;;\n\
                   *-encoders*) echo \"Encoders:\"; echo \" A....D flac                 FLAC\"; echo \" A....D libopus              libopus Opus\" ;;\n\
-                  *encoder=libopus*) echo \"Supported channel layouts: 7.1 5.1 stereo mono\" ;;\n\
+                  *encoder=libopus*) echo \"Encoder libopus [libopus Opus]:\"; echo \"    Supported channel layouts: 7.1 5.1 stereo mono\" ;;\n\
+                  *encoder=flac*) echo \"Encoder flac [FLAC]:\"; echo \"    Supported sample formats: s16 s32\" ;;\n\
                 esac\n",
                 log.display()
             ),

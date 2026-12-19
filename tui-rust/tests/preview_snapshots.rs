@@ -1240,7 +1240,7 @@ fn a_file_that_changed_underneath_us_is_marked_apart_from_an_incomplete_one() {
     assert!(!text[whole].contains('≠'));
 
     // 2. Stale wins over incomplete ('short') when both hold.
-    state.files[0].completeness = "short".to_owned();
+    state.files[0].completeness = mkvtui::model::FileCompleteness::Short;
     state.files[0].declared_size = Some(4_000_000_000);
     let text = Preview::new(state.clone()).layout(layout.clone()).render(130, 30).lines();
     let row = find_row(&text, "part1.mkv");
@@ -1279,7 +1279,7 @@ fn a_file_that_changed_underneath_us_is_marked_apart_from_an_incomplete_one() {
     assert_eq!(ends_at(&text[whole]), ends_at(&text[row]));
 
     // 4. Sparse file leads with allocated bytes over apparent size and is marked '▲'.
-    state.files[0].completeness = "sparse".to_owned();
+    state.files[0].completeness = mkvtui::model::FileCompleteness::Sparse;
     state.files[0].allocated_size = Some(100_000_000);
     let text = Preview::new(state).layout(layout).render(130, 30).lines();
     let row = find_row(&text, "part1.mkv");
@@ -1514,12 +1514,7 @@ fn encoder(
     lossless: bool,
     common: bool,
 ) -> mkvtui::app::Encoder {
-    mkvtui::app::Encoder {
-        name: Some(name.to_owned()),
-        description: description.to_owned(),
-        common,
-        lossless,
-    }
+    mkvtui::app::Encoder::codec(name, description, common, lossless, None)
 }
 
 fn encoding_app_with(encoders: mkvtui::app::Encoders) -> mkvtui::app::App {
@@ -1539,6 +1534,7 @@ fn encoding_app_with(encoders: mkvtui::app::Encoders) -> mkvtui::app::App {
     app.act(mkvtui::app::Action::Encode);
     app.open_encode(mkvtui::app::Source {
         channels: Some(6),
+        layout: Some("5.1".to_owned()),
         bitrate_bps: Some(448_000),
         ..mkvtui::app::Source::default()
     });
@@ -1743,6 +1739,7 @@ fn re_encode_dialog_renders_downmix_and_lossy_warning_cleanly() {
         app.learn_encoders(default_encoders());
         app.open_encode(mkvtui::app::Source {
             channels: Some(6),
+            layout: Some("5.1".to_owned()),
             bitrate_bps: Some(448_000),
             ..mkvtui::app::Source::default()
         });
@@ -3584,7 +3581,7 @@ fn a_running_scan_says_so_in_the_column_it_is_filling() {
         .all(|line| !line.contains(spinner)));
 
     // Completeness alert wins the file lane over a running scan spinner.
-    state.files[2].completeness = "short".to_owned();
+    state.files[2].completeness = mkvtui::model::FileCompleteness::Short;
     state.files[2].declared_size = Some(4_000_000_000);
     let partial = Preview::new(state)
         .layout(layout)
@@ -4052,12 +4049,9 @@ fn live_stage_distinguishes_disabled_global_hidden_contextual_and_handover_hints
     // Selecting an eligible standalone audio track (`t2` has audio track at index 2) with encoders
     // ready activates `e encode` as a clickable handover hint rendered immediately in handover style.
     let audio_row = row_for_track(&undo_preview.app().state, 2).expect("audio track t2 row");
-    undo_preview.app_mut().learn_encoders(Encoders::Ready(vec![Encoder {
-        name: Some("libopus".to_owned()),
-        description: "Opus".to_owned(),
-        common: true,
-        lossless: false,
-    }]));
+    undo_preview.app_mut().learn_encoders(Encoders::Ready(vec![Encoder::codec(
+        "libopus", "Opus", true, false, None,
+    )]));
     let mut audio_preview = undo_preview.row(audio_row);
     let settled = audio_preview.render(200, 24);
     let stext = settled.lines();

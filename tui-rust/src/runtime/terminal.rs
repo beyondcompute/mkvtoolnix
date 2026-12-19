@@ -343,7 +343,7 @@ pub fn interactive(
                         Ok(state) => {
                             let completed = !incomplete.is_empty()
                                 && state.files.iter().any(|file| {
-                                    file.completeness == "complete"
+                                    file.completeness == crate::model::FileCompleteness::Complete
                                         && incomplete.contains(&file.id)
                                 });
                             stage.app.adopt(state);

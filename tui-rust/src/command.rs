@@ -44,6 +44,8 @@ pub enum Request {
     ProbeSource {
         track: String,
     },
+    /// Probe detailed capabilities for uncommon encoders when widening the encode list.
+    LoadAllEncoders,
     /// Add files muxed in parallel with existing inputs.
     AddFiles {
         paths: Vec<String>,
@@ -169,6 +171,7 @@ impl Request {
             | Self::Reappend { .. }
             | Self::SetCopy { .. }
             | Self::ProbeSource { .. }
+            | Self::LoadAllEncoders
             | Self::RemoveFiles { .. }
             | Self::RemoveAttachments { .. }
             | Self::MoveFiles { .. }

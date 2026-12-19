@@ -24,12 +24,13 @@ editing and muxing remain available. Baseline capabilities are `encode`,
 | method | answers |
 |---|---|
 | `encode.probe` | `{available}`, plus `version` and `path` when ffmpeg is available |
-| `encode.encoders` | `{encoders}` containing entries with `name`, `description`, `common`, and `lossless` |
-| `encode.source {source, selector}` | `{channels, bitrate, durationMs, layout?, sampleFormat?, sampleRate?}`. Unknown values can be null or omitted. Bitrate is in bits per second; sample rate is in Hz. |
+| `encode.encoders {detailed?}` | `{encoders}` containing entries with `name`, `description`, `common`, `lossless`, and optional `capabilities` (`layouts`, `sampleRates`, `sampleFormats`). Capabilities are probed for `common` encoders by default and for all encoders when `detailed` is `true`. |
+| `encode.source {source, selector}` | `{channels, bitrate, durationMs, layout?, sampleFormat?, bitsPerSample?, sampleRate?}`. Unknown values can be null or omitted. Bitrate is in bits per second; sample rate is in Hz. |
 
 The encoder list is queried from the local `ffmpeg`, excludes experimental
-encoders, and places common encoders first. An unavailable `ffmpeg` is a valid
-`encode.probe` result.
+and Matroska-incompatible encoders (`pcm_bluray`, `pcm_dvd`, `pcm_s8`,
+`pcm_s8_planar`), and places common encoders first. An unavailable `ffmpeg` is
+a valid `encode.probe` result.
 
 ## Encoding
 
@@ -44,10 +45,19 @@ using FFmpeg `aresample=ochl=<layout>:rematrix_maxval=1.0`; omitting `channels`
 preserves the source channel layout without silently dropping LFE or remapping
 speaker roles (and refuses unsupported layouts or unknown layouts on constrained
 encoders). `encode.run` refuses `channels` with stream copy (`codec` omitted),
-unsupported channel targets, downmixing without a known source channel count,
-same-channel or upmix requests (`target >= source`), and `bitrate` on stream
-copy, lossless encoders, or fixed-bitrate PCM codecs (`pcm_alaw`, `pcm_mulaw`,
-`pcm_vidc`).
+unsupported channel targets, downmixing without a known named source layout,
+same-channel or upmix requests (`target >= source`), unknown/unlisted/untrimmed
+encoder names, malformed or non-positive `bitrate` values, non-table AC-3
+bitrates (`ac3`/`ac3_fixed`), lossless encodes that would truncate source bit
+depth or floating-point precision (e.g. `s32` / `fltp` into `flac` or `alac`,
+or 24-bit into `alac_at`), `durationMs: 0`, and `bitrate` on stream copy,
+lossless encoders, or fixed-bitrate codecs (`pcm_alaw`, `pcm_alaw_at`,
+`pcm_mulaw`, `pcm_mulaw_at`, `pcm_vidc`, `g722`, `roq_dpcm`, `adpcm_*`).
+
+When a source sample rate is not in an encoder's discrete `sampleRates` set,
+FFmpeg negotiates the nearest supported rate (preferring the higher rate on an
+exact tie); `encode.encoders` exposes `sampleRates` so clients can surface
+resampling notices or warnings before starting the job.
 
 Both `encode.source` and `encode.run` require a single tagged `selector`
 object (`kind` tag, unknown fields rejected):
@@ -89,7 +99,8 @@ Use `encode.state` to refresh the running flag if a notification is missed.
 
 | code | meaning |
 |---|---|
-| `-32010` | `ffmpeg` is unavailable |
+| `-32602` | invalid parameters or any planning/validation refusal (unknown encoder, illegal bitrate, unsupported layout or downmix, lossless bit-depth truncation, bad selector, `durationMs: 0`) |
+| `-32010` | `ffmpeg` is unavailable or a capability probe (`-codecs`, `-encoders`, `-h encoder=`) failed |
 | `-32011` | there is no active encode to stop |
 | `-32012` | an encode is already running |
 | `-32013` | the sidecar could not reserve the output path |

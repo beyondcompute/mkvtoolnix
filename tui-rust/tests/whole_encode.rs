@@ -153,12 +153,11 @@ impl Harness {
             target_index = setup
                 .choices()
                 .iter()
-                .position(|c| c.name.as_deref() == Some("libopus"))
+                .position(|c| c.name() == Some("libopus"))
                 .or_else(|| {
-                    setup
-                        .choices()
-                        .iter()
-                        .position(|c| c.name.is_some() && !c.lossless)
+                    setup.choices().iter().position(|c| {
+                        c.rate_mode() == mkvtui::app::EncoderRateMode::VariableBitrate
+                    })
                 });
         }
         let target_index = target_index.expect("a lossy audio encoder");
@@ -410,7 +409,12 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
     let wanted = harness
         .app
         .encoding()
-        .and_then(|setup| setup.choices().get(setup.at()).and_then(|c| c.name.clone()))
+        .and_then(|setup| {
+            setup
+                .choices()
+                .get(setup.at())
+                .and_then(|c| c.name().map(str::to_owned))
+        })
         .expect("a named encoder");
 
     let setup = harness.app.encoding().expect("the box is still open");
@@ -431,10 +435,12 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
     // when `libopus` was picked -- and nothing here noticed, because the old
     // version of this test committed without ever asking.
     assert_eq!(
-        harness
-            .app
-            .encoding()
-            .and_then(|setup| setup.choices().get(setup.at()).and_then(|c| c.name.clone())),
+        harness.app.encoding().and_then(|setup| {
+            setup
+                .choices()
+                .get(setup.at())
+                .and_then(|c| c.name().map(str::to_owned))
+        }),
         Some(wanted),
         "choosing the rate changed the codec"
     );
@@ -839,7 +845,7 @@ fn incompatible_lossless_alac_on_71_refuses_and_keeps_project_intact() {
     let alac_index = setup
         .choices()
         .iter()
-        .position(|c| c.name.as_deref() == Some("alac"));
+        .position(|c| c.name() == Some("alac"));
     let Some(alac_index) = alac_index else {
         common::skip_or_fail("no alac encoder in ffmpeg build");
         return;
@@ -861,8 +867,10 @@ fn incompatible_lossless_alac_on_71_refuses_and_keeps_project_intact() {
         "TUI must omit impossible keep (8 ch) on alac for 7.1 input"
     );
     assert_eq!(
-        alac_setup.selected_channels(),
-        encode_protocol::ChannelPlan::Downmix(encode_protocol::DownmixTarget::Surround51)
+        alac_setup.selected_plan(),
+        mkvtui::app::SelectedPlan::Plan(encode_protocol::ChannelPlan::Downmix(
+            encode_protocol::DownmixTarget::Surround51
+        ))
     );
 
     // Even when a caller bypasses the TUI and sends `ChannelPlan::Keep`, the sidecar still refuses.
@@ -875,10 +883,10 @@ fn incompatible_lossless_alac_on_71_refuses_and_keeps_project_intact() {
         &mut harness.app,
         mkvtui::command::Request::Encode {
             track: orig_id.clone(),
-            spec: encode_protocol::EncodeSpec::NoBitrate {
-                codec: "alac".to_owned(),
-                channels: encode_protocol::ChannelPlan::Keep,
-            },
+            spec: encode_protocol::EncodeSpec::no_bitrate(
+                encode_protocol::CodecName::parse("alac").unwrap(),
+                encode_protocol::ChannelPlan::Keep,
+            ),
         },
         &mut None,
     );
@@ -1624,7 +1632,7 @@ fn reencode_downmix_51_to_stereo_and_71_to_51_through_tui() {
             .expect("dialog")
             .choices()
             .iter()
-            .any(|c| c.name.as_deref() == Some(codec_name))
+            .any(|c| c.name() == Some(codec_name))
         {
             harness.key(KeyCode::Char('a'));
         }
@@ -1634,7 +1642,7 @@ fn reencode_downmix_51_to_stereo_and_71_to_51_through_tui() {
             .expect("dialog")
             .choices()
             .iter()
-            .position(|c| c.name.as_deref() == Some(codec_name))
+            .position(|c| c.name() == Some(codec_name))
             .unwrap_or_else(|| panic!("{codec_name} encoder not available"));
         while harness.app.encoding().is_some_and(|s| s.at() < target) {
             harness.key(KeyCode::Down);
@@ -1664,8 +1672,7 @@ fn reencode_downmix_51_to_stereo_and_71_to_51_through_tui() {
                 .app
                 .encoding()
                 .expect("dialog")
-                .selected_channels()
-                .channels(),
+                .effective_channels(),
             Some(expected_ch as u16)
         );
 

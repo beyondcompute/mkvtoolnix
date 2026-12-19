@@ -59,12 +59,12 @@ fn sidecar_discovery_shortlist_and_progress_without_duration_hint() {
 
     let named: Vec<&str> = offered
         .iter()
-        .filter_map(|encoder| encoder.name.as_deref())
+        .filter_map(|encoder| encoder.name())
         .collect();
     let shortlist: Vec<&str> = offered
         .iter()
-        .filter(|encoder| encoder.common)
-        .filter_map(|encoder| encoder.name.as_deref())
+        .filter(|encoder| encoder.is_common())
+        .filter_map(|encoder| encoder.name())
         .collect();
 
     assert!(shortlist.contains(&"flac"), "flac missing from shortlist: {shortlist:?}");
@@ -73,11 +73,11 @@ fn sidecar_discovery_shortlist_and_progress_without_duration_hint() {
 
     let first_uncommon = offered
         .iter()
-        .position(|encoder| !encoder.common)
+        .position(|encoder| !encoder.is_common())
         .unwrap_or(offered.len());
     let last_common = offered
         .iter()
-        .rposition(|encoder| encoder.common)
+        .rposition(|encoder| encoder.is_common())
         .unwrap_or(0);
     assert!(last_common < first_uncommon, "shortlist is not first: {shortlist:?}");
     assert!((3..=12).contains(&shortlist.len()), "unexpected shortlist size: {shortlist:?}");
@@ -94,11 +94,12 @@ fn sidecar_discovery_shortlist_and_progress_without_duration_hint() {
             source: source.to_string_lossy().into_owned(),
             selector: mkvtui::wire::TrackSelector::AudioOrdinal { index: 0 },
             output: target.to_string_lossy().into_owned(),
-            spec: mkvtui::wire::EncodeSpec::Lossy {
-                codec: "libopus".to_owned(),
-                bitrate: Some("64k".to_owned()),
-                channels: mkvtui::wire::ChannelPlan::Keep,
-            },
+            spec: mkvtui::wire::EncodeSpec::transcode(
+                mkvtui::wire::CodecName::parse("libopus").unwrap(),
+                Some(mkvtui::wire::Bitrate::parse("64k").unwrap()),
+                mkvtui::wire::ChannelPlan::Keep,
+            )
+            .unwrap(),
             duration_ms: None,
         })
         .expect("the encode started");

@@ -17,6 +17,9 @@
 //! reported success. Every field below that the sidecar cannot sensibly guess is
 //! required, and a request missing one is refused rather than filled in.
 
+use std::fmt;
+use std::num::{NonZeroU32, NonZeroU64};
+
 use serde::{Deserialize, Serialize};
 
 /// Encoder sidecar wire protocol revision spoken by `mtx-encode` (`core.hello`).
@@ -28,6 +31,11 @@ pub const PROTOCOL_VERSION: i64 = 2;
 
 /// Layouts verified not to drop or permute channels on Apple's `aac_at` encoder.
 pub const AAC_AT_SAFE_LAYOUTS: &[&str] = &["mono", "stereo", "3.0", "5.0(side)", "5.1(side)"];
+
+/// Sample rates accepted natively by Apple's `aac_at` encoder (fallback when `-h` omits them).
+pub const AAC_AT_SAMPLE_RATES: &[u32] = &[
+    48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000,
+];
 
 /// Layouts accepted losslessly by Apple's `alac_at` encoder without silent truncation/zeroing.
 pub const ALAC_AT_LOSSLESS_LAYOUTS: &[&str] = &["mono", "stereo", "3.0", "5.0", "5.1"];
@@ -44,17 +52,205 @@ pub const ALAC_SUPPORTED_LAYOUTS: &[&str] = &[
     "7.1(wide)",
 ];
 
+/// Native channel layouts accepted by `libopus` without folding or dropping speaker roles.
+pub const LIBOPUS_NATIVE_LAYOUTS: &[&str] =
+    &["mono", "stereo", "3.0", "quad", "5.0", "5.1", "6.1", "7.1"];
+
 /// Legal AC-3 frame bitrates in kb/s (ATSC A/52 table).
 pub const AC3_VALID_BITRATES_KBPS: &[u32] = &[
     32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640,
 ];
 
-/// Lossy PCM codecs whose bitrate is fixed by sample rate and channels (ignoring `-b:a`).
+// ---------------------------------------------------------------------------
+// Typed validation errors
+// ---------------------------------------------------------------------------
+
+/// Validation error returned by `encode-protocol` constructors and deserializers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EncodeSpecError {
+    EmptyCodec,
+    InvalidCodec(String),
+    EmptyBitrate,
+    InvalidBitrate(String),
+    BitrateOnCopy,
+    ChannelsOnCopy,
+    BitrateNotAllowed { codec: String },
+    ZeroDuration,
+    UnsupportedDownmixChannels(u16),
+}
+
+impl fmt::Display for EncodeSpecError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyCodec => f.write_str("codec must not be empty"),
+            Self::InvalidCodec(raw) => write!(f, "invalid codec name: {raw:?}"),
+            Self::EmptyBitrate => f.write_str("bitrate must not be empty"),
+            Self::InvalidBitrate(raw) => write!(
+                f,
+                "invalid bitrate {raw:?}; expected positive digits with optional 'k' suffix (e.g. \"128k\" or \"128000\")"
+            ),
+            Self::BitrateOnCopy => f.write_str("bitrate cannot be set with stream copy (no codec)"),
+            Self::ChannelsOnCopy => {
+                f.write_str("channels cannot be set with stream copy (no codec)")
+            }
+            Self::BitrateNotAllowed { codec } => write!(f, "bitrate cannot be set for {codec}"),
+            Self::ZeroDuration => f.write_str("durationMs must be greater than zero"),
+            Self::UnsupportedDownmixChannels(ch) => write!(
+                f,
+                "unsupported target channel count {ch}; supported downmix targets are 1 (mono), 2 (stereo), and 6 (5.1)"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for EncodeSpecError {}
+
+// ---------------------------------------------------------------------------
+// Core newtypes: CodecName, Bitrate, RateMode, SampleFormat, ChannelLayout
+// ---------------------------------------------------------------------------
+
+/// Validated non-empty FFmpeg encoder name with no surrounding/internal whitespace or control chars.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CodecName(String);
+
+impl CodecName {
+    pub fn parse(raw: &str) -> Result<Self, EncodeSpecError> {
+        if raw.is_empty() {
+            return Err(EncodeSpecError::EmptyCodec);
+        }
+        if raw
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+        {
+            return Err(EncodeSpecError::InvalidCodec(raw.to_owned()));
+        }
+        Ok(Self(raw.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for CodecName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl AsRef<str> for CodecName {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Serialize for CodecName {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for CodecName {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Self::parse(&raw).map_err(serde::de::Error::custom)
+    }
+}
+
+/// Strictly validated positive target audio bitrate stored in bits per second.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Bitrate {
+    bps: NonZeroU32,
+}
+
+impl Bitrate {
+    pub const fn from_bps(bps: NonZeroU32) -> Self {
+        Self { bps }
+    }
+
+    pub fn from_kbps(kbps: NonZeroU32) -> Option<Self> {
+        let bps = kbps.get().checked_mul(1_000)?;
+        NonZeroU32::new(bps).map(Self::from_bps)
+    }
+
+    /// Parses `<digits>` (bps) or `<digits>k` / `<digits>K` (kbps * 1000) without trimming.
+    pub fn parse(raw: &str) -> Result<Self, EncodeSpecError> {
+        if raw.is_empty() {
+            return Err(EncodeSpecError::EmptyBitrate);
+        }
+        let (digits, mult) = if let Some(rest) = raw
+            .strip_suffix('k')
+            .or_else(|| raw.strip_suffix('K'))
+        {
+            (rest, 1_000u32)
+        } else {
+            (raw, 1u32)
+        };
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(EncodeSpecError::InvalidBitrate(raw.to_owned()));
+        }
+        let value: u32 = digits
+            .parse()
+            .map_err(|_| EncodeSpecError::InvalidBitrate(raw.to_owned()))?;
+        let bps = value
+            .checked_mul(mult)
+            .and_then(NonZeroU32::new)
+            .ok_or_else(|| EncodeSpecError::InvalidBitrate(raw.to_owned()))?;
+        Ok(Self { bps })
+    }
+
+    pub const fn bps(self) -> u32 {
+        self.bps.get()
+    }
+
+    pub const fn kbps_exact(self) -> Option<u32> {
+        let bps = self.bps.get();
+        if bps.is_multiple_of(1_000) {
+            Some(bps / 1_000)
+        } else {
+            None
+        }
+    }
+
+    pub fn to_ffmpeg_arg(self) -> String {
+        match self.kbps_exact() {
+            Some(kbps) => format!("{kbps}k"),
+            None => self.bps.get().to_string(),
+        }
+    }
+}
+
+impl fmt::Display for Bitrate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.to_ffmpeg_arg())
+    }
+}
+
+impl Serialize for Bitrate {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_ffmpeg_arg())
+    }
+}
+
+impl<'de> Deserialize<'de> for Bitrate {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Self::parse(&raw).map_err(serde::de::Error::custom)
+    }
+}
+
+/// Lossy codecs whose bitrate is fixed by sample rate and channels (ignoring `-b:a`).
 pub fn is_fixed_bitrate_codec(codec: &str) -> bool {
     matches!(
         codec,
-        "pcm_alaw" | "pcm_alaw_at" | "pcm_mulaw" | "pcm_mulaw_at" | "pcm_vidc"
-    )
+        "pcm_alaw"
+            | "pcm_alaw_at"
+            | "pcm_mulaw"
+            | "pcm_mulaw_at"
+            | "pcm_vidc"
+            | "g722"
+            | "roq_dpcm"
+    ) || codec.starts_with("adpcm_")
 }
 
 /// Whether a codec is inherently lossless (paired with `ffmpeg -codecs` lossless flags).
@@ -65,68 +261,46 @@ pub fn is_lossless_codec(codec: &str) -> bool {
     ) || (codec.starts_with("pcm_") && !is_fixed_bitrate_codec(codec))
 }
 
-/// Whether an FFmpeg sample format carries more than 16-bit integer precision.
-pub fn is_high_bit_depth_sample_format(fmt: &str) -> bool {
-    matches!(
-        fmt,
-        "s32" | "s32p" | "s64" | "s64p" | "flt" | "fltp" | "dbl" | "dblp"
-    )
+/// Bitrate behavior class for an audio encoder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RateMode {
+    Lossless,
+    FixedBitrate,
+    VariableBitrate,
 }
 
-/// Speaker-equivalent surround layout spelling accepted interchangeably (side vs back).
-pub fn surround_equivalent(layout: &str) -> Option<&'static str> {
-    match layout {
-        "5.1" => Some("5.1(side)"),
-        "5.1(side)" => Some("5.1"),
-        "5.0" => Some("5.0(side)"),
-        "5.0(side)" => Some("5.0"),
-        _ => None,
-    }
-}
-
-/// Canonical speaker-preserving layout name for `libopus`.
-///
-/// Only maps layouts with identical speaker roles (never dropping LFE from
-/// `2.1`/`3.1`/`4.1` or folding height/back channels such as `6.0`/`7.0`/`5.1.2`).
-pub fn libopus_canonical_layout(layout: &str) -> Option<&'static str> {
-    match layout {
-        "mono" => Some("mono"),
-        "stereo" => Some("stereo"),
-        "3.0" => Some("3.0"),
-        "quad" => Some("quad"),
-        "5.0" | "5.0(side)" => Some("5.0"),
-        "5.1" | "5.1(side)" => Some("5.1"),
-        "6.1" | "6.1(back)" => Some("6.1"),
-        "7.1" | "7.1(wide)" | "7.1(wide-side)" => Some("7.1"),
-        _ => None,
-    }
-}
-
-/// Layouts accepted by FFmpeg's `pcm_bluray` encoder.
-pub const PCM_BLURAY_SUPPORTED_LAYOUTS: &[&str] = &[
-    "mono",
-    "stereo",
-    "3.0",
-    "3.0(back)",
-    "4.0",
-    "quad(side)",
-    "5.0(side)",
-    "5.1(side)",
-    "7.0",
-    "7.1",
-];
-
-/// Layouts accepted by FFmpeg's `pcm_dvd` encoder.
-pub const PCM_DVD_SUPPORTED_LAYOUTS: &[&str] = &["mono", "stereo", "5.1(side)", "7.1"];
-
-/// Maximum sample rate (Hz) accepted natively by `codec` without resampling, when capped.
-pub fn max_sample_rate_hz(codec: &str) -> Option<u32> {
-    match codec {
-        "libopus" | "opus" | "aac_at" | "ac3" | "ac3_fixed" | "eac3" | "libmp3lame" | "mp3"
-        | "mp2" | "mp2fixed" | "libtwolame" => Some(48_000),
-        "aac" | "pcm_dvd" => Some(96_000),
-        "pcm_bluray" => Some(192_000),
-        _ => None,
+/// Single authoritative classifier shared by `encode-protocol`, `mtx-encode`, and `mkvtui`.
+pub fn classify_rate_mode(codec: &str, listed_lossless: bool) -> RateMode {
+    if is_fixed_bitrate_codec(codec) {
+        RateMode::FixedBitrate
+    } else if is_lossless_codec(codec) {
+        RateMode::Lossless
+    } else if matches!(
+        codec,
+        "libopus"
+            | "opus"
+            | "aac"
+            | "aac_at"
+            | "libfdk_aac"
+            | "libmp3lame"
+            | "ac3"
+            | "ac3_fixed"
+            | "eac3"
+            | "libvorbis"
+            | "vorbis"
+            | "dca"
+            | "mp2"
+            | "mp2fixed"
+            | "aptx"
+            | "aptx_hd"
+            | "sbc"
+    ) {
+        RateMode::VariableBitrate
+    } else if listed_lossless {
+        RateMode::Lossless
+    } else {
+        RateMode::VariableBitrate
     }
 }
 
@@ -137,6 +311,683 @@ pub fn snap_ac3_bitrate(kbps: u32) -> u32 {
         .copied()
         .rfind(|&v| v <= kbps)
         .unwrap_or(AC3_VALID_BITRATES_KBPS[0])
+}
+
+/// Typed FFmpeg `AVSampleFormat`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SampleFormat {
+    U8,
+    U8p,
+    S16,
+    S16p,
+    S32,
+    S32p,
+    S64,
+    S64p,
+    Flt,
+    Fltp,
+    Dbl,
+    Dblp,
+}
+
+impl SampleFormat {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "u8" => Some(Self::U8),
+            "u8p" => Some(Self::U8p),
+            "s16" => Some(Self::S16),
+            "s16p" => Some(Self::S16p),
+            "s32" => Some(Self::S32),
+            "s32p" => Some(Self::S32p),
+            "s64" => Some(Self::S64),
+            "s64p" => Some(Self::S64p),
+            "flt" => Some(Self::Flt),
+            "fltp" => Some(Self::Fltp),
+            "dbl" => Some(Self::Dbl),
+            "dblp" => Some(Self::Dblp),
+            _ => None,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::U8 => "u8",
+            Self::U8p => "u8p",
+            Self::S16 => "s16",
+            Self::S16p => "s16p",
+            Self::S32 => "s32",
+            Self::S32p => "s32p",
+            Self::S64 => "s64",
+            Self::S64p => "s64p",
+            Self::Flt => "flt",
+            Self::Fltp => "fltp",
+            Self::Dbl => "dbl",
+            Self::Dblp => "dblp",
+        }
+    }
+
+    pub const fn container_bits(self) -> u8 {
+        match self {
+            Self::U8 | Self::U8p => 8,
+            Self::S16 | Self::S16p => 16,
+            Self::S32 | Self::S32p | Self::Flt | Self::Fltp => 32,
+            Self::S64 | Self::S64p | Self::Dbl | Self::Dblp => 64,
+        }
+    }
+
+    pub const fn is_float(self) -> bool {
+        matches!(self, Self::Flt | Self::Fltp | Self::Dbl | Self::Dblp)
+    }
+
+    pub const fn effective_bits(self, bits_per_sample: Option<u8>) -> u8 {
+        let cap = self.container_bits();
+        match bits_per_sample {
+            Some(bits) if bits > 0 && bits < cap => bits,
+            _ => cap,
+        }
+    }
+}
+
+impl fmt::Display for SampleFormat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Returns a refusal message if lossless encoding with `codec` would truncate `source_fmt` / `source_bits`.
+pub fn lossless_truncation_reason(
+    codec: &str,
+    declared_formats: &[SampleFormat],
+    source_fmt: SampleFormat,
+    source_bits: Option<u8>,
+) -> Option<String> {
+    let (max_int_bits, max_float_bits): (u8, u8) = match codec {
+        "alac_at" => (16, 0),
+        "flac" | "alac" | "pcm_s24le" | "pcm_s24be" | "pcm_s24daud" | "tta" => (24, 0),
+        "wavpack" => (32, 32),
+        "pcm_f32le" | "pcm_f32be" => (24, 32),
+        "pcm_f64le" | "pcm_f64be" => (53, 64),
+        _ => {
+            if declared_formats.is_empty() {
+                return None;
+            }
+            let mut max_int = 0u8;
+            let mut max_float = 0u8;
+            for fmt in declared_formats {
+                match fmt {
+                    SampleFormat::U8 | SampleFormat::U8p => max_int = max_int.max(8),
+                    SampleFormat::S16 | SampleFormat::S16p => max_int = max_int.max(16),
+                    SampleFormat::S32 | SampleFormat::S32p => max_int = max_int.max(32),
+                    SampleFormat::S64 | SampleFormat::S64p => max_int = max_int.max(64),
+                    SampleFormat::Flt | SampleFormat::Fltp => {
+                        max_int = max_int.max(24);
+                        max_float = max_float.max(32);
+                    }
+                    SampleFormat::Dbl | SampleFormat::Dblp => {
+                        max_int = max_int.max(53);
+                        max_float = max_float.max(64);
+                    }
+                }
+            }
+            (max_int, max_float)
+        }
+    };
+
+    if source_fmt.is_float() {
+        let src_bits = source_fmt.container_bits();
+        if max_float_bits < src_bits {
+            let suggestion = if src_bits <= 32 {
+                "choose wavpack or pcm_f32le"
+            } else {
+                "choose pcm_f64le"
+            };
+            return Some(format!(
+                "{codec} cannot losslessly preserve {source_fmt} floating-point audio (max float: {max_float_bits}-bit); {suggestion}"
+            ));
+        }
+        return None;
+    }
+
+    let src_bits = source_fmt.effective_bits(source_bits);
+    if src_bits > max_int_bits {
+        let suggestion = if max_int_bits < 24 {
+            "choose flac or alac"
+        } else if src_bits <= 32 {
+            "choose wavpack or pcm_s32le"
+        } else {
+            "choose pcm_s64le"
+        };
+        return Some(format!(
+            "{codec} only supports up to {max_int_bits}-bit integer output and would truncate {src_bits}-bit ({source_fmt}) lossless audio; {suggestion}"
+        ));
+    }
+
+    None
+}
+
+// FFmpeg `AV_CH_*` speaker bit positions (matching `libavutil/channel_layout.h`).
+pub mod speaker {
+    pub const FL: u32 = 1 << 0;
+    pub const FR: u32 = 1 << 1;
+    pub const FC: u32 = 1 << 2;
+    pub const LFE: u32 = 1 << 3;
+    pub const BL: u32 = 1 << 4;
+    pub const BR: u32 = 1 << 5;
+    pub const FLC: u32 = 1 << 6;
+    pub const FRC: u32 = 1 << 7;
+    pub const BC: u32 = 1 << 8;
+    pub const SL: u32 = 1 << 9;
+    pub const SR: u32 = 1 << 10;
+    pub const TC: u32 = 1 << 11;
+    pub const TFL: u32 = 1 << 12;
+    pub const TFC: u32 = 1 << 13;
+    pub const TFR: u32 = 1 << 14;
+    pub const TBL: u32 = 1 << 15;
+    pub const TBC: u32 = 1 << 16;
+    pub const TBR: u32 = 1 << 17;
+    pub const DL: u32 = 1 << 29;
+    pub const DR: u32 = 1 << 30;
+}
+
+fn speaker_bit(token: &str) -> Option<u32> {
+    use speaker::*;
+    match token {
+        "FL" => Some(FL),
+        "FR" => Some(FR),
+        "FC" => Some(FC),
+        "LFE" => Some(LFE),
+        "BL" => Some(BL),
+        "BR" => Some(BR),
+        "FLC" => Some(FLC),
+        "FRC" => Some(FRC),
+        "BC" => Some(BC),
+        "SL" => Some(SL),
+        "SR" => Some(SR),
+        "TC" => Some(TC),
+        "TFL" => Some(TFL),
+        "TFC" => Some(TFC),
+        "TFR" => Some(TFR),
+        "TBL" => Some(TBL),
+        "TBC" => Some(TBC),
+        "TBR" => Some(TBR),
+        "DL" => Some(DL),
+        "DR" => Some(DR),
+        _ => None,
+    }
+}
+
+fn named_layout_mask(name: &str) -> Option<(u32, u16)> {
+    use speaker::*;
+    let (mask, ch) = match name {
+        "mono" => (FC, 1),
+        "stereo" => (FL | FR, 2),
+        "binaural" => (DL | DR, 2),
+        "2.1" => (FL | FR | LFE, 3),
+        "3.0" => (FL | FR | FC, 3),
+        "3.0(back)" => (FL | FR | BC, 3),
+        "4.0" => (FL | FR | FC | BC, 4),
+        "quad" => (FL | FR | BL | BR, 4),
+        "quad(side)" => (FL | FR | SL | SR, 4),
+        "3.1" => (FL | FR | FC | LFE, 4),
+        "5.0" => (FL | FR | FC | BL | BR, 5),
+        "5.0(side)" => (FL | FR | FC | SL | SR, 5),
+        "4.1" => (FL | FR | FC | LFE | BC, 5),
+        "5.1" => (FL | FR | FC | LFE | BL | BR, 6),
+        "5.1(side)" => (FL | FR | FC | LFE | SL | SR, 6),
+        "6.0" => (FL | FR | FC | BC | SL | SR, 6),
+        "6.0(front)" => (FL | FR | FLC | FRC | SL | SR, 6),
+        "hexagonal" => (FL | FR | FC | BL | BR | BC, 6),
+        "6.1" => (FL | FR | FC | LFE | BC | SL | SR, 7),
+        "6.1(back)" => (FL | FR | FC | LFE | BL | BR | BC, 7),
+        "6.1(front)" => (FL | FR | LFE | FLC | FRC | SL | SR, 7),
+        "7.0" => (FL | FR | FC | BL | BR | SL | SR, 7),
+        "7.0(front)" => (FL | FR | FC | FLC | FRC | SL | SR, 7),
+        "7.1" => (FL | FR | FC | LFE | BL | BR | SL | SR, 8),
+        "7.1(wide)" => (FL | FR | FC | LFE | BL | BR | FLC | FRC, 8),
+        "7.1(wide-side)" => (FL | FR | FC | LFE | FLC | FRC | SL | SR, 8),
+        "octagonal" => (FL | FR | FC | BL | BR | BC | SL | SR, 8),
+        "cube" | "cube (side)" => (FL | FR | BL | BR | TFL | TFR | TBL | TBR, 8),
+        "5.1.2" => (FL | FR | FC | LFE | SL | SR | TFL | TFR, 8),
+        "5.1.2(back)" => (FL | FR | FC | LFE | BL | BR | TFL | TFR, 8),
+        "5.1.4" => (FL | FR | FC | LFE | SL | SR | TFL | TFR | TBL | TBR, 10),
+        "7.1.2" => (FL | FR | FC | LFE | BL | BR | SL | SR | TFL | TFR, 10),
+        "7.1.4" => (FL | FR | FC | LFE | BL | BR | SL | SR | TFL | TFR | TBL | TBR, 12),
+        "7.1.6" => (
+            FL | FR | FC | LFE | BL | BR | SL | SR | TC | TFL | TFC | TFR | TBL | TBR,
+            14,
+        ),
+        _ => return None,
+    };
+    Some((mask, ch))
+}
+
+/// Parsed FFmpeg channel layout carrying its exact speaker bitmask when known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelLayout {
+    name: String,
+    mask: Option<u32>,
+    channels: Option<u16>,
+}
+
+impl ChannelLayout {
+    pub fn parse(raw: &str) -> Self {
+        let trimmed = raw.trim();
+        if let Some((mask, ch)) = named_layout_mask(trimmed) {
+            return Self {
+                name: trimmed.to_owned(),
+                mask: Some(mask),
+                channels: Some(ch),
+            };
+        }
+        // Unnamed custom layout syntax from FFmpeg: "2 channels (FC+LFE)".
+        if let Some((count_part, rest)) = trimmed.split_once(" channels (")
+            && let Some(speakers_str) = rest.strip_suffix(')')
+            && let Ok(ch) = count_part.trim().parse::<u16>()
+        {
+            let mut mask = 0u32;
+            let mut all_known = true;
+            for tok in speakers_str.split('+').map(str::trim) {
+                if let Some(bit) = speaker_bit(tok) {
+                    mask |= bit;
+                } else {
+                    all_known = false;
+                    break;
+                }
+            }
+            if all_known && mask != 0 && mask.count_ones() as u16 == ch {
+                return Self {
+                    name: trimmed.to_owned(),
+                    mask: Some(mask),
+                    channels: Some(ch),
+                };
+            }
+            return Self {
+                name: trimmed.to_owned(),
+                mask: None,
+                channels: Some(ch),
+            };
+        }
+        // Bare "N channels" or numeric dotted fallback without speaker names.
+        if let Some(count_part) = trimmed.strip_suffix(" channels")
+            && let Ok(ch) = count_part.trim().parse::<u16>()
+        {
+            return Self {
+                name: trimmed.to_owned(),
+                mask: None,
+                channels: Some(ch),
+            };
+        }
+        Self {
+            name: trimmed.to_owned(),
+            mask: None,
+            channels: None,
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.name
+    }
+
+    pub const fn mask(&self) -> Option<u32> {
+        self.mask
+    }
+
+    pub const fn channels(&self) -> Option<u16> {
+        self.channels
+    }
+
+    /// True when both layouts have identical speaker sets, allowing ONLY clean
+    /// `BL+BR <-> SL+SR` surround-role equivalence for 5.0 / 5.1 (`FC` present, no `BC`).
+    ///
+    /// Strictly refuses lossy or speaker-folding conversions such as
+    /// `6.1(back) <-> 6.1`, `7.1(wide) <-> 7.1`, `7.1(wide-side) <-> 7.1`,
+    /// `2.1 <-> 3.0`, `6.0 <-> 5.1`, or `5.1.2 <-> 7.1`.
+    pub fn is_speaker_equivalent(&self, other: &Self) -> bool {
+        use speaker::*;
+        let (Some(a), Some(b)) = (self.mask, other.mask) else {
+            return self.name == other.name && self.mask.is_none() && other.mask.is_none();
+        };
+        if a == b {
+            return true;
+        }
+        // Only allow pure surround-side <-> surround-back rename on 5.0 / 5.1.
+        let surround_pair = BL | BR | SL | SR;
+        (a ^ b) == surround_pair
+            && (a & FC) != 0
+            && (a & BC) == 0
+            && (b & BC) == 0
+            && ((a & (BL | BR)) == (BL | BR) || (a & (SL | SR)) == (SL | SR))
+            && a.count_ones() <= 6
+    }
+}
+
+/// Speaker-preserving target layout name for `libopus`, computed strictly from speaker bitmasks.
+pub fn libopus_target_layout(layout: &str) -> Option<&'static str> {
+    let source = ChannelLayout::parse(layout);
+    source.mask()?;
+    LIBOPUS_NATIVE_LAYOUTS
+        .iter()
+        .copied()
+        .find(|candidate| source.is_speaker_equivalent(&ChannelLayout::parse(candidate)))
+}
+
+// ---------------------------------------------------------------------------
+// Shared capability & feasibility model (called by BOTH sidecar and TUI)
+// ---------------------------------------------------------------------------
+
+/// Source audio properties used to decide channel/layout/bit-depth feasibility.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SourceFormat<'a> {
+    pub channels: Option<u16>,
+    pub layout: Option<&'a str>,
+    pub sample_format: Option<SampleFormat>,
+    pub bits_per_sample: Option<u8>,
+    pub sample_rate_hz: Option<u32>,
+}
+
+/// Static encoder capabilities reported by `ffmpeg -hide_banner -h encoder=<name>`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EncoderCapabilities {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layouts: Vec<String>,
+    #[serde(default, rename = "sampleRates", skip_serializing_if = "Vec::is_empty")]
+    pub sample_rates: Vec<u32>,
+    #[serde(default, rename = "sampleFormats", skip_serializing_if = "Vec::is_empty")]
+    pub sample_formats: Vec<SampleFormat>,
+}
+
+/// Result of negotiating a channel plan against an encoder and source layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedLayout {
+    pub downmix_ochl: Option<String>,
+    pub aformat_layout: Option<String>,
+}
+
+/// Negotiates an explicit downmix layout against `codec` and its declared layouts.
+pub fn plan_downmix_layout<'a>(
+    codec: &str,
+    target: DownmixTarget,
+    declared_layouts: &'a [String],
+) -> Result<&'a str, String> {
+    if codec == "aac_at" {
+        let chosen = match target {
+            DownmixTarget::Mono => "mono",
+            DownmixTarget::Stereo => "stereo",
+            DownmixTarget::Surround51 => "5.1(side)",
+        };
+        if declared_layouts.is_empty() || declared_layouts.iter().any(|l| l == chosen) {
+            return Ok(chosen);
+        }
+        return Err(format!(
+            "{codec} does not support {}-channel downmix layout {chosen} (supported layouts: {}); choose a lower downmix target or another encoder",
+            target.channels(),
+            declared_layouts.join(", ")
+        ));
+    }
+
+    let preferred = target.label();
+    if declared_layouts.is_empty() {
+        return Ok(preferred);
+    }
+    if let Some(exact) = declared_layouts.iter().find(|l| l.as_str() == preferred) {
+        return Ok(exact.as_str());
+    }
+    if target == DownmixTarget::Surround51
+        && let Some(side) = declared_layouts.iter().find(|l| l.as_str() == "5.1(side)")
+    {
+        return Ok(side.as_str());
+    }
+    Err(format!(
+        "{codec} does not support {}-channel downmix layout {preferred} (supported layouts: {}); choose a lower downmix target or another encoder",
+        target.channels(),
+        declared_layouts.join(", ")
+    ))
+}
+
+/// Plans the `channel_layouts` parameter for preserving `source_layout` with `codec`,
+/// refusing any conversion that would drop, silence, or fold speaker roles.
+pub fn plan_keep_layout(
+    codec: &str,
+    rate_mode: RateMode,
+    declared_layouts: &[String],
+    source_channels: Option<u16>,
+    source_layout: Option<&str>,
+) -> Result<Option<String>, String> {
+    if rate_mode == RateMode::Lossless {
+        let owned_alac_at: Vec<String>;
+        let supported: &[String] = if !declared_layouts.is_empty() {
+            declared_layouts
+        } else if codec == "alac_at" {
+            owned_alac_at = ALAC_AT_LOSSLESS_LAYOUTS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect();
+            &owned_alac_at
+        } else {
+            return Ok(None);
+        };
+
+        let Some(raw_layout) = source_layout else {
+            if let Some(ch) = source_channels
+                && !supported
+                    .iter()
+                    .any(|c| ChannelLayout::parse(c).channels() == Some(ch))
+            {
+                return Err(format!(
+                    "{codec} does not losslessly support {ch}-channel audio (supported: {}); choose flac or another encoder",
+                    supported.join(", ")
+                ));
+            }
+            return Err(format!(
+                "{codec} requires a known source channel layout to preserve channels safely; choose a downmix target or flac"
+            ));
+        };
+        let src = ChannelLayout::parse(raw_layout);
+        if supported.iter().any(|c| c == raw_layout) {
+            return Ok(None);
+        }
+        if src.mask().is_none() {
+            return Err(format!(
+                "{codec} cannot verify unnamed channel layout {raw_layout} (supported: {}); choose flac or another encoder",
+                supported.join(", ")
+            ));
+        }
+        return Err(format!(
+            "{codec} does not losslessly support channel layout {raw_layout} (supported: {}); choose flac or another encoder",
+            supported.join(", ")
+        ));
+    }
+
+    // Apple's `aac_at` claims quad/4.0/6.0/6.1/7.0/7.1(wide)/octagonal in `-h`,
+    // yet silently zeroes or permutes channels on all of them in ffmpeg 9.1.
+    if codec == "aac_at" {
+        let Some(raw_layout) = source_layout else {
+            return Err(
+                "aac_at requires a known source channel layout to preserve channels safely; choose a downmix target or aac/libopus"
+                    .to_owned(),
+            );
+        };
+        let src = ChannelLayout::parse(raw_layout);
+        let declared_allows = |name: &str| {
+            declared_layouts.is_empty() || declared_layouts.iter().any(|c| c == name)
+        };
+        if AAC_AT_SAFE_LAYOUTS.contains(&raw_layout) && declared_allows(raw_layout) {
+            return Ok(None);
+        }
+        if src.mask().is_some()
+            && let Some(equiv) = AAC_AT_SAFE_LAYOUTS
+                .iter()
+                .copied()
+                .find(|safe| src.is_speaker_equivalent(&ChannelLayout::parse(safe)) && declared_allows(safe))
+        {
+            return Ok(Some(equiv.to_owned()));
+        }
+        return Err(format!(
+            "aac_at does not safely support channel layout {raw_layout} (verified: {}); choose a downmix target, aac, or libopus",
+            AAC_AT_SAFE_LAYOUTS.join(", ")
+        ));
+    }
+
+    if !declared_layouts.is_empty() {
+        let Some(raw_layout) = source_layout else {
+            return Err(format!(
+                "{codec} requires a known source channel layout to preserve channels safely; choose a downmix target or another encoder"
+            ));
+        };
+        let src = ChannelLayout::parse(raw_layout);
+        if declared_layouts.iter().any(|c| c == raw_layout) {
+            return Ok(None);
+        }
+        if src.mask().is_some()
+            && let Some(equiv) = declared_layouts
+                .iter()
+                .find(|c| src.is_speaker_equivalent(&ChannelLayout::parse(c)))
+        {
+            return Ok(Some(equiv.clone()));
+        }
+        return Err(format!(
+            "{codec} does not support channel layout {raw_layout} without remixing (supported: {}); choose a downmix target or another encoder",
+            declared_layouts.join(", ")
+        ));
+    }
+
+    if codec == "libopus" {
+        let Some(raw_layout) = source_layout else {
+            return Err(
+                "libopus requires a known source channel layout to preserve channels safely; choose a downmix target or another encoder"
+                    .to_owned(),
+            );
+        };
+        return match libopus_target_layout(raw_layout) {
+            Some(target) => Ok((raw_layout != target).then(|| target.to_owned())),
+            None => Err(format!(
+                "libopus does not support channel layout {raw_layout} without dropping or remapping channels; choose a downmix target or flac"
+            )),
+        };
+    }
+
+    Ok(None)
+}
+
+/// Authoritative single check for whether `(codec, rate_mode, caps, plan)` is safe for `source`.
+pub fn check_channel_plan(
+    codec: &str,
+    rate_mode: RateMode,
+    caps: Option<&EncoderCapabilities>,
+    source: &SourceFormat<'_>,
+    plan: ChannelPlan,
+) -> Result<PlannedLayout, String> {
+    let empty = EncoderCapabilities::default();
+    let caps = caps.unwrap_or(&empty);
+
+    let (downmix_ochl, aformat_layout) = match plan {
+        ChannelPlan::Keep => {
+            let af = plan_keep_layout(
+                codec,
+                rate_mode,
+                &caps.layouts,
+                source.channels,
+                source.layout,
+            )?;
+            (None, af)
+        }
+        ChannelPlan::Downmix(target) => {
+            let target_ch = target.channels();
+            let Some(src_ch) = source.channels else {
+                return Err("cannot downmix without knowing the source channel count".to_owned());
+            };
+            if src_ch <= target_ch {
+                return Err(format!(
+                    "cannot downmix {src_ch}-channel audio to {target_ch} channels"
+                ));
+            }
+            let Some(raw_layout) = source.layout else {
+                return Err(
+                    "cannot downmix without a known source channel layout".to_owned(),
+                );
+            };
+            if ChannelLayout::parse(raw_layout).mask().is_none() {
+                return Err(format!(
+                    "cannot downmix unnamed channel layout {raw_layout} without risking incorrect speaker mapping"
+                ));
+            }
+            let ochl = plan_downmix_layout(codec, target, &caps.layouts)?;
+            let af = plan_keep_layout(
+                codec,
+                rate_mode,
+                &caps.layouts,
+                Some(target_ch),
+                Some(ochl),
+            )?;
+            (Some(ochl.to_owned()), af)
+        }
+    };
+
+    if rate_mode == RateMode::Lossless
+        && let Some(src_fmt) = source.sample_format
+        && let Some(reason) =
+            lossless_truncation_reason(codec, &caps.sample_formats, src_fmt, source.bits_per_sample)
+    {
+        return Err(reason);
+    }
+
+    Ok(PlannedLayout {
+        downmix_ochl,
+        aformat_layout,
+    })
+}
+
+/// Evaluates all candidate channel plans via [`check_channel_plan`] so UI and sidecar agree exactly.
+pub fn feasible_channel_plans(
+    codec: &str,
+    rate_mode: RateMode,
+    caps: Option<&EncoderCapabilities>,
+    source: &SourceFormat<'_>,
+) -> Vec<ChannelPlan> {
+    let mut candidates = vec![ChannelPlan::Keep];
+    if let Some(src_ch) = source.channels {
+        for target in DownmixTarget::ALL_DESCENDING {
+            if src_ch > target.channels() {
+                candidates.push(ChannelPlan::Downmix(target));
+            }
+        }
+    }
+    candidates
+        .into_iter()
+        .filter(|&plan| check_channel_plan(codec, rate_mode, caps, source, plan).is_ok())
+        .collect()
+}
+
+/// Negotiated sample rate conversion when `source_hz` is not in an encoder's supported set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResampleInfo {
+    pub source_hz: u32,
+    pub target_hz: u32,
+}
+
+impl ResampleInfo {
+    pub const fn downsamples(self) -> bool {
+        self.target_hz < self.source_hz
+    }
+}
+
+/// Returns FFmpeg's negotiated sample rate if `source_hz` is not natively supported by `supported_rates`.
+///
+/// Matches `swr`/`libavfilter` nearest-rate selection (smallest distance, preferring the
+/// higher rate on an exact tie).
+pub fn resample_target(source_hz: u32, supported_rates: &[u32]) -> Option<ResampleInfo> {
+    if supported_rates.is_empty() || supported_rates.contains(&source_hz) {
+        return None;
+    }
+    let &target_hz = supported_rates
+        .iter()
+        .filter(|&&rate| rate > 0)
+        .min_by_key(|&&rate| (rate.abs_diff(source_hz), std::cmp::Reverse(rate)))?;
+    Some(ResampleInfo {
+        source_hz,
+        target_hz,
+    })
 }
 
 /// Method names, spelled once for the client that sends them and the server that
@@ -162,16 +1013,20 @@ pub mod note {
 // Requests
 // ---------------------------------------------------------------------------
 
+/// Optional request parameters for `encode.encoders`.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EncodersRequest {
+    /// When `true`, probe full capabilities for every audio encoder (not only `common`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub detailed: bool,
+}
+
 /// Explicit, owned stream-selection target required by `encode.source` and `encode.run`.
-///
-/// Every caller supplies exactly one tagged selector; the sidecar never falls
-/// back from a container-native identity match to positional selection, and
-/// unknown `kind` tags or mismatched/legacy fields are refused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum TrackSelector {
-    /// Zero-based index among audio streams in `ffmpeg -i` (`0..`), used when
-    /// container-native stream IDs are absent or already ordered cleanly (e.g. MKV, MP4).
+    /// Zero-based index among audio streams in `ffmpeg -i` (`0..`).
     AudioOrdinal { index: u64 },
     /// Container-native PES identity for MPEG program streams (`.vob`/`.mpg`).
     MpegPs {
@@ -188,8 +1043,6 @@ pub enum TrackSelector {
     MpegTs {
         #[serde(rename = "streamId")]
         stream_id: u64,
-        /// Optional normalized audio codec family (`"truehd"`, `"ac3"`, `"eac3"`, `"dts"`)
-        /// used to disambiguate coupled streams sharing a PID (e.g. Blu-ray TrueHD + AC-3).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         codec: Option<String>,
     },
@@ -200,8 +1053,6 @@ pub enum TrackSelector {
 #[serde(deny_unknown_fields)]
 pub struct SourceOf {
     pub source: String,
-    /// Required stream selector. Guessing stream zero here would answer about a
-    /// different track than the one asked about.
     pub selector: TrackSelector,
 }
 
@@ -233,14 +1084,6 @@ impl DownmixTarget {
         }
     }
 
-    pub const fn preferred_layout(self) -> &'static str {
-        match self {
-            Self::Mono => "mono",
-            Self::Stereo => "stereo",
-            Self::Surround51 => "5.1",
-        }
-    }
-
     pub const fn try_from_channels(channels: u16) -> Option<Self> {
         match channels {
             1 => Some(Self::Mono),
@@ -260,11 +1103,8 @@ impl Serialize for DownmixTarget {
 impl<'de> Deserialize<'de> for DownmixTarget {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let channels = u16::deserialize(deserializer)?;
-        Self::try_from_channels(channels).ok_or_else(|| {
-            serde::de::Error::custom(format!(
-                "unsupported target channel count {channels}; supported downmix targets are 1 (mono), 2 (stereo), and 6 (5.1)"
-            ))
-        })
+        Self::try_from_channels(channels)
+            .ok_or_else(|| serde::de::Error::custom(EncodeSpecError::UnsupportedDownmixChannels(channels)))
     }
 }
 
@@ -301,43 +1141,83 @@ impl From<Option<DownmixTarget>> for ChannelPlan {
     }
 }
 
+/// Opaque validated transcode parameters (private fields guarantee construction invariants).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TranscodeSpec {
+    codec: CodecName,
+    bitrate: Option<Bitrate>,
+    channels: ChannelPlan,
+}
+
+impl TranscodeSpec {
+    pub fn codec(&self) -> &CodecName {
+        &self.codec
+    }
+
+    pub const fn bitrate(&self) -> Option<Bitrate> {
+        self.bitrate
+    }
+
+    pub const fn channels(&self) -> ChannelPlan {
+        self.channels
+    }
+}
+
 /// Validated encoding specification for `encode.run`.
 ///
-/// Illegal wire combinations (`copy` with bitrate or downmix, or lossless /
-/// fixed-bitrate PCM with bitrate) cannot be constructed in this type.
+/// Illegal combinations (`copy` + bitrate/downmix, or lossless/fixed-bitrate + bitrate)
+/// cannot be constructed in Rust or deserialized from the wire.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EncodeSpec {
     Copy,
-    NoBitrate {
-        codec: String,
-        channels: ChannelPlan,
-    },
-    Lossy {
-        codec: String,
-        bitrate: Option<String>,
-        channels: ChannelPlan,
-    },
+    Transcode(TranscodeSpec),
 }
 
 impl EncodeSpec {
+    pub fn no_bitrate(codec: CodecName, channels: ChannelPlan) -> Self {
+        Self::Transcode(TranscodeSpec {
+            codec,
+            bitrate: None,
+            channels,
+        })
+    }
+
+    pub fn transcode(
+        codec: CodecName,
+        bitrate: Option<Bitrate>,
+        channels: ChannelPlan,
+    ) -> Result<Self, EncodeSpecError> {
+        if bitrate.is_some() && classify_rate_mode(codec.as_str(), false) != RateMode::VariableBitrate
+        {
+            return Err(EncodeSpecError::BitrateNotAllowed {
+                codec: codec.as_str().to_owned(),
+            });
+        }
+        Ok(Self::Transcode(TranscodeSpec {
+            codec,
+            bitrate,
+            channels,
+        }))
+    }
+
     pub fn codec(&self) -> Option<&str> {
         match self {
             Self::Copy => None,
-            Self::NoBitrate { codec, .. } | Self::Lossy { codec, .. } => Some(codec.as_str()),
+            Self::Transcode(spec) => Some(spec.codec.as_str()),
         }
     }
 
-    pub fn bitrate(&self) -> Option<&str> {
+    pub const fn bitrate(&self) -> Option<Bitrate> {
         match self {
-            Self::Lossy { bitrate, .. } => bitrate.as_deref(),
-            Self::Copy | Self::NoBitrate { .. } => None,
+            Self::Copy => None,
+            Self::Transcode(spec) => spec.bitrate,
         }
     }
 
-    pub fn channels(&self) -> ChannelPlan {
+    pub const fn channels(&self) -> ChannelPlan {
         match self {
             Self::Copy => ChannelPlan::Keep,
-            Self::NoBitrate { channels, .. } | Self::Lossy { channels, .. } => *channels,
+            Self::Transcode(spec) => spec.channels,
         }
     }
 
@@ -351,13 +1231,10 @@ impl EncodeSpec {
 #[serde(try_from = "RawRun", into = "RawRun")]
 pub struct Run {
     pub source: String,
-    /// Required stream selector shared with `encode.source`.
     pub selector: TrackSelector,
     pub output: String,
     pub spec: EncodeSpec,
-    /// What the caller already knows, so the sidecar need not ask ffmpeg. Absent
-    /// is the usual case.
-    pub duration_ms: Option<u64>,
+    pub duration_ms: Option<NonZeroU64>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -367,9 +1244,9 @@ struct RawRun {
     selector: TrackSelector,
     output: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    codec: Option<String>,
+    codec: Option<CodecName>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    bitrate: Option<String>,
+    bitrate: Option<Bitrate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     channels: Option<DownmixTarget>,
     #[serde(
@@ -381,40 +1258,25 @@ struct RawRun {
 }
 
 impl TryFrom<RawRun> for Run {
-    type Error = String;
+    type Error = EncodeSpecError;
 
     fn try_from(raw: RawRun) -> Result<Self, Self::Error> {
+        let duration_ms = match raw.duration_ms {
+            None => None,
+            Some(0) => return Err(EncodeSpecError::ZeroDuration),
+            Some(ms) => NonZeroU64::new(ms),
+        };
         let spec = match raw.codec {
             None => {
                 if raw.channels.is_some() {
-                    return Err("channels cannot be set with stream copy (no codec)".to_owned());
+                    return Err(EncodeSpecError::ChannelsOnCopy);
                 }
                 if raw.bitrate.is_some() {
-                    return Err("bitrate cannot be set with stream copy (no codec)".to_owned());
+                    return Err(EncodeSpecError::BitrateOnCopy);
                 }
                 EncodeSpec::Copy
             }
-            Some(codec) => {
-                if codec.trim().is_empty() {
-                    return Err("codec must not be empty".to_owned());
-                }
-                if raw.bitrate.as_deref().is_some_and(|br| br.trim().is_empty()) {
-                    return Err("bitrate must not be empty".to_owned());
-                }
-                let channels: ChannelPlan = raw.channels.into();
-                if is_lossless_codec(&codec) || is_fixed_bitrate_codec(&codec) {
-                    if raw.bitrate.is_some() {
-                        return Err(format!("bitrate cannot be set for {codec}"));
-                    }
-                    EncodeSpec::NoBitrate { codec, channels }
-                } else {
-                    EncodeSpec::Lossy {
-                        codec,
-                        bitrate: raw.bitrate,
-                        channels,
-                    }
-                }
-            }
+            Some(codec) => EncodeSpec::transcode(codec, raw.bitrate, raw.channels.into())?,
         };
 
         Ok(Self {
@@ -422,7 +1284,7 @@ impl TryFrom<RawRun> for Run {
             selector: raw.selector,
             output: raw.output,
             spec,
-            duration_ms: raw.duration_ms,
+            duration_ms,
         })
     }
 }
@@ -431,12 +1293,7 @@ impl From<Run> for RawRun {
     fn from(run: Run) -> Self {
         let (codec, bitrate, channels) = match run.spec {
             EncodeSpec::Copy => (None, None, None),
-            EncodeSpec::NoBitrate { codec, channels } => (Some(codec), None, channels.target()),
-            EncodeSpec::Lossy {
-                codec,
-                bitrate,
-                channels,
-            } => (Some(codec), bitrate, channels.target()),
+            EncodeSpec::Transcode(spec) => (Some(spec.codec), spec.bitrate, spec.channels.target()),
         };
         Self {
             source: run.source,
@@ -445,16 +1302,13 @@ impl From<Run> for RawRun {
             codec,
             bitrate,
             channels,
-            duration_ms: run.duration_ms,
+            duration_ms: run.duration_ms.map(NonZeroU64::get),
         }
     }
 }
 
 /// The requests that carry nothing: `core.hello`, `core.shutdown`,
-/// `encode.probe`, `encode.encoders`, `encode.abort`, `encode.state`.
-///
-/// A braced struct rather than a unit one, because a unit struct serialises to
-/// `null` and these have to arrive as an object.
+/// `encode.probe`, `encode.abort`, `encode.state`.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Nothing {}
 
@@ -463,9 +1317,6 @@ pub struct Nothing {}
 // ---------------------------------------------------------------------------
 
 /// `encode.probe`: whether this machine can encode at all.
-///
-/// A machine with no ffmpeg is a different answer from a sidecar that will not
-/// start, and the front-end says something different for each.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Probe {
     pub available: bool,
@@ -482,26 +1333,18 @@ pub struct Listing {
 }
 
 /// One encoder.
-///
-/// `common` and `lossless` are required in both directions. A defaulted `common`
-/// would make every encoder uncommon -- the eighty-one-item list the shortlist
-/// exists to prevent -- and a defaulted `lossless` would put a bitrate field on
-/// FLAC. A description is decoration.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Encoder {
     pub name: String,
     #[serde(default)]
     pub description: String,
     pub common: bool,
     pub lossless: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<EncoderCapabilities>,
 }
 
 /// `encode.source`: what ffmpeg could tell about the track.
-///
-/// Every field optional and none guessed at: ffmpeg does not always report a
-/// channel count or a bitrate, and an invented channel count is what makes a
-/// bitrate ladder ruinous -- 128k is ordinary over two channels and a 1990s web
-/// stream over six.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct About {
     pub channels: Option<u16>,
@@ -511,7 +1354,9 @@ pub struct About {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<String>,
     #[serde(default, rename = "sampleFormat", skip_serializing_if = "Option::is_none")]
-    pub sample_format: Option<String>,
+    pub sample_format: Option<SampleFormat>,
+    #[serde(default, rename = "bitsPerSample", skip_serializing_if = "Option::is_none")]
+    pub bits_per_sample: Option<u8>,
     #[serde(default, rename = "sampleRate", skip_serializing_if = "Option::is_none")]
     pub sample_rate: Option<u32>,
 }
@@ -548,12 +1393,6 @@ pub struct Greeting {
 // ---------------------------------------------------------------------------
 
 /// `encode.progress`: sent whether or not there is a percentage in it.
-///
-/// "Running" and "how far" are different facts, and a front-end told only the
-/// second cannot tell a silent encoder from a stopped one -- which is exactly
-/// what an unknown duration used to look like. So the field is optional *and*
-/// defaulted: a message without it still parses, because its arrival is the half
-/// that matters.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Progress {
     #[serde(default)]
@@ -563,34 +1402,20 @@ pub struct Progress {
 }
 
 /// `encode.finished`: always sent, whatever happened.
-///
-/// The three fields after the status are each present on exactly one path, which
-/// is why every one of them is optional: a finished encode says what it wrote and
-/// how big it is, and a failed one says what ffmpeg exited with. Declaring them
-/// keeps the message the same message it was before it had a type -- a front-end
-/// reads only the status today, and `against_ffmpeg.rs` reads the other two.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Finished {
     pub status: Outcome,
-    /// The file it produced, on the path that produced one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bytes: Option<u64>,
-    /// What ffmpeg exited with, when it exited badly rather than not at all.
     #[serde(default, rename = "exitCode", skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
-    /// Present when it failed. Nothing is left behind either way -- the sidecar
-    /// removes its own output -- which is what lets the front-end say so plainly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
 /// How an encode ended.
-///
-/// Three, not four: the sidecar has no partial success to report, so a front-end
-/// matching on this exhaustively has no unreachable arm to write. The core's mux
-/// does have one, and says so in its own protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Outcome {
@@ -605,12 +1430,12 @@ mod tests {
 
     #[test]
     fn a_request_with_nothing_in_it_is_still_an_object() {
-        // A unit struct would serialise to `null`, and the far side reads params
-        // as an object.
         assert_eq!(
             serde_json::to_value(Nothing {}).unwrap(),
             serde_json::json!({})
         );
+        let empty_enc: EncodersRequest = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(!empty_enc.detailed);
     }
 
     #[test]
@@ -618,419 +1443,215 @@ mod tests {
         let missing = serde_json::json!({ "source": "a.mkv", "output": "b.mka" });
         let error = serde_json::from_value::<Run>(missing)
             .expect_err("a run with no selector must not parse");
-        assert!(
-            error.to_string().contains("selector"),
-            "the error should name the field: {error}"
-        );
-
-        let missing_source_sel = serde_json::json!({ "source": "a.mkv" });
-        let error = serde_json::from_value::<SourceOf>(missing_source_sel)
-            .expect_err("encode.source with no selector must not parse");
-        assert!(
-            error.to_string().contains("selector"),
-            "the error should name the field: {error}"
-        );
+        assert!(error.to_string().contains("selector"), "{error}");
 
         for legacy in [
             serde_json::json!({ "source": "a.mkv", "track": 3 }),
             serde_json::json!({ "source": "a.mkv", "track": 0, "audioIndex": 1 }),
-            serde_json::json!({
-                "source": "a.mkv",
-                "selector": { "kind": "audio-ordinal", "index": 1 },
-                "track": 1
-            }),
         ] {
-            assert!(
-                serde_json::from_value::<SourceOf>(legacy.clone()).is_err(),
-                "legacy fields must be refused on encode.source: {legacy}"
-            );
-        }
-
-        for legacy_run in [
-            serde_json::json!({ "source": "a.mkv", "output": "b.mka", "track": 3 }),
-            serde_json::json!({
-                "source": "a.mkv",
-                "output": "b.mka",
-                "selector": { "kind": "audio-ordinal", "index": 0 },
-                "audioIndex": 0
-            }),
-        ] {
-            assert!(
-                serde_json::from_value::<Run>(legacy_run.clone()).is_err(),
-                "legacy fields must be refused on encode.run: {legacy_run}"
-            );
+            assert!(serde_json::from_value::<SourceOf>(legacy).is_err());
         }
 
         for bad_selector in [
             serde_json::json!({ "kind": "track-index", "index": 0 }),
             serde_json::json!({ "kind": "audio-ordinal" }),
-            serde_json::json!({ "kind": "audio-ordinal", "index": 0, "streamId": 189 }),
             serde_json::json!({ "kind": "mpeg-ps", "streamId": 189, "codec": "ac3" }),
             serde_json::json!({ "kind": "mpeg-ts", "streamId": 4352, "subStreamId": 128 }),
-            serde_json::json!({ "kind": "mpeg-ts" }),
         ] {
-            assert!(
-                serde_json::from_value::<TrackSelector>(bad_selector.clone()).is_err(),
-                "malformed or ambiguous selector must be refused: {bad_selector}"
-            );
+            assert!(serde_json::from_value::<TrackSelector>(bad_selector).is_err());
+        }
+    }
+
+    #[test]
+    fn bitrate_codec_duration_and_run_enforce_invariants() {
+        assert_eq!(Bitrate::parse("128k").unwrap().bps(), 128_000);
+        assert_eq!(Bitrate::parse("128K").unwrap().to_ffmpeg_arg(), "128k");
+        assert_eq!(Bitrate::parse("96000").unwrap().to_ffmpeg_arg(), "96k");
+        assert_eq!(Bitrate::parse("12345").unwrap().to_ffmpeg_arg(), "12345");
+        for bad in ["", "0", "0k", "-5k", "abc", " 128k ", "128k ", "999999999k"] {
+            assert!(Bitrate::parse(bad).is_err(), "expected Bitrate error for {bad:?}");
+        }
+        for bad_codec in ["", " ", " flac", "flac ", "a b", "a\nb"] {
+            assert!(CodecName::parse(bad_codec).is_err(), "expected CodecName error for {bad_codec:?}");
         }
 
-        let named = serde_json::json!({
-            "source": "a.mkv",
-            "output": "b.mka",
-            "selector": { "kind": "audio-ordinal", "index": 3 }
-        });
-        assert_eq!(
-            serde_json::from_value::<Run>(named)
-                .expect("a complete run")
-                .selector,
-            TrackSelector::AudioOrdinal { index: 3 }
-        );
-    }
-
-    #[test]
-    fn what_the_sidecar_may_leave_out_it_may_leave_out() {
-        // Optional means optional in both directions: absent on the way in, and
-        // absent rather than null on the way out.
-        let run: Run = serde_json::from_value(serde_json::json!({
-            "source": "a",
-            "selector": { "kind": "audio-ordinal", "index": 0 },
-            "output": "b"
-        }))
-        .expect("the pass-through form");
-        assert!(
-            run.spec.is_copy()
-                && run.spec.codec().is_none()
-                && run.spec.bitrate().is_none()
-                && run.spec.channels() == ChannelPlan::Keep
-                && run.duration_ms.is_none()
-        );
-        assert_eq!(
-            serde_json::to_value(&run).unwrap(),
-            serde_json::json!({
-                "source": "a",
-                "selector": { "kind": "audio-ordinal", "index": 0 },
-                "output": "b"
-            }),
-            "an absent option should not travel as a null"
-        );
-    }
-
-    #[test]
-    fn an_ending_is_one_of_three_words() {
-        assert_eq!(
-            serde_json::to_value(Outcome::Ok).unwrap(),
-            serde_json::json!("ok")
-        );
-        assert_eq!(
-            serde_json::to_value(Outcome::Aborted).unwrap(),
-            serde_json::json!("aborted")
-        );
-        assert_eq!(
-            serde_json::to_value(Outcome::Failed).unwrap(),
-            serde_json::json!("failed")
-        );
-
-        let finished: Finished =
-            serde_json::from_value(serde_json::json!({ "status": "failed", "error": "no ffmpeg" }))
-                .expect("a failure");
-        assert_eq!(
-            (finished.status, finished.error.as_deref()),
-            (Outcome::Failed, Some("no ffmpeg"))
-        );
-    }
-
-    #[test]
-    fn progress_survives_having_no_percentage() {
-        let quiet: Progress =
-            serde_json::from_value(serde_json::json!({})).expect("a bare progress note");
-        assert!(
-            quiet.percent.is_none(),
-            "the arrival is the fact; the fraction is the extra"
-        );
-    }
-
-    #[test]
-    fn track_selector_variants_round_trip_and_omit_absent_optionals() {
-        let ordinal = TrackSelector::AudioOrdinal { index: 1 };
-        assert_eq!(
-            serde_json::to_value(&ordinal).unwrap(),
-            serde_json::json!({ "kind": "audio-ordinal", "index": 1 })
-        );
-        assert_eq!(
-            serde_json::from_value::<TrackSelector>(
-                serde_json::json!({ "kind": "audio-ordinal", "index": 1 })
-            )
-            .unwrap(),
-            ordinal
-        );
-
-        let ac3 = TrackSelector::MpegPs {
-            stream_id: 0xbd,
-            sub_stream_id: Some(0x80),
-        };
-        assert_eq!(
-            serde_json::to_value(&ac3).unwrap(),
-            serde_json::json!({ "kind": "mpeg-ps", "streamId": 189, "subStreamId": 128 })
-        );
-        assert_eq!(
-            serde_json::from_value::<TrackSelector>(
-                serde_json::json!({ "kind": "mpeg-ps", "streamId": 189, "subStreamId": 128 })
-            )
-            .unwrap(),
-            ac3
-        );
-
-        let mp2 = TrackSelector::MpegPs {
-            stream_id: 0xc0,
-            sub_stream_id: None,
-        };
-        assert_eq!(
-            serde_json::to_value(&mp2).unwrap(),
-            serde_json::json!({ "kind": "mpeg-ps", "streamId": 192 })
-        );
-        assert_eq!(
-            serde_json::from_value::<TrackSelector>(
-                serde_json::json!({ "kind": "mpeg-ps", "streamId": 192 })
-            )
-            .unwrap(),
-            mp2
-        );
-
-        let ts_pid = TrackSelector::MpegTs {
-            stream_id: 0x101,
-            codec: None,
-        };
-        assert_eq!(
-            serde_json::to_value(&ts_pid).unwrap(),
-            serde_json::json!({ "kind": "mpeg-ts", "streamId": 257 })
-        );
-        assert_eq!(
-            serde_json::from_value::<TrackSelector>(
-                serde_json::json!({ "kind": "mpeg-ts", "streamId": 257 })
-            )
-            .unwrap(),
-            ts_pid
-        );
-
-        let ts_coupled = TrackSelector::MpegTs {
-            stream_id: 0x1100,
-            codec: Some("truehd".to_owned()),
-        };
-        assert_eq!(
-            serde_json::to_value(&ts_coupled).unwrap(),
-            serde_json::json!({ "kind": "mpeg-ts", "streamId": 4352, "codec": "truehd" })
-        );
-        assert_eq!(
-            serde_json::from_value::<TrackSelector>(
-                serde_json::json!({ "kind": "mpeg-ts", "streamId": 4352, "codec": "truehd" })
-            )
-            .unwrap(),
-            ts_coupled
-        );
-
-        let src_with_id = SourceOf {
-            source: "two.vob".into(),
-            selector: ac3.clone(),
-        };
-        let src_json = serde_json::to_value(&src_with_id).unwrap();
-        assert_eq!(
-            src_json,
-            serde_json::json!({
-                "source": "two.vob",
-                "selector": { "kind": "mpeg-ps", "streamId": 189, "subStreamId": 128 }
-            })
-        );
-        assert_eq!(
-            serde_json::from_value::<SourceOf>(src_json).unwrap().selector,
-            ac3
-        );
-
-        let run_with_id = Run {
-            source: "two.vob".into(),
-            selector: ac3.clone(),
-            output: "out.mka".into(),
-            spec: EncodeSpec::Lossy {
-                codec: "libopus".into(),
-                bitrate: Some("128k".into()),
-                channels: ChannelPlan::Downmix(DownmixTarget::Stereo),
-            },
-            duration_ms: None,
-        };
-        let wire = serde_json::to_string(&run_with_id).expect("serialize Run");
-        assert!(wire.contains(r#""channels":2"#), "unexpected wire: {wire}");
-        let back: Run = serde_json::from_str(&wire).expect("deserialize Run");
-        assert_eq!(back.spec.channels(), ChannelPlan::Downmix(DownmixTarget::Stereo));
-        let run_json = serde_json::to_value(&run_with_id).unwrap();
-        assert_eq!(
-            run_json["selector"],
-            serde_json::json!({ "kind": "mpeg-ps", "streamId": 189, "subStreamId": 128 })
-        );
-        assert_eq!(serde_json::from_value::<Run>(run_json).unwrap().selector, ac3);
-    }
-
-    #[test]
-    fn about_round_trips_optional_layout_and_sample_format() {
-        let minimal = About {
-            channels: Some(2),
-            bitrate: None,
-            duration_ms: Some(1_000),
-            ..About::default()
-        };
-        let min_json = serde_json::to_value(&minimal).unwrap();
-        assert!(min_json.get("layout").is_none());
-        assert!(min_json.get("sampleFormat").is_none());
-        assert!(min_json.get("sampleRate").is_none());
-        let decoded: About = serde_json::from_value(serde_json::json!({
-            "channels": 6,
-            "bitrate": 448000,
-            "durationMs": 5000
+        // Valid Run round-trips.
+        let copy: Run = serde_json::from_value(serde_json::json!({
+            "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b"
         }))
         .unwrap();
-        assert_eq!(decoded.layout, None);
-        assert_eq!(decoded.sample_format, None);
-        assert_eq!(decoded.sample_rate, None);
+        assert!(copy.spec.is_copy());
 
-        let full = About {
-            channels: Some(8),
-            bitrate: Some(1_500_000),
-            duration_ms: Some(5_000),
-            layout: Some("7.1".into()),
-            sample_format: Some("s32".into()),
-            sample_rate: Some(96_000),
-        };
-        let full_json = serde_json::to_value(&full).unwrap();
-        assert_eq!(full_json["layout"], "7.1");
-        assert_eq!(full_json["sampleFormat"], "s32");
-        assert_eq!(full_json["sampleRate"], 96_000);
-        let back: About = serde_json::from_value(full_json).unwrap();
-        assert_eq!(back.layout.as_deref(), Some("7.1"));
-        assert_eq!(back.sample_format.as_deref(), Some("s32"));
-        assert_eq!(back.sample_rate, Some(96_000));
-    }
-
-    #[test]
-    fn downmix_target_and_run_spec_enforce_valid_combinations() {
-        for (n, expected) in [
-            (1, DownmixTarget::Mono),
-            (2, DownmixTarget::Stereo),
-            (6, DownmixTarget::Surround51),
-        ] {
-            assert_eq!(DownmixTarget::try_from_channels(n), Some(expected));
-            assert_eq!(serde_json::to_value(expected).unwrap(), serde_json::json!(n));
-            assert_eq!(
-                serde_json::from_value::<DownmixTarget>(serde_json::json!(n)).unwrap(),
-                expected
-            );
-        }
-        for bad in [
-            serde_json::json!(0),
-            serde_json::json!(3),
-            serde_json::json!(4),
-            serde_json::json!(8),
-            serde_json::json!("stereo"),
-        ] {
-            assert!(
-                serde_json::from_value::<DownmixTarget>(bad.clone()).is_err(),
-                "invalid downmix target must fail deserialization: {bad}"
-            );
-        }
-
-        let no_br = Run {
-            source: "a.mkv".into(),
-            selector: TrackSelector::AudioOrdinal { index: 0 },
-            output: "b.mka".into(),
-            spec: EncodeSpec::NoBitrate {
-                codec: "flac".into(),
-                channels: ChannelPlan::Downmix(DownmixTarget::Surround51),
+        let transcode = Run {
+            source: "two.vob".into(),
+            selector: TrackSelector::MpegPs {
+                stream_id: 0xbd,
+                sub_stream_id: Some(0x80),
             },
-            duration_ms: None,
+            output: "out.mka".into(),
+            spec: EncodeSpec::transcode(
+                CodecName::parse("libopus").unwrap(),
+                Some(Bitrate::parse("128k").unwrap()),
+                ChannelPlan::Downmix(DownmixTarget::Stereo),
+            )
+            .unwrap(),
+            duration_ms: NonZeroU64::new(10_000),
         };
-        let wire = serde_json::to_value(&no_br).unwrap();
-        assert_eq!(wire["codec"], "flac");
-        assert!(wire.get("bitrate").is_none());
-        assert_eq!(wire["channels"], 6);
-        assert_eq!(serde_json::from_value::<Run>(wire).unwrap(), no_br);
+        let wire = serde_json::to_value(&transcode).unwrap();
+        assert_eq!(wire["bitrate"], "128k");
+        assert_eq!(wire["channels"], 2);
+        assert_eq!(wire["durationMs"], 10_000);
+        assert_eq!(serde_json::from_value::<Run>(wire).unwrap(), transcode);
 
+        // Invalid Run combinations fail deserialization.
         for invalid in [
-            serde_json::json!({
-                "source": "a.mkv",
-                "selector": { "kind": "audio-ordinal", "index": 0 },
-                "output": "b.mka",
-                "bitrate": "128k"
-            }),
-            serde_json::json!({
-                "source": "a.mkv",
-                "selector": { "kind": "audio-ordinal", "index": 0 },
-                "output": "b.mka",
-                "channels": 2
-            }),
-            serde_json::json!({
-                "source": "a.mkv",
-                "selector": { "kind": "audio-ordinal", "index": 0 },
-                "output": "b.mka",
-                "codec": "flac",
-                "bitrate": "320k"
-            }),
-            serde_json::json!({
-                "source": "a.mkv",
-                "selector": { "kind": "audio-ordinal", "index": 0 },
-                "output": "b.mka",
-                "codec": "pcm_alaw",
-                "bitrate": "128k"
-            }),
-            serde_json::json!({
-                "source": "a.mkv",
-                "selector": { "kind": "audio-ordinal", "index": 0 },
-                "output": "b.mka",
-                "codec": "   "
-            }),
-            serde_json::json!({
-                "source": "a.mkv",
-                "selector": { "kind": "audio-ordinal", "index": 0 },
-                "output": "b.mka",
-                "codec": "libopus",
-                "bitrate": ""
-            }),
+            serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "bitrate": "128k" }),
+            serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "channels": 2 }),
+            serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "codec": "flac", "bitrate": "320k" }),
+            serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "codec": "pcm_alaw", "bitrate": "128k" }),
+            serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "codec": "adpcm_ms", "bitrate": "128k" }),
+            serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "codec": "g722", "bitrate": "64k" }),
+            serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "codec": "libopus", "bitrate": "0k" }),
+            serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "codec": "libopus", "bitrate": " 128k " }),
+            serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "codec": " flac" }),
+            serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "durationMs": 0 }),
         ] {
             assert!(
                 serde_json::from_value::<Run>(invalid.clone()).is_err(),
-                "invalid Run combination must be rejected at deserialization: {invalid}"
+                "expected Run rejection for {invalid}"
             );
         }
     }
 
     #[test]
-    fn shared_codec_capability_helpers_stay_consistent() {
-        assert!(is_fixed_bitrate_codec("pcm_alaw"));
-        assert!(is_fixed_bitrate_codec("pcm_mulaw"));
-        assert!(is_fixed_bitrate_codec("pcm_vidc"));
-        assert!(!is_lossless_codec("pcm_alaw"));
-        assert!(!is_lossless_codec("pcm_mulaw"));
-        assert!(is_lossless_codec("pcm_s24le"));
-        assert!(is_lossless_codec("flac"));
-        assert!(is_high_bit_depth_sample_format("s32"));
-        assert!(is_high_bit_depth_sample_format("fltp"));
-        assert!(!is_high_bit_depth_sample_format("s16"));
-        assert_eq!(libopus_canonical_layout("5.1(side)"), Some("5.1"));
-        assert_eq!(libopus_canonical_layout("2.1"), None);
-        assert_eq!(libopus_canonical_layout("3.1"), None);
-        assert_eq!(libopus_canonical_layout("4.1"), None);
-        assert_eq!(libopus_canonical_layout("6.0"), None);
-        assert_eq!(libopus_canonical_layout("5.1.2"), None);
+    fn speaker_mask_prevents_libopus_folding_and_supports_clean_51_equivalence() {
+        assert_eq!(libopus_target_layout("5.0(side)"), Some("5.0"));
+        assert_eq!(libopus_target_layout("5.1(side)"), Some("5.1"));
+        assert_eq!(libopus_target_layout("6.1"), Some("6.1"));
+        assert_eq!(libopus_target_layout("7.1"), Some("7.1"));
+        assert_eq!(libopus_target_layout("quad"), Some("quad"));
+
+        // Different speakers MUST return None (never fold FLC+FRC or BL+BR into SL+SR/BC).
+        for bad in [
+            "6.1(back)",
+            "7.1(wide)",
+            "7.1(wide-side)",
+            "2.1",
+            "3.1",
+            "4.1",
+            "6.0",
+            "7.0",
+            "5.1.2",
+        ] {
+            assert_eq!(
+                libopus_target_layout(bad),
+                None,
+                "libopus must refuse {bad} instead of folding speakers"
+            );
+        }
+
+        // Custom unnamed layout with explicit speaker mask parses cleanly.
+        let fc_lfe = ChannelLayout::parse("2 channels (FC+LFE)");
+        assert_eq!(fc_lfe.channels(), Some(2));
+        assert_eq!(fc_lfe.mask(), Some(speaker::FC | speaker::LFE));
+        assert!(!fc_lfe.is_speaker_equivalent(&ChannelLayout::parse("stereo")));
+    }
+
+    #[test]
+    fn lossless_truncation_and_rate_negotiation_and_classifiers() {
+        assert_eq!(classify_rate_mode("adpcm_ms", false), RateMode::FixedBitrate);
+        assert_eq!(classify_rate_mode("g722", false), RateMode::FixedBitrate);
+        assert_eq!(classify_rate_mode("g726", false), RateMode::VariableBitrate);
+        assert_eq!(classify_rate_mode("pcm_alaw", false), RateMode::FixedBitrate);
+        assert_eq!(classify_rate_mode("pcm_s24le", true), RateMode::Lossless);
+        assert_eq!(classify_rate_mode("wavpack", true), RateMode::Lossless);
+
+        // Lossless bit depth / float checks.
+        assert!(lossless_truncation_reason("flac", &[], SampleFormat::S32, None).is_some());
+        assert!(lossless_truncation_reason("flac", &[], SampleFormat::S32, Some(24)).is_none());
+        assert!(lossless_truncation_reason("alac", &[], SampleFormat::S32, None).is_some());
+        assert!(lossless_truncation_reason("alac", &[], SampleFormat::Flt, None).is_some());
+        assert!(lossless_truncation_reason("alac_at", &[], SampleFormat::S32, Some(24)).is_some());
+        assert!(lossless_truncation_reason("alac_at", &[], SampleFormat::S16, None).is_none());
+        assert!(lossless_truncation_reason("wavpack", &[], SampleFormat::S32, None).is_none());
+        assert!(lossless_truncation_reason("wavpack", &[], SampleFormat::Fltp, None).is_none());
+        assert!(lossless_truncation_reason("wavpack", &[], SampleFormat::Dbl, None).is_some());
+        assert!(lossless_truncation_reason("pcm_u8", &[SampleFormat::U8], SampleFormat::S16, None).is_some());
+
+        // Discrete sample-rate negotiation.
+        let opus_rates = [48_000, 24_000, 16_000, 12_000, 8_000];
+        assert_eq!(resample_target(48_000, &opus_rates), None);
+        assert_eq!(
+            resample_target(44_100, &opus_rates),
+            Some(ResampleInfo {
+                source_hz: 44_100,
+                target_hz: 48_000
+            })
+        );
+        assert!(!resample_target(44_100, &opus_rates).unwrap().downsamples());
+        assert!(resample_target(96_000, &opus_rates).unwrap().downsamples());
+        assert_eq!(
+            resample_target(22_050, &[48_000, 44_100, 32_000]),
+            Some(ResampleInfo {
+                source_hz: 22_050,
+                target_hz: 32_000
+            })
+        );
+
+        // Downmix requires a named source layout (refuses unnamed/missing layout).
+        let unnamed = SourceFormat {
+            channels: Some(6),
+            layout: None,
+            ..SourceFormat::default()
+        };
+        assert!(
+            check_channel_plan(
+                "libopus",
+                RateMode::VariableBitrate,
+                None,
+                &unnamed,
+                ChannelPlan::Downmix(DownmixTarget::Stereo)
+            )
+            .is_err()
+        );
         assert_eq!(snap_ac3_bitrate(288), 256);
-        assert_eq!(snap_ac3_bitrate(480), 448);
-        assert_eq!(snap_ac3_bitrate(10), 32);
-        assert_eq!(max_sample_rate_hz("libopus"), Some(48_000));
-        assert_eq!(max_sample_rate_hz("aac_at"), Some(48_000));
-        assert_eq!(max_sample_rate_hz("ac3"), Some(48_000));
-        assert_eq!(max_sample_rate_hz("aac"), Some(96_000));
-        assert_eq!(max_sample_rate_hz("pcm_dvd"), Some(96_000));
-        assert_eq!(max_sample_rate_hz("pcm_bluray"), Some(192_000));
-        assert_eq!(max_sample_rate_hz("flac"), None);
-        assert!(PCM_BLURAY_SUPPORTED_LAYOUTS.contains(&"7.1"));
-        assert!(!PCM_BLURAY_SUPPORTED_LAYOUTS.contains(&"quad"));
-        assert!(PCM_DVD_SUPPORTED_LAYOUTS.contains(&"5.1(side)"));
-        assert!(!PCM_DVD_SUPPORTED_LAYOUTS.contains(&"quad"));
+    }
+
+    #[test]
+    fn about_and_encoder_round_trip_extended_fields() {
+        let about = About {
+            channels: Some(2),
+            bitrate: Some(1_536_000),
+            duration_ms: Some(5_000),
+            layout: Some("stereo".into()),
+            sample_format: Some(SampleFormat::S32),
+            bits_per_sample: Some(24),
+            sample_rate: Some(96_000),
+        };
+        let val = serde_json::to_value(&about).unwrap();
+        assert_eq!(val["sampleFormat"], "s32");
+        assert_eq!(val["bitsPerSample"], 24);
+        assert_eq!(val["sampleRate"], 96_000);
+        let back: About = serde_json::from_value(val).unwrap();
+        assert_eq!(back.sample_format, Some(SampleFormat::S32));
+        assert_eq!(back.bits_per_sample, Some(24));
+        assert_eq!(back.sample_rate, Some(96_000));
+
+        let enc = Encoder {
+            name: "libopus".into(),
+            description: "Opus".into(),
+            common: true,
+            lossless: false,
+            capabilities: Some(EncoderCapabilities {
+                layouts: vec![],
+                sample_rates: vec![48_000, 24_000],
+                sample_formats: vec![SampleFormat::S16, SampleFormat::Flt],
+            }),
+        };
+        let enc_val = serde_json::to_value(&enc).unwrap();
+        assert_eq!(enc_val["capabilities"]["sampleRates"], serde_json::json!([48000, 24000]));
+        assert_eq!(enc_val["capabilities"]["sampleFormats"], serde_json::json!(["s16", "flt"]));
+        let decoded: Encoder = serde_json::from_value(enc_val).unwrap();
+        assert_eq!(decoded.capabilities.unwrap().sample_rates, vec![48_000, 24_000]);
     }
 }

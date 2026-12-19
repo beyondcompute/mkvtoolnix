@@ -82,24 +82,9 @@ fn test_schema() -> Vec<Property> {
 
 fn default_encoders() -> Encoders {
     Encoders::Ready(vec![
-        Encoder {
-            name: Some("libopus".to_owned()),
-            description: "Opus".to_owned(),
-            common: true,
-            lossless: false,
-        },
-        Encoder {
-            name: Some("flac".to_owned()),
-            description: "FLAC".to_owned(),
-            common: true,
-            lossless: true,
-        },
-        Encoder {
-            name: Some("pcm_s16le".to_owned()),
-            description: "PCM".to_owned(),
-            common: false,
-            lossless: true,
-        },
+        Encoder::codec("libopus", "Opus", true, false, None),
+        Encoder::codec("flac", "FLAC", true, true, None),
+        Encoder::codec("pcm_s16le", "PCM", false, true, None),
     ])
 }
 
@@ -405,8 +390,16 @@ impl Host for StubHost {
                             mutated = true;
                             t[property.as_str()] = value.clone();
                         } else {
-                            let reason = if ok_kind { "appended" } else { "type-mismatch" };
-                            skipped.push(wire::Skipped { id, reason: reason.to_owned() });
+                            let reason = if ok_kind {
+                                wire::SkipReason::Appended
+                            } else {
+                                wire::SkipReason::TypeMismatch
+                            };
+                            skipped.push(wire::Skipped {
+                                id,
+                                key: Some(property.clone()),
+                                reason,
+                            });
                         }
                     }
                 }
@@ -503,10 +496,12 @@ impl Host for StubHost {
             Request::ProbeSource { .. } => {
                 application.open_encode(Source {
                     channels: Some(6),
+                    layout: Some("5.1".to_owned()),
                     bitrate_bps: Some(640_000),
                     ..Source::default()
                 });
             }
+            Request::LoadAllEncoders => {}
             Request::Encode { track, .. } => {
                 let out = self.dir.join(format!("enc_{}.mka", self.next_id));
                 self.next_id += 1;

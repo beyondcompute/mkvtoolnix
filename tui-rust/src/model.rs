@@ -78,6 +78,19 @@ impl Global {
     }
 }
 
+/// Completeness of a source file on disk as reported by the core.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileCompleteness {
+    Complete,
+    Short,
+    Sparse,
+    Missing,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
 #[allow(dead_code)]
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct File {
@@ -95,9 +108,9 @@ pub struct File {
     /// File size in bytes (`None` if missing from disk).
     #[serde(default)]
     pub size: Option<u64>,
-    /// Completeness reported by the core: `"complete"`, `"short"`, `"sparse"`, or `"unknown"`.
+    /// Completeness reported by the core: `"complete"`, `"short"`, `"sparse"`, `"missing"`, or `"unknown"`.
     #[serde(default)]
-    pub completeness: String,
+    pub completeness: FileCompleteness,
     #[serde(rename = "declaredSize", default)]
     pub declared_size: Option<u64>,
     #[serde(rename = "allocatedSize", default)]
@@ -709,20 +722,23 @@ impl File {
     }
 
     pub fn is_missing(&self) -> bool {
-        self.completeness == "missing"
+        self.completeness == FileCompleteness::Missing
     }
 
     pub fn is_incomplete(&self) -> bool {
-        matches!(self.completeness.as_str(), "short" | "sparse")
+        matches!(
+            self.completeness,
+            FileCompleteness::Short | FileCompleteness::Sparse
+        )
     }
 
     /// Returns `(present_size, expected_size)` for the file size cell (`expected_size` is
-    /// `Some` only when `completeness` is `"short"` or `"sparse"`).
+    /// `Some` only when `completeness` is `Short` or `Sparse`).
     pub fn size_and_expected(&self) -> (String, Option<String>) {
-        match self.completeness.as_str() {
-            "short" => (self.human_size(), self.declared_size.map(human_bytes)),
+        match self.completeness {
+            FileCompleteness::Short => (self.human_size(), self.declared_size.map(human_bytes)),
 
-            "sparse" => match (self.allocated_size, self.size) {
+            FileCompleteness::Sparse => match (self.allocated_size, self.size) {
                 (Some(present), Some(whole)) => (human_bytes(present), Some(human_bytes(whole))),
                 _ => (self.human_size(), None),
             },

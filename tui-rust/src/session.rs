@@ -8,18 +8,19 @@ use crate::core::client::{CallError, Client};
 use crate::model::{self, State};
 use crate::wire::{self, Note};
 
-fn skip_reason(reason: &str) -> &str {
+fn skip_reason(reason: wire::SkipReason) -> &'static str {
     match reason {
-        "appended" => "an appended track takes its identity from the one it follows",
-        "type-mismatch" => "that property does not apply to this kind of track",
-        other => other,
+        wire::SkipReason::Appended => "an appended track takes its identity from the one it follows",
+        wire::SkipReason::TypeMismatch => "that property does not apply to this kind of track",
+        wire::SkipReason::NothingApplicable => "nothing-applicable",
+        wire::SkipReason::Other => "skipped by core",
     }
 }
 
 /// Formats skipped track edits for the status line.
 pub fn refused(skipped: &[wire::Skipped], property: &str) -> Option<String> {
     let first = skipped.first()?;
-    let reason = skip_reason(&first.reason);
+    let reason = skip_reason(first.reason);
 
     Some(match skipped.len() {
         1 => format!("{property} not set: {reason}"),
@@ -254,6 +255,28 @@ pub fn apply(
             }
         }
 
+        Request::LoadAllEncoders => match encoder.as_mut() {
+            None => Ok(None),
+            Some(encoder) => match encoder.ask(wire::Encoders { detailed: true }) {
+                Ok(listing) => {
+                    let listed = listing
+                        .encoders
+                        .into_iter()
+                        .filter_map(app::Encoder::from_wire)
+                        .collect();
+                    application.refresh_encoder_capabilities(listed);
+                    Ok(None)
+                }
+                Err(error) => {
+                    note = Some(app::Notice::Alert(format!(
+                        "could not inspect encoder capabilities: {}",
+                        error.user_message()
+                    )));
+                    Err(error)
+                }
+            },
+        },
+
         Request::ProbeSource { track } => match encoder.as_mut() {
             None => {
                 let text = application
@@ -293,6 +316,7 @@ pub fn apply(
                                     bitrate_bps: about.bitrate,
                                     layout: about.layout,
                                     sample_format: about.sample_format,
+                                    bits_per_sample: about.bits_per_sample,
                                     sample_rate_hz: about.sample_rate,
                                 },
                             );
@@ -465,7 +489,7 @@ pub fn apply(
                         Some(first) => format!(
                             "{applied} applied, {} declined: {}",
                             reply.details.skipped.len(),
-                            skip_reason(&first.reason),
+                            skip_reason(first.reason),
                         ),
                         None if applied == 1 => "1 track edit applied".to_owned(),
                         None => format!("{applied} track edits applied"),
@@ -681,6 +705,31 @@ pub fn substitute(
     }
 }
 
+fn verify_encode_output(
+    job: &app::Pending,
+    finished: &wire::EncodeFinished,
+) -> Result<(), String> {
+    let Some(reported) = finished.output.as_deref() else {
+        return Err("re-encoding finished without reporting an output path".to_owned());
+    };
+    let Some(bytes) = finished.bytes else {
+        return Err("re-encoding finished without reporting output size".to_owned());
+    };
+    if reported != job.output {
+        return Err(format!(
+            "re-encoding finished with unexpected output path: {reported}"
+        ));
+    }
+    if bytes == 0 {
+        let _ = std::fs::remove_file(&job.output);
+        return Err(format!(
+            "re-encoding finished with an empty output file: {}",
+            job.output
+        ));
+    }
+    Ok(())
+}
+
 /// Drains notifications from the encoder sidecar and installs finished output tracks.
 pub fn drain_encoder(
     client: &mut Client,
@@ -713,19 +762,7 @@ pub fn drain_encoder(
                 match finished.status {
                     wire::EncodeOutcome::Ok => match job {
                         Some(job) => {
-                            if let Some(reported) = finished.output.as_deref()
-                                && reported != job.output
-                            {
-                                let message = format!(
-                                    "re-encoding finished with unexpected output path: {reported}"
-                                );
-                                application.post(app::Severity::Failed, message.clone(), now);
-                                application.set_error(message);
-                                continue;
-                            }
-                            if finished.bytes == Some(0) {
-                                let message =
-                                    "re-encoding finished with an empty output file".to_owned();
+                            if let Err(message) = verify_encode_output(&job, &finished) {
                                 application.post(app::Severity::Failed, message.clone(), now);
                                 application.set_error(message);
                                 continue;
@@ -1396,19 +1433,23 @@ mod tests {
 
     #[test]
     fn refused_properties_keep_the_cores_reason_and_explain_known_ones() {
-        let skipped = |reason: &str| wire::Skipped {
+        let skipped = |reason: wire::SkipReason| wire::Skipped {
             id: "t0".to_owned(),
-            reason: reason.to_owned(),
+            key: None,
+            reason,
         };
 
         assert_eq!(refused(&[], "language"), None);
         assert_eq!(
-            refused(&[skipped("appended")], "language").as_deref(),
+            refused(&[skipped(wire::SkipReason::Appended)], "language").as_deref(),
             Some("language not set: an appended track takes its identity from the one it follows")
         );
         assert_eq!(
             refused(
-                &[skipped("type-mismatch"), skipped("type-mismatch")],
+                &[
+                    skipped(wire::SkipReason::TypeMismatch),
+                    skipped(wire::SkipReason::TypeMismatch),
+                ],
                 "character set"
             )
             .as_deref(),
@@ -1417,8 +1458,12 @@ mod tests {
             )
         );
         assert_eq!(
-            refused(&[skipped("nothing-applicable")], "name").as_deref(),
+            refused(&[skipped(wire::SkipReason::NothingApplicable)], "name").as_deref(),
             Some("name not set: nothing-applicable")
+        );
+        assert_eq!(
+            refused(&[skipped(wire::SkipReason::Other)], "name").as_deref(),
+            Some("name not set: skipped by core")
         );
     }
 
@@ -1942,5 +1987,77 @@ mod tests {
             super::extract_added_notice("out.srt", false, None, &[]),
             "extracted & added out.srt (unselected)"
         );
+    }
+
+    #[test]
+    fn verify_encode_output_fails_closed_on_missing_mismatch_and_empty() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let expected = temp.path().join("expected.mka");
+        let other = temp.path().join("other.mka");
+        std::fs::write(&expected, b"").expect("empty expected file");
+        std::fs::write(&other, b"keep").expect("unrelated file");
+
+        let job = app::Pending {
+            track: "t0".to_owned(),
+            output: expected.to_string_lossy().into_owned(),
+            in_fallback_dir: false,
+        };
+
+        let missing_output = wire::EncodeFinished {
+            status: wire::EncodeOutcome::Ok,
+            output: None,
+            bytes: Some(128),
+            exit_code: None,
+            error: None,
+        };
+        assert!(
+            super::verify_encode_output(&job, &missing_output)
+                .unwrap_err()
+                .contains("output path")
+        );
+
+        let missing_bytes = wire::EncodeFinished {
+            status: wire::EncodeOutcome::Ok,
+            output: Some(job.output.clone()),
+            bytes: None,
+            exit_code: None,
+            error: None,
+        };
+        assert!(
+            super::verify_encode_output(&job, &missing_bytes)
+                .unwrap_err()
+                .contains("output size")
+        );
+
+        let mismatched = wire::EncodeFinished {
+            status: wire::EncodeOutcome::Ok,
+            output: Some(other.to_string_lossy().into_owned()),
+            bytes: Some(4),
+            exit_code: None,
+            error: None,
+        };
+        let mismatch_err = super::verify_encode_output(&job, &mismatched).unwrap_err();
+        assert!(mismatch_err.contains(&other.to_string_lossy().into_owned()));
+        assert!(other.exists(), "unrelated reported file must not be deleted");
+
+        let empty = wire::EncodeFinished {
+            status: wire::EncodeOutcome::Ok,
+            output: Some(job.output.clone()),
+            bytes: Some(0),
+            exit_code: None,
+            error: None,
+        };
+        let empty_err = super::verify_encode_output(&job, &empty).unwrap_err();
+        assert!(empty_err.contains(&job.output), "empty error must name path: {empty_err}");
+        assert!(!expected.exists(), "empty output file must be removed");
+
+        let ok = wire::EncodeFinished {
+            status: wire::EncodeOutcome::Ok,
+            output: Some(job.output.clone()),
+            bytes: Some(1024),
+            exit_code: None,
+            error: None,
+        };
+        assert!(super::verify_encode_output(&job, &ok).is_ok());
     }
 }

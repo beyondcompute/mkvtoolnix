@@ -106,35 +106,112 @@ pub enum EncoderRateMode {
     VariableBitrate,
 }
 
-/// One audio encoder reported by the sidecar (`name: None` represents stream copy).
+/// One audio encoder reported by the sidecar, or stream copy.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Encoder {
-    pub name: Option<String>,
-    pub description: String,
-    pub common: bool,
-    pub lossless: bool,
+pub enum Encoder {
+    Copy {
+        description: String,
+    },
+    Codec {
+        name: encode_protocol::CodecName,
+        description: String,
+        common: bool,
+        rate_mode: encode_protocol::RateMode,
+        capabilities: Option<encode_protocol::EncoderCapabilities>,
+    },
 }
 
 impl Encoder {
+    pub fn copy(description: impl Into<String>) -> Self {
+        Self::Copy {
+            description: description.into(),
+        }
+    }
+
+    pub fn codec(
+        name: impl AsRef<str>,
+        description: impl Into<String>,
+        common: bool,
+        listed_lossless: bool,
+        capabilities: Option<encode_protocol::EncoderCapabilities>,
+    ) -> Self {
+        let name = encode_protocol::CodecName::parse(name.as_ref())
+            .expect("encoder name must be a valid CodecName");
+        let rate_mode = encode_protocol::classify_rate_mode(name.as_str(), listed_lossless);
+        Self::Codec {
+            name,
+            description: description.into(),
+            common,
+            rate_mode,
+            capabilities,
+        }
+    }
+
+    pub fn from_wire(reported: encode_protocol::Encoder) -> Option<Self> {
+        let name = encode_protocol::CodecName::parse(&reported.name).ok()?;
+        let rate_mode = encode_protocol::classify_rate_mode(name.as_str(), reported.lossless);
+        Some(Self::Codec {
+            name,
+            description: reported.description,
+            common: reported.common,
+            rate_mode,
+            capabilities: reported.capabilities,
+        })
+    }
+
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            Self::Copy { .. } => None,
+            Self::Codec { name, .. } => Some(name.as_str()),
+        }
+    }
+
+    pub fn codec_name(&self) -> Option<&encode_protocol::CodecName> {
+        match self {
+            Self::Copy { .. } => None,
+            Self::Codec { name, .. } => Some(name),
+        }
+    }
+
+    pub fn description(&self) -> &str {
+        match self {
+            Self::Copy { description } | Self::Codec { description, .. } => description,
+        }
+    }
+
+    pub fn is_common(&self) -> bool {
+        match self {
+            Self::Copy { .. } => true,
+            Self::Codec { common, .. } => *common,
+        }
+    }
+
+    pub fn is_copy(&self) -> bool {
+        matches!(self, Self::Copy { .. })
+    }
+
+    pub fn capabilities(&self) -> Option<&encode_protocol::EncoderCapabilities> {
+        match self {
+            Self::Copy { .. } => None,
+            Self::Codec { capabilities, .. } => capabilities.as_ref(),
+        }
+    }
+
     pub fn rate_mode(&self) -> EncoderRateMode {
-        match self.name.as_deref() {
-            None => EncoderRateMode::Copy,
-            Some(name) if self.lossless || encode_protocol::is_lossless_codec(name) => {
-                EncoderRateMode::Lossless
-            }
-            Some(name) if encode_protocol::is_fixed_bitrate_codec(name) => {
-                EncoderRateMode::FixedBitrate
-            }
-            Some(_) => EncoderRateMode::VariableBitrate,
+        match self {
+            Self::Copy { .. } => EncoderRateMode::Copy,
+            Self::Codec { rate_mode, .. } => match rate_mode {
+                encode_protocol::RateMode::Lossless => EncoderRateMode::Lossless,
+                encode_protocol::RateMode::FixedBitrate => EncoderRateMode::FixedBitrate,
+                encode_protocol::RateMode::VariableBitrate => EncoderRateMode::VariableBitrate,
+            },
         }
     }
 }
 
-/// Known channel and bitrate ceiling for an audio encoder.
+/// Known bitrate ceiling for an audio encoder (channel feasibility comes from `encode-protocol`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CodecLimits {
-    pub min_channels: Option<u16>,
-    pub max_channels: Option<u16>,
     pub max_bitrate_kbps: Option<u32>,
     pub max_kbps_per_channel: Option<u32>,
 }
@@ -143,67 +220,30 @@ impl CodecLimits {
     pub fn of(codec: &str) -> Self {
         match codec {
             "libmp3lame" | "mp3" => Self {
-                min_channels: None,
-                max_channels: Some(2),
                 max_bitrate_kbps: Some(320),
                 max_kbps_per_channel: None,
             },
-            "mp2" | "mp2fixed" | "libtwolame" | "sbc" => Self {
-                min_channels: None,
-                max_channels: Some(2),
-                max_bitrate_kbps: None,
-                max_kbps_per_channel: None,
-            },
-            "aptx" | "aptx_hd" => Self {
-                min_channels: Some(2),
-                max_channels: Some(2),
-                max_bitrate_kbps: None,
-                max_kbps_per_channel: None,
-            },
-            "nellymoser" | "g722" | "g723_1" | "real_144" => Self {
-                min_channels: None,
-                max_channels: Some(1),
-                max_bitrate_kbps: None,
-                max_kbps_per_channel: None,
-            },
             "ac3" | "ac3_fixed" => Self {
-                min_channels: None,
-                max_channels: Some(6),
                 max_bitrate_kbps: Some(640),
                 max_kbps_per_channel: None,
             },
-            "eac3" | "aac_at" | "alac_at" => Self {
-                min_channels: None,
-                max_channels: Some(6),
-                max_bitrate_kbps: None,
-                max_kbps_per_channel: None,
-            },
             "libopus" => Self {
-                min_channels: None,
-                max_channels: Some(8),
                 max_bitrate_kbps: Some(510),
                 max_kbps_per_channel: Some(256),
             },
             "libvorbis" | "vorbis" => Self {
-                min_channels: None,
-                max_channels: Some(8),
                 max_bitrate_kbps: Some(500),
                 max_kbps_per_channel: Some(250),
-            },
-            "pcm_bluray" | "pcm_dvd" => Self {
-                min_channels: None,
-                max_channels: Some(8),
-                max_bitrate_kbps: None,
-                max_kbps_per_channel: None,
             },
             _ => Self::default(),
         }
     }
 
-    pub fn max_bitrate_for(self, channels: u16) -> Option<u32> {
+    pub fn max_bitrate_for(self, channels: Option<u16>) -> Option<u32> {
         let per_ch = self
             .max_kbps_per_channel
-            .map(|kbps| kbps.saturating_mul(u32::from(channels.max(1))));
+            .zip(channels)
+            .map(|(kbps, ch)| kbps.saturating_mul(u32::from(ch.max(1))));
         match (self.max_bitrate_kbps, per_ch) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (Some(a), None) => Some(a),
@@ -233,40 +273,45 @@ fn encoder_audio_codec(name: &str) -> Option<crate::model::AudioCodec> {
     }
 }
 
-/// Channel count, layout, sample format, sample rate, and bitrate of the source audio stream being re-encoded.
+/// Channel count, layout, sample format, raw bit depth, sample rate, and bitrate of the source audio stream.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Source {
     pub channels: Option<u16>,
     pub bitrate_bps: Option<u64>,
     pub layout: Option<String>,
-    pub sample_format: Option<String>,
+    pub sample_format: Option<encode_protocol::SampleFormat>,
+    pub bits_per_sample: Option<u8>,
     pub sample_rate_hz: Option<u32>,
 }
 
 impl Source {
-    pub fn channels(&self) -> u16 {
-        self.channels.unwrap_or(2).max(1)
+    pub fn as_protocol_format(&self) -> encode_protocol::SourceFormat<'_> {
+        encode_protocol::SourceFormat {
+            channels: self.channels,
+            layout: self.layout.as_deref(),
+            sample_format: self.sample_format,
+            bits_per_sample: self.bits_per_sample,
+            sample_rate_hz: self.sample_rate_hz,
+        }
     }
 
-    pub fn effective_channels(&self, limits: CodecLimits) -> u16 {
-        limits
-            .max_channels
-            .map_or(self.channels(), |cap| self.channels().min(cap))
-            .max(1)
-    }
-
-    pub fn ladder_for(&self, limits: CodecLimits) -> Vec<u32> {
+    pub fn ladder_for(&self, limits: CodecLimits, channels: Option<u16>) -> Vec<u32> {
         const PER_CHANNEL: [u32; 6] = [32, 48, 64, 80, 96, 128];
+        const AGNOSTIC: [u32; 6] = [64, 96, 128, 160, 192, 256];
 
-        let effective_ch = self.effective_channels(limits);
-        let channels = u32::from(effective_ch);
-        let mut values: Vec<u32> = PER_CHANNEL.iter().map(|each| each * channels).collect();
+        let mut values: Vec<u32> = match channels {
+            Some(ch) => {
+                let count = u32::from(ch.max(1));
+                PER_CHANNEL.iter().map(|each| each * count).collect()
+            }
+            None => AGNOSTIC.to_vec(),
+        };
 
         let source_cap = self
             .bitrate_bps
             .filter(|bits| *bits > 0)
             .map(|bits| u32::try_from(bits / 1000).unwrap_or(u32::MAX));
-        let cap = match (source_cap, limits.max_bitrate_for(effective_ch)) {
+        let cap = match (source_cap, limits.max_bitrate_for(channels)) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (Some(a), None) => Some(a),
             (None, Some(b)) => Some(b),
@@ -289,14 +334,17 @@ impl Source {
         values
     }
 
-    /// Bitrate ladder in kbps scaled by channel count and capped at the source bitrate.
+    /// Bitrate ladder in kbps scaled by channel count (or channel-agnostic when unknown) and capped at the source bitrate.
     pub fn ladder(&self) -> Vec<u32> {
-        self.ladder_for(CodecLimits::default())
+        self.ladder_for(CodecLimits::default(), self.channels)
     }
 
-    pub fn default_rung_for(&self, limits: CodecLimits) -> usize {
-        let wanted = 64 * u32::from(self.effective_channels(limits));
-        let ladder = self.ladder_for(limits);
+    pub fn default_rung_for(&self, limits: CodecLimits, channels: Option<u16>) -> usize {
+        let wanted = match channels {
+            Some(ch) => 64 * u32::from(ch.max(1)),
+            None => 128,
+        };
+        let ladder = self.ladder_for(limits, channels);
 
         ladder
             .iter()
@@ -304,9 +352,32 @@ impl Source {
             .unwrap_or(ladder.len().saturating_sub(1))
     }
 
-    /// Default ladder index (64 kbps per channel, or the highest rung allowed by the source cap).
+    /// Default ladder index (64 kbps per channel when known, or 128 kbps when unknown).
     pub fn default_rung(&self) -> usize {
-        self.default_rung_for(CodecLimits::default())
+        self.default_rung_for(CodecLimits::default(), self.channels)
+    }
+}
+
+/// Resolution of channel planning for the currently selected encoder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectedPlan {
+    Copy,
+    Plan(encode_protocol::ChannelPlan),
+    Unavailable,
+}
+
+/// Alert rendered beneath the re-encode summary line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EncodeAlert {
+    Warning(String),
+    Note(String),
+}
+
+impl EncodeAlert {
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Warning(text) | Self::Note(text) => text,
+        }
     }
 }
 
@@ -353,12 +424,16 @@ fn channel_count_label(channels: u16) -> String {
     }
 }
 
+pub fn per_channel_kbps(kbps: u32, channels: u16) -> u64 {
+    let ch = u64::from(channels.max(1));
+    (u64::from(kbps) + ch / 2) / ch
+}
+
 fn bitrate_with_per_channel(kbps: u32, channels: u16) -> String {
     if channels <= 1 {
         format!("{kbps}k")
     } else {
-        let per_ch = u32::from(channels);
-        format!("{kbps}k ({}k/ch)", (kbps + per_ch / 2) / per_ch)
+        format!("{kbps}k ({}k/ch)", per_channel_kbps(kbps, channels))
     }
 }
 
@@ -374,33 +449,33 @@ impl Encode {
     pub fn choices(&self) -> Vec<&Encoder> {
         self.every
             .iter()
-            .filter(|choice| self.all || choice.common || choice.name.is_none())
+            .filter(|choice| self.all || choice.is_common())
             .collect()
     }
 
     pub fn has_more(&self) -> bool {
-        self.every
-            .iter()
-            .any(|choice| !choice.common && choice.name.is_some())
+        self.every.iter().any(|choice| !choice.is_common())
     }
 
     pub fn showing_all(&self) -> bool {
         self.all
     }
 
-    fn effective_limits_for(&self, name: &str, downmix: encode_protocol::ChannelPlan) -> CodecLimits {
-        let mut limits = CodecLimits::of(name);
-        if let Some(ch) = downmix.channels() {
-            limits.max_channels = Some(limits.max_channels.map_or(ch, |cap| cap.min(ch)));
-        }
-        limits
+    pub fn needs_detailed_capabilities(&self) -> bool {
+        self.every
+            .iter()
+            .any(|choice| matches!(choice, Encoder::Codec { capabilities: None, .. }))
+    }
+
+    fn effective_limits_for(&self, name: &str) -> CodecLimits {
+        CodecLimits::of(name)
     }
 
     fn effective_limits(&self) -> CodecLimits {
         self.choices()
             .get(self.at)
-            .and_then(|choice| choice.name.as_deref())
-            .map(|name| self.effective_limits_for(name, self.selected_channels()))
+            .and_then(|choice| choice.name())
+            .map(|name| self.effective_limits_for(name))
             .unwrap_or_default()
     }
 
@@ -420,68 +495,51 @@ impl Encode {
         opts
     }
 
-    /// Whether encoder `name` can preserve the source track's channels, layout,
-    /// and bit depth without silent remixing or truncation.
-    pub fn can_keep_with(&self, name: &str) -> bool {
-        let limits = CodecLimits::of(name);
-        if let Some(ch) = self.source.channels
-            && (limits.min_channels.is_some_and(|min| ch < min)
-                || limits.max_channels.is_some_and(|max| ch > max))
-        {
-            return false;
-        }
-        if name == "alac_at"
-            && self
-                .source
-                .sample_format
-                .as_deref()
-                .is_some_and(encode_protocol::is_high_bit_depth_sample_format)
-        {
-            return false;
-        }
-        if let Some(layout) = self.source.layout.as_deref() {
-            return match name {
-                "aac_at" => {
-                    encode_protocol::AAC_AT_SAFE_LAYOUTS.contains(&layout)
-                        || encode_protocol::surround_equivalent(layout)
-                            .is_some_and(|e| encode_protocol::AAC_AT_SAFE_LAYOUTS.contains(&e))
-                }
-                "alac_at" => encode_protocol::ALAC_AT_LOSSLESS_LAYOUTS.contains(&layout),
-                "alac" => encode_protocol::ALAC_SUPPORTED_LAYOUTS.contains(&layout),
-                "pcm_bluray" => encode_protocol::PCM_BLURAY_SUPPORTED_LAYOUTS.contains(&layout),
-                "pcm_dvd" => encode_protocol::PCM_DVD_SUPPORTED_LAYOUTS.contains(&layout),
-                "libopus" => encode_protocol::libopus_canonical_layout(layout).is_some(),
-                _ => true,
-            };
-        }
-        true
-    }
-
-    fn channel_options_for(&self, name: &str) -> Vec<encode_protocol::ChannelPlan> {
-        let limits = CodecLimits::of(name);
-        self.channel_options()
-            .into_iter()
-            .filter(|opt| match opt {
-                encode_protocol::ChannelPlan::Keep => self.can_keep_with(name),
-                encode_protocol::ChannelPlan::Downmix(target) => {
-                    let ch = target.channels();
-                    limits.min_channels.is_none_or(|min| ch >= min)
-                        && limits.max_channels.is_none_or(|max| ch <= max)
-                }
-            })
-            .collect()
-    }
-
-    /// Channel options valid for the currently selected encoder, or empty for stream copy.
-    pub fn active_channel_options(&self) -> Vec<encode_protocol::ChannelPlan> {
-        let Some(name) = self
-            .choices()
-            .get(self.at)
-            .and_then(|choice| choice.name.as_deref())
+    fn feasible_plans_for(&self, choice: &Encoder) -> Vec<encode_protocol::ChannelPlan> {
+        let Encoder::Codec {
+            name,
+            rate_mode,
+            capabilities,
+            ..
+        } = choice
         else {
             return Vec::new();
         };
-        self.channel_options_for(name)
+        encode_protocol::feasible_channel_plans(
+            name.as_str(),
+            *rate_mode,
+            capabilities.as_ref(),
+            &self.source.as_protocol_format(),
+        )
+    }
+
+    fn incompatibility_reason_for(&self, choice: &Encoder) -> Option<String> {
+        let Encoder::Codec {
+            name,
+            rate_mode,
+            capabilities,
+            ..
+        } = choice
+        else {
+            return None;
+        };
+        let err = encode_protocol::check_channel_plan(
+            name.as_str(),
+            *rate_mode,
+            capabilities.as_ref(),
+            &self.source.as_protocol_format(),
+            encode_protocol::ChannelPlan::Keep,
+        )
+        .err()?;
+        Some(err.split("; ").next().unwrap_or(&err).to_owned())
+    }
+
+    /// Channel options valid for the currently selected encoder, or empty for stream copy / unavailable.
+    pub fn active_channel_options(&self) -> Vec<encode_protocol::ChannelPlan> {
+        let Some(choice) = self.choices().get(self.at).copied() else {
+            return Vec::new();
+        };
+        self.feasible_plans_for(choice)
     }
 
     pub fn has_downmix(&self) -> bool {
@@ -489,7 +547,9 @@ impl Encode {
     }
 
     pub fn channel_at(&self) -> usize {
-        let current = self.selected_channels();
+        let SelectedPlan::Plan(current) = self.selected_plan() else {
+            return 0;
+        };
         self.active_channel_options()
             .iter()
             .position(|opt| *opt == current)
@@ -548,14 +608,19 @@ impl Encode {
         self.panel = panels[next];
     }
 
-    /// Channel plan implied by the current selection, or [`encode_protocol::ChannelPlan::Keep`]
-    /// when preserving source channels or on pass-through copy.
-    pub fn selected_channels(&self) -> encode_protocol::ChannelPlan {
-        let opts = self.active_channel_options();
-        if opts.is_empty() {
-            return encode_protocol::ChannelPlan::Keep;
+    /// Channel plan resolution for the currently selected encoder.
+    pub fn selected_plan(&self) -> SelectedPlan {
+        let Some(choice) = self.choices().get(self.at).copied() else {
+            return SelectedPlan::Copy;
+        };
+        if choice.is_copy() {
+            return SelectedPlan::Copy;
         }
-        match self.downmix {
+        let opts = self.feasible_plans_for(choice);
+        if opts.is_empty() {
+            return SelectedPlan::Unavailable;
+        }
+        let chosen = match self.downmix {
             encode_protocol::ChannelPlan::Keep => {
                 if opts.contains(&encode_protocol::ChannelPlan::Keep) {
                     encode_protocol::ChannelPlan::Keep
@@ -575,7 +640,8 @@ impl Encode {
                         .map_or(opts[0], encode_protocol::ChannelPlan::Downmix)
                 }
             }
-        }
+        };
+        SelectedPlan::Plan(chosen)
     }
 
     pub fn channel_option_label(&self, option: encode_protocol::ChannelPlan) -> String {
@@ -596,8 +662,12 @@ impl Encode {
             .unwrap_or(0)
     }
 
-    pub fn effective_channels(&self) -> u16 {
-        self.source.effective_channels(self.effective_limits())
+    pub fn effective_channels(&self) -> Option<u16> {
+        match self.selected_plan() {
+            SelectedPlan::Unavailable => None,
+            SelectedPlan::Copy => self.source.channels,
+            SelectedPlan::Plan(plan) => plan.channels().or(self.source.channels),
+        }
     }
 
     pub fn source_bitrate_kbps(&self) -> Option<u32> {
@@ -611,9 +681,14 @@ impl Encode {
         self.source_codec.is_some() && name.and_then(encoder_audio_codec) == self.source_codec
     }
 
-    fn ladder_for_limits(&self, codec: &str, limits: CodecLimits) -> Vec<u32> {
+    fn ladder_for_limits(
+        &self,
+        codec: &str,
+        limits: CodecLimits,
+        channels: Option<u16>,
+    ) -> Vec<u32> {
         let is_ac3 = matches!(codec, "ac3" | "ac3_fixed");
-        let mut values = self.source.ladder_for(limits);
+        let mut values = self.source.ladder_for(limits, channels);
         if is_ac3 {
             for value in &mut values {
                 *value = encode_protocol::snap_ac3_bitrate(*value);
@@ -621,13 +696,12 @@ impl Encode {
             values.sort_unstable();
             values.dedup();
         }
-        let eff_ch = self.source.effective_channels(limits);
-        let keeping_channels = eff_ch == self.source.channels();
+        let keeping_channels = channels == self.source.channels;
         if keeping_channels
             && self.source_quality == crate::model::AudioQuality::Lossy
             && let Some(src) = self.source_bitrate_kbps()
             && src >= 32
-            && limits.max_bitrate_for(eff_ch).is_none_or(|cap| src <= cap)
+            && limits.max_bitrate_for(channels).is_none_or(|cap| src <= cap)
             && (!is_ac3 || encode_protocol::AC3_VALID_BITRATES_KBPS.contains(&src))
             && !values.contains(&src)
         {
@@ -640,7 +714,10 @@ impl Encode {
     pub fn bitrate_footnote_lines(&self) -> Vec<String> {
         let src_kbps = self.source_bitrate_kbps();
         let channels = self.effective_channels();
-        let full_top = 128 * u32::from(channels).max(1);
+        let full_top = match channels {
+            Some(ch) => 128 * u32::from(ch.max(1)),
+            None => 256,
+        };
         let limits = self.effective_limits();
 
         if let Some(&top) = self.bitrates.last()
@@ -663,11 +740,16 @@ impl Encode {
     }
 
     fn refresh_ladder(&mut self) {
+        if self.selected_plan() == SelectedPlan::Unavailable {
+            self.bitrates.clear();
+            self.bitrate_at = 0;
+            return;
+        }
         let active_name = self
             .choices()
             .get(self.at)
             .and_then(|choice| match choice.rate_mode() {
-                EncoderRateMode::VariableBitrate => choice.name.as_deref(),
+                EncoderRateMode::VariableBitrate => choice.name(),
                 EncoderRateMode::Copy | EncoderRateMode::Lossless | EncoderRateMode::FixedBitrate => {
                     None
                 }
@@ -678,9 +760,9 @@ impl Encode {
         };
 
         let limits = self.effective_limits();
-        let next = self.ladder_for_limits(&name, limits);
+        let eff_ch = self.effective_channels();
+        let next = self.ladder_for_limits(&name, limits, eff_ch);
         let prev_kbps = self.bitrates.get(self.bitrate_at).copied();
-        let eff_ch = self.source.effective_channels(limits);
 
         self.bitrate_at = if self.bitrate_touched
             && let Some(prev) = prev_kbps
@@ -700,7 +782,10 @@ impl Encode {
         {
             at
         } else {
-            let wanted = 64 * u32::from(eff_ch);
+            let wanted = match eff_ch {
+                Some(ch) => 64 * u32::from(ch.max(1)),
+                None => 128,
+            };
             next.iter()
                 .position(|rung| *rung == wanted)
                 .or_else(|| next.iter().rposition(|rung| *rung <= wanted))
@@ -710,29 +795,30 @@ impl Encode {
     }
 
     /// Toggles between the common shortlist and all encoders, preserving the selected codec by name.
-    fn widen(&mut self) {
+    fn widen(&mut self) -> bool {
         if !self.all && !self.has_more() {
-            return;
+            return false;
         }
-        if self.all && !self.every.iter().any(|choice| choice.common || choice.name.is_none()) {
-            return;
+        if self.all && !self.every.iter().any(Encoder::is_common) {
+            return false;
         }
 
         let was = self
             .choices()
             .get(self.at)
-            .and_then(|choice| choice.name.clone());
+            .and_then(|choice| choice.name().map(str::to_owned));
         self.all = !self.all;
 
         self.at = was
             .and_then(|name| {
                 self.choices()
                     .iter()
-                    .position(|choice| choice.name.as_deref() == Some(name.as_str()))
+                    .position(|choice| choice.name() == Some(name.as_str()))
             })
             .unwrap_or(0);
         self.refresh_ladder();
         self.clamp_panel();
+        self.all && self.needs_detailed_capabilities()
     }
 
     pub fn at(&self) -> usize {
@@ -747,52 +833,63 @@ impl Encode {
         &self.source
     }
 
-    pub fn bitrate_note(&self) -> String {
-        self.note_for(self.bitrate())
-    }
-
-    pub fn note_for(&self, rung: u32) -> String {
-        self.note_for_limits(rung, self.effective_limits(), &self.bitrates)
-    }
-
-    fn resample_target_hz(&self, choice: &Encoder) -> Option<(u32, u32)> {
-        let name = choice.name.as_deref()?;
+    fn resample_info(&self, choice: &Encoder) -> Option<encode_protocol::ResampleInfo> {
         let src = self.source.sample_rate_hz?;
-        let cap = encode_protocol::max_sample_rate_hz(name)?;
-        (src > cap).then_some((src, cap))
+        let caps = choice.capabilities()?;
+        encode_protocol::resample_target(src, &caps.sample_rates)
     }
 
-    pub fn has_any_warning(&self) -> bool {
+    pub fn has_any_alert(&self) -> bool {
         self.every
             .iter()
-            .any(|choice| self.warning_for(choice).is_some())
+            .any(|choice| self.non_availability_alert_for(choice).is_some())
+            || self
+                .choices()
+                .iter()
+                .any(|choice| self.incompatibility_reason_for(choice).is_some() && self.feasible_plans_for(choice).is_empty())
     }
 
-    fn warning_for(&self, choice: &Encoder) -> Option<String> {
+    fn non_availability_alert_for(&self, choice: &Encoder) -> Option<EncodeAlert> {
         let lossy_to_lossless = self.source_quality == crate::model::AudioQuality::Lossy
             && choice.rate_mode() == EncoderRateMode::Lossless;
-        let resample = self.resample_target_hz(choice);
+        let resample = self.resample_info(choice);
         match (lossy_to_lossless, resample) {
-            (true, Some((src, cap))) => Some(format!(
+            (true, Some(info)) => Some(EncodeAlert::Warning(format!(
                 " \u{25b2} lossy \u{2192} lossless inflates size \u{b7} resamples {} \u{2192} {} ",
-                format_sample_rate_khz(src),
-                format_sample_rate_khz(cap)
+                format_sample_rate_khz(info.source_hz),
+                format_sample_rate_khz(info.target_hz)
+            ))),
+            (true, None) => Some(EncodeAlert::Warning(
+                " \u{25b2} lossy \u{2192} lossless inflates size without recovering quality "
+                    .to_owned(),
             )),
-            (true, None) => {
-                Some(" \u{25b2} lossy \u{2192} lossless inflates size without recovering quality ".to_owned())
-            }
-            (false, Some((src, cap))) => Some(format!(
+            (false, Some(info)) if info.downsamples() => Some(EncodeAlert::Warning(format!(
                 " \u{25b2} resamples {} \u{2192} {} ",
-                format_sample_rate_khz(src),
-                format_sample_rate_khz(cap)
-            )),
+                format_sample_rate_khz(info.source_hz),
+                format_sample_rate_khz(info.target_hz)
+            ))),
+            (false, Some(info)) => Some(EncodeAlert::Note(format!(
+                "resamples {} \u{2192} {}",
+                format_sample_rate_khz(info.source_hz),
+                format_sample_rate_khz(info.target_hz)
+            ))),
             (false, None) => None,
         }
     }
 
-    pub fn warning(&self) -> Option<String> {
+    fn alert_for(&self, choice: &Encoder) -> Option<EncodeAlert> {
+        if !choice.is_copy() && self.feasible_plans_for(choice).is_empty() {
+            let reason = self
+                .incompatibility_reason_for(choice)
+                .unwrap_or_else(|| "incompatible with this track".to_owned());
+            return Some(EncodeAlert::Warning(format!(" \u{25b2} {reason} ")));
+        }
+        self.non_availability_alert_for(choice)
+    }
+
+    pub fn alert(&self) -> Option<EncodeAlert> {
         let choice = *self.choices().get(self.at)?;
-        self.warning_for(choice)
+        self.alert_for(choice)
     }
 
     pub fn source_summary(&self) -> String {
@@ -821,18 +918,24 @@ impl Encode {
         let Some(choice) = self.choices().get(self.at).copied() else {
             return "copy".to_owned();
         };
-        let known_ch = self.selected_channels().channels().or(self.source.channels);
-        match (choice.rate_mode(), choice.name.as_deref()) {
-            (EncoderRateMode::Copy, _) | (_, None) => "copy".to_owned(),
-            (EncoderRateMode::Lossless, Some(name)) => match known_ch {
+        let Some(name) = choice.name() else {
+            return "copy".to_owned();
+        };
+        let SelectedPlan::Plan(plan) = self.selected_plan() else {
+            return format!("{name} \u{b7} unavailable");
+        };
+        let known_ch = plan.channels().or(self.source.channels);
+        match choice.rate_mode() {
+            EncoderRateMode::Copy => "copy".to_owned(),
+            EncoderRateMode::Lossless => match known_ch {
                 Some(ch) => format!("{name} \u{b7} lossless \u{b7} {}", channel_count_label(ch)),
                 None => format!("{name} \u{b7} lossless"),
             },
-            (EncoderRateMode::FixedBitrate, Some(name)) => match known_ch {
+            EncoderRateMode::FixedBitrate => match known_ch {
                 Some(ch) => format!("{name} \u{b7} {}", channel_count_label(ch)),
                 None => name.to_owned(),
             },
-            (EncoderRateMode::VariableBitrate, Some(name)) => match known_ch {
+            EncoderRateMode::VariableBitrate => match known_ch {
                 Some(ch) => {
                     let rate = bitrate_with_per_channel(self.bitrate(), ch);
                     format!("{name} \u{b7} {rate} \u{b7} {}", channel_count_label(ch))
@@ -852,21 +955,47 @@ impl Encode {
         let mut best_w = crate::layout::display_width(&best_summary);
 
         for choice in &self.every {
-            let Some(name) = choice.name.as_deref() else {
+            let Some(name) = choice.name() else {
                 continue;
             };
-            for opt in self.channel_options_for(name) {
-                let limits = self.effective_limits_for(name, opt);
-                let eff_ch = self.source.effective_channels(limits);
-                let ch = channel_count_label(eff_ch);
+            let plans = self.feasible_plans_for(choice);
+            if plans.is_empty() {
+                let candidate = format!("{from}  \u{2192}  {name} \u{b7} unavailable");
+                let w = crate::layout::display_width(&candidate);
+                if w > best_w {
+                    best_w = w;
+                    best_summary = candidate;
+                }
+                continue;
+            }
+            let limits = self.effective_limits_for(name);
+            for opt in plans {
+                let eff_ch = opt.channels().or(self.source.channels);
                 let to = match choice.rate_mode() {
                     EncoderRateMode::Copy => "copy".to_owned(),
-                    EncoderRateMode::Lossless => format!("{name} \u{b7} lossless \u{b7} {ch}"),
-                    EncoderRateMode::FixedBitrate => format!("{name} \u{b7} {ch}"),
+                    EncoderRateMode::Lossless => match eff_ch {
+                        Some(ch) => {
+                            format!("{name} \u{b7} lossless \u{b7} {}", channel_count_label(ch))
+                        }
+                        None => format!("{name} \u{b7} lossless"),
+                    },
+                    EncoderRateMode::FixedBitrate => match eff_ch {
+                        Some(ch) => format!("{name} \u{b7} {}", channel_count_label(ch)),
+                        None => name.to_owned(),
+                    },
                     EncoderRateMode::VariableBitrate => {
-                        let top = self.ladder_for_limits(name, limits).last().copied().unwrap_or(0);
-                        let rate = bitrate_with_per_channel(top, eff_ch);
-                        format!("{name} \u{b7} {rate} \u{b7} {ch}")
+                        let top = self
+                            .ladder_for_limits(name, limits, eff_ch)
+                            .last()
+                            .copied()
+                            .unwrap_or(0);
+                        match eff_ch {
+                            Some(ch) => {
+                                let rate = bitrate_with_per_channel(top, ch);
+                                format!("{name} \u{b7} {rate} \u{b7} {}", channel_count_label(ch))
+                            }
+                            None => format!("{name} \u{b7} {top}k"),
+                        }
                     }
                 };
                 let candidate = format!("{from}  \u{2192}  {to}");
@@ -881,87 +1010,13 @@ impl Encode {
         best_summary
     }
 
-    pub fn widest_warning(&self) -> String {
+    pub fn widest_alert(&self) -> String {
         self.every
             .iter()
-            .filter_map(|choice| self.warning_for(choice))
-            .max_by_key(|warning| crate::layout::display_width(warning))
+            .filter_map(|choice| self.non_availability_alert_for(choice))
+            .map(|alert| alert.text().to_owned())
+            .max_by_key(|text| crate::layout::display_width(text))
             .unwrap_or_default()
-    }
-
-    fn note_for_limits(&self, rung: u32, limits: CodecLimits, rungs: &[u32]) -> String {
-        let source_channels = self.source.channels();
-        let channels = self.source.effective_channels(limits);
-        let each = rung / u32::from(channels).max(1);
-        let downmix = (channels < source_channels)
-            .then(|| format!("downmixed from {source_channels} ch"));
-
-        let source_note = match self.source.bitrate_bps.filter(|bits| *bits > 0) {
-            Some(bits) => {
-                let src_kbps = u32::try_from(bits / 1000).unwrap_or(u32::MAX);
-                if Self::rungs_capped_at_source(rungs, channels, src_kbps) {
-                    Some(format!("capped at source {src_kbps}k"))
-                } else {
-                    Some(format!("source {src_kbps}k"))
-                }
-            }
-            None => None,
-        };
-
-        match (downmix, source_note) {
-            (Some(dm), Some(src)) => format!("{channels} ch, {each}k each ({dm}; {src})"),
-            (Some(dm), None) => format!("{channels} ch, {each}k each ({dm})"),
-            (None, Some(src)) => format!("{channels} ch, {each}k each ({src})"),
-            (None, None) => format!("{channels} ch, {each}k each"),
-        }
-    }
-
-    /// Returns the widest bitrate ribbon + note across all available encoders so the
-    /// dialog width stays constant regardless of which codec row is highlighted.
-    pub fn widest_bitrate_row(&self) -> String {
-        let mut widest = " bitrate (kb/s)  \u{2014}".to_owned();
-        let mut best_len = crate::layout::display_width(&widest);
-
-        for choice in &self.every {
-            let Some(name) = choice.name.as_deref() else {
-                continue;
-            };
-            if choice.rate_mode() != EncoderRateMode::VariableBitrate {
-                continue;
-            }
-            for opt in self.channel_options_for(name) {
-                let limits = self.effective_limits_for(name, opt);
-                let rungs = self.ladder_for_limits(name, limits);
-                if rungs.is_empty() {
-                    continue;
-                }
-                let ribbon: String = rungs
-                    .iter()
-                    .map(|rung| format!(" {rung} "))
-                    .collect::<Vec<_>>()
-                    .join("");
-                let note = rungs
-                    .iter()
-                    .map(|rung| self.note_for_limits(*rung, limits, &rungs))
-                    .max_by_key(|note| crate::layout::display_width(note))
-                    .unwrap_or_default();
-                let candidate = format!(" {ribbon}   {note}");
-                let len = crate::layout::display_width(&candidate);
-                if len > best_len {
-                    best_len = len;
-                    widest = candidate;
-                }
-            }
-        }
-        widest
-    }
-
-    fn rungs_capped_at_source(rungs: &[u32], channels: u16, source_kbps: u32) -> bool {
-        const TOP_PER_CHANNEL: u32 = 128;
-        let full = TOP_PER_CHANNEL * u32::from(channels).max(1);
-        rungs
-            .last()
-            .is_some_and(|top| *top <= source_kbps && *top < full)
     }
 
     pub fn rungs(&self) -> &[u32] {
@@ -977,9 +1032,11 @@ impl Encode {
     }
 
     pub fn takes_bitrate(&self) -> bool {
-        self.choices()
-            .get(self.at)
-            .is_some_and(|choice| choice.rate_mode() == EncoderRateMode::VariableBitrate)
+        self.selected_plan() != SelectedPlan::Unavailable
+            && self
+                .choices()
+                .get(self.at)
+                .is_some_and(|choice| choice.rate_mode() == EncoderRateMode::VariableBitrate)
             && !self.bitrates.is_empty()
     }
 
@@ -1134,12 +1191,9 @@ impl EncodeAction {
         match self {
             Self::Cross(_) | Self::CyclePanel(_) => setup.enabled_panels().len() > 1,
             Self::Widen => {
-                setup.has_more()
-                    && setup
-                        .every
-                        .iter()
-                        .any(|choice| choice.common || choice.name.is_none())
+                setup.has_more() && setup.every.iter().any(Encoder::is_common)
             }
+            Self::Start => setup.selected_plan() != SelectedPlan::Unavailable,
             _ => true,
         }
     }
@@ -1243,6 +1297,27 @@ pub fn widest_encode_keys_row() -> String {
 impl App {
     pub fn learn_encoders(&mut self, encoders: Encoders) {
         self.encoders = encoders;
+    }
+
+    pub fn refresh_encoder_capabilities(&mut self, listed: Vec<Encoder>) {
+        self.encoders = Encoders::Ready(listed.clone());
+        if let Mode::Encoding(setup) = &mut self.mode {
+            let was = setup
+                .choices()
+                .get(setup.at)
+                .and_then(|choice| choice.name().map(str::to_owned));
+            setup.every = listed;
+            setup.at = was
+                .and_then(|name| {
+                    setup
+                        .choices()
+                        .iter()
+                        .position(|choice| choice.name() == Some(name.as_str()))
+                })
+                .unwrap_or(0);
+            setup.refresh_ladder();
+            setup.clamp_panel();
+        }
     }
 
     pub fn encoding(&self) -> Option<&Encode> {
@@ -1393,7 +1468,7 @@ impl App {
         };
 
         let every = self.encoders.ready().unwrap_or_default().to_vec();
-        let all = !every.iter().any(|choice| choice.common || choice.name.is_none());
+        let all = !every.iter().any(Encoder::is_common);
 
         let mut encode = Encode {
             track: track.id.clone(),
@@ -1410,21 +1485,25 @@ impl App {
             bitrate_at: source.default_rung(),
             source,
         };
-        encode.at = encode
-            .choices()
+        let choices = encode.choices();
+        encode.at = choices
             .iter()
             .position(|choice| {
-                encode.is_current_codec(choice.name.as_deref())
-                    && choice
-                        .name
-                        .as_deref()
-                        .is_some_and(|name| encode.can_keep_with(name))
+                encode.is_current_codec(choice.name())
+                    && encode
+                        .feasible_plans_for(choice)
+                        .contains(&encode_protocol::ChannelPlan::Keep)
             })
             .or_else(|| {
-                encode
-                    .choices()
+                choices.iter().position(|choice| {
+                    encode.is_current_codec(choice.name())
+                        && !encode.feasible_plans_for(choice).is_empty()
+                })
+            })
+            .or_else(|| {
+                choices
                     .iter()
-                    .position(|choice| encode.is_current_codec(choice.name.as_deref()))
+                    .position(|choice| choice.is_copy() || !encode.feasible_plans_for(choice).is_empty())
             })
             .unwrap_or(0);
         encode.refresh_ladder();
@@ -1478,7 +1557,9 @@ impl App {
                 }
             }
             EncodeAction::Widen => {
-                self.widen_encode();
+                if self.widen_encode() {
+                    return Some(Request::LoadAllEncoders);
+                }
             }
             EncodeAction::Cancel => self.stop_encoding(),
             EncodeAction::Start => return self.commit_encode(),
@@ -1499,10 +1580,7 @@ impl App {
 
     pub fn widen_encode(&mut self) -> bool {
         match &mut self.mode {
-            Mode::Encoding(setup) => {
-                setup.widen();
-                true
-            }
+            Mode::Encoding(setup) => setup.widen(),
             _ => false,
         }
     }
@@ -1536,30 +1614,59 @@ impl App {
     }
 
     pub fn commit_encode(&mut self) -> Option<Request> {
-        let Mode::Encoding(setup) = std::mem::take(&mut self.mode) else {
-            return None;
-        };
-        let choice = setup.choices().get(setup.at).copied()?;
-        let channels = setup.selected_channels();
-        let spec = match (choice.rate_mode(), choice.name.clone()) {
-            (EncoderRateMode::Copy, _) | (_, None) => encode_protocol::EncodeSpec::Copy,
-            (EncoderRateMode::Lossless | EncoderRateMode::FixedBitrate, Some(codec)) => {
-                encode_protocol::EncodeSpec::NoBitrate { codec, channels }
+        let (track, spec) = {
+            let Mode::Encoding(setup) = &self.mode else {
+                return None;
+            };
+            let choice = *setup.choices().get(setup.at)?;
+            let plan = setup.selected_plan();
+            if plan == SelectedPlan::Unavailable {
+                let reason = setup
+                    .incompatibility_reason_for(choice)
+                    .unwrap_or_else(|| "selected encoder is incompatible with this track".to_owned());
+                self.set_error(reason);
+                return None;
             }
-            (EncoderRateMode::VariableBitrate, Some(codec)) => {
-                let bitrate = setup.takes_bitrate().then(|| format!("{}k", setup.bitrate()));
-                encode_protocol::EncodeSpec::Lossy {
-                    codec,
-                    bitrate,
-                    channels,
+            let spec = match (choice, plan) {
+                (Encoder::Copy { .. }, _) | (_, SelectedPlan::Copy) => {
+                    encode_protocol::EncodeSpec::Copy
                 }
-            }
+                (
+                    Encoder::Codec {
+                        name, rate_mode, ..
+                    },
+                    SelectedPlan::Plan(channels),
+                ) => match rate_mode {
+                    encode_protocol::RateMode::Lossless
+                    | encode_protocol::RateMode::FixedBitrate => {
+                        encode_protocol::EncodeSpec::no_bitrate(name.clone(), channels)
+                    }
+                    encode_protocol::RateMode::VariableBitrate => {
+                        let bitrate = setup
+                            .takes_bitrate()
+                            .then(|| setup.bitrate())
+                            .and_then(std::num::NonZeroU32::new)
+                            .and_then(encode_protocol::Bitrate::from_kbps);
+                        match encode_protocol::EncodeSpec::transcode(
+                            name.clone(),
+                            bitrate,
+                            channels,
+                        ) {
+                            Ok(spec) => spec,
+                            Err(err) => {
+                                self.set_error(err.to_string());
+                                return None;
+                            }
+                        }
+                    }
+                },
+                (_, SelectedPlan::Unavailable) => unreachable!(),
+            };
+            (setup.track.clone(), spec)
         };
+        self.mode = Mode::Browsing;
 
-        Some(Request::Encode {
-            track: setup.track,
-            spec,
-        })
+        Some(Request::Encode { track, spec })
     }
 }
 
@@ -1568,33 +1675,43 @@ mod tests {
     use super::super::{Action, Effect, Focus};
     use super::*;
 
+    fn caps(layouts: &[&str], sample_rates: &[u32]) -> Option<encode_protocol::EncoderCapabilities> {
+        Some(encode_protocol::EncoderCapabilities {
+            layouts: layouts.iter().map(|s| (*s).to_owned()).collect(),
+            sample_rates: sample_rates.to_vec(),
+            sample_formats: Vec::new(),
+        })
+    }
+
+    fn codec(name: &str) -> encode_protocol::CodecName {
+        encode_protocol::CodecName::parse(name).expect("valid codec")
+    }
+
     fn ffmpeg() -> Encoders {
         Encoders::Ready(vec![
-            Encoder {
-                name: Some("libopus".to_owned()),
-                description: "Opus".to_owned(),
-                common: true,
-                lossless: false,
-            },
-            Encoder {
-                name: Some("flac".to_owned()),
-                description: "FLAC".to_owned(),
-                common: true,
-                lossless: true,
-            },
-            Encoder {
-                name: Some("aac".to_owned()),
-                description: "AAC".to_owned(),
-                common: true,
-                lossless: false,
-            },
+            Encoder::codec(
+                "libopus",
+                "Opus",
+                true,
+                false,
+                caps(&[], &[48_000, 24_000, 16_000, 12_000, 8_000]),
+            ),
+            Encoder::codec("flac", "FLAC", true, true, None),
+            Encoder::codec(
+                "aac",
+                "AAC",
+                true,
+                false,
+                caps(
+                    &[],
+                    &[
+                        96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000,
+                        12_000, 11_025, 8_000, 7_350,
+                    ],
+                ),
+            ),
             // Off the shortlist, as most of ffmpeg's are.
-            Encoder {
-                name: Some("adpcm_adx".to_owned()),
-                description: "ADX".to_owned(),
-                common: false,
-                lossless: false,
-            },
+            Encoder::codec("adpcm_adx", "ADX", false, false, None),
         ])
     }
 
@@ -1603,6 +1720,7 @@ mod tests {
     fn five_one() -> Source {
         Source {
             channels: Some(6),
+            layout: Some("5.1".to_owned()),
             bitrate_bps: Some(448_000),
             ..Source::default()
         }
@@ -1743,7 +1861,7 @@ mod tests {
              is what esc means, not a row at the top of every list"
         );
         assert!(
-            setup.choices()[0].name.is_some(),
+            setup.choices()[0].name().is_some(),
             "the list starts with a real encoder"
         );
 
@@ -1751,7 +1869,7 @@ mod tests {
         let lossless = setup
             .choices()
             .iter()
-            .position(|choice| choice.name.as_deref() == Some("flac"))
+            .position(|choice| choice.name() == Some("flac"))
             .expect("the shortlist has a lossless encoder");
 
         for _ in 0..lossless {
@@ -1771,10 +1889,10 @@ mod tests {
             app.commit_encode(),
             Some(Request::Encode {
                 track: "t2".to_owned(),
-                spec: encode_protocol::EncodeSpec::NoBitrate {
-                    codec: "flac".to_owned(),
-                    channels: encode_protocol::ChannelPlan::Keep,
-                },
+                spec: encode_protocol::EncodeSpec::no_bitrate(
+                    codec("flac"),
+                    encode_protocol::ChannelPlan::Keep,
+                ),
             }),
             "and it sends no bitrate"
         );
@@ -1791,9 +1909,9 @@ mod tests {
         assert!(setup.takes_bitrate(), "opus takes one");
         assert_eq!(setup.bitrate(), 384, "64k a channel over six channels");
         assert!(
-            setup.bitrate_note().contains("6 ch"),
+            setup.target_summary().contains("6 ch"),
             "it says what the number is made of: {}",
-            setup.bitrate_note()
+            setup.target_summary()
         );
 
         // Nothing above what the source already is: re-encoding lossy audio upward spends space to keep the artefacts it came with.
@@ -1814,6 +1932,12 @@ mod tests {
             128,
             "64k a channel over two"
         );
+
+        // Unknown channel count uses a channel-agnostic ladder and never invents stereo.
+        let unknown = Source::default();
+        assert_eq!(unknown.ladder(), vec![64, 96, 128, 160, 192, 256]);
+        assert_eq!(unknown.ladder()[unknown.default_rung()], 128);
+        assert_eq!(per_channel_kbps(u32::MAX, 2), u64::from(u32::MAX) / 2 + 1);
     }
 
     #[test]
@@ -1824,17 +1948,17 @@ mod tests {
         app.step_encode(true);
 
         let setup = app.encoding().expect("the box");
-        assert_eq!(setup.choices()[setup.at()].name.as_deref(), Some("flac"));
+        assert_eq!(setup.choices()[setup.at()].name(), Some("flac"));
         assert!(!setup.takes_bitrate(), "flac was offered a bitrate");
 
         assert_eq!(
             app.commit_encode(),
             Some(Request::Encode {
                 track: "t2".to_owned(),
-                spec: encode_protocol::EncodeSpec::NoBitrate {
-                    codec: "flac".to_owned(),
-                    channels: encode_protocol::ChannelPlan::Keep,
-                },
+                spec: encode_protocol::EncodeSpec::no_bitrate(
+                    codec("flac"),
+                    encode_protocol::ChannelPlan::Keep,
+                ),
             }),
             "a bitrate was sent for a lossless encoder"
         );
@@ -1898,7 +2022,12 @@ mod tests {
 
         let wanted = app
             .encoding()
-            .and_then(|setup| setup.choices().get(setup.at()).and_then(|c| c.name.clone()))
+            .and_then(|setup| {
+                setup
+                    .choices()
+                    .get(setup.at())
+                    .and_then(|c| c.name().map(str::to_owned))
+            })
             .expect("a named encoder");
         assert_eq!(wanted, "libopus", "the fixture's first encoder");
 
@@ -2153,12 +2282,7 @@ mod tests {
         use crossterm::event::{KeyCode, KeyModifiers};
 
         let encoders: Vec<Encoder> = (0..25)
-            .map(|i| Encoder {
-                name: Some(format!("codec_{i:02}")),
-                description: format!("Codec {i}"),
-                common: true,
-                lossless: false,
-            })
+            .map(|i| Encoder::codec(format!("codec_{i:02}"), format!("Codec {i}"), true, false, None))
             .collect();
         let mut app = at_audio(Encoders::Ready(encoders));
         app.open_encode(five_one());
@@ -2201,12 +2325,13 @@ mod tests {
         };
         assert_eq!(huge.ladder(), vec![64, 96, 128, 160, 192, 256]);
 
-        let uncommon_only = Encoders::Ready(vec![Encoder {
-            name: Some("pcm_s16le".to_owned()),
-            description: "PCM 16-bit".to_owned(),
-            common: false,
-            lossless: true,
-        }]);
+        let uncommon_only = Encoders::Ready(vec![Encoder::codec(
+            "pcm_s16le",
+            "PCM 16-bit",
+            false,
+            true,
+            None,
+        )]);
         let mut app = at_audio(uncommon_only);
         app.open_encode(zero);
         let setup = app.encoding().expect("encode dialog");
@@ -2314,21 +2439,17 @@ mod tests {
     }
 
     #[test]
-    fn codec_limits_cap_surround_and_low_bitrate_note_does_not_claim_capped() {
+    fn codec_limits_cap_surround_and_low_bitrate_footnote_stays_empty() {
         let low = Source {
             channels: Some(2),
+            layout: Some("stereo".to_owned()),
             bitrate_bps: Some(48_000),
             ..Source::default()
         };
         let enc = Encode {
             track: "t0".into(),
             subject: "aud".into(),
-            every: vec![Encoder {
-                name: Some("libopus".into()),
-                description: "Opus".into(),
-                common: true,
-                lossless: false,
-            }],
+            every: vec![Encoder::codec("libopus", "Opus", true, false, None)],
             all: false,
             at: 0,
             panel: EncodePanel::Codec,
@@ -2341,30 +2462,27 @@ mod tests {
             source: low,
         };
         assert_eq!(enc.bitrate(), 64);
-        assert_eq!(enc.bitrate_note(), "2 ch, 32k each (source 48k)");
+        assert!(enc.bitrate_footnote_lines().is_empty());
 
         let mut app = at_audio(Encoders::Ready(vec![
-            Encoder {
-                name: Some("libopus".into()),
-                description: "Opus".into(),
-                common: true,
-                lossless: false,
-            },
-            Encoder {
-                name: Some("libmp3lame".into()),
-                description: "MP3".into(),
-                common: true,
-                lossless: false,
-            },
+            Encoder::codec("libopus", "Opus", true, false, None),
+            Encoder::codec(
+                "libmp3lame",
+                "MP3",
+                true,
+                false,
+                caps(&["mono", "stereo"], &[48_000, 44_100]),
+            ),
         ]));
         app.open_encode(five_one());
         app.step_encode(true);
         let mp3 = app.encoding().expect("mp3 encode dialog");
         assert!(mp3.bitrate() <= 320, "mp3 capped at 320: {}", mp3.bitrate());
-        assert!(
-            mp3.bitrate_note().contains("downmixed from 6 ch"),
-            "expected downmix notice, got {}",
-            mp3.bitrate_note()
+        assert_eq!(
+            mp3.selected_plan(),
+            SelectedPlan::Plan(encode_protocol::ChannelPlan::Downmix(
+                encode_protocol::DownmixTarget::Stereo
+            ))
         );
     }
 
@@ -2430,6 +2548,7 @@ mod tests {
         let mut app = at_audio(ffmpeg());
         app.open_encode(Source {
             channels: Some(8),
+            layout: Some("7.1".to_owned()),
             bitrate_bps: Some(1_500_000),
             ..Source::default()
         });
@@ -2443,7 +2562,7 @@ mod tests {
                 ChannelPlan::Downmix(DownmixTarget::Mono),
             ]
         );
-        assert_eq!(setup.selected_channels(), ChannelPlan::Keep);
+        assert_eq!(setup.selected_plan(), SelectedPlan::Plan(ChannelPlan::Keep));
         assert_eq!(setup.bitrate(), 384);
 
         // Tab through Codec -> Bitrate -> Channels, and BackTab wraps cleanly.
@@ -2463,19 +2582,28 @@ mod tests {
         // Move down through 5.1 -> stereo -> mono inside Channels.
         app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
         let setup = app.encoding().expect("box");
-        assert_eq!(setup.selected_channels(), ChannelPlan::Downmix(DownmixTarget::Surround51));
+        assert_eq!(
+            setup.selected_plan(),
+            SelectedPlan::Plan(ChannelPlan::Downmix(DownmixTarget::Surround51))
+        );
         assert_eq!(setup.rungs(), &[192, 288, 384, 480]);
         assert_eq!(setup.bitrate(), 384);
 
         app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
         let setup = app.encoding().expect("box");
-        assert_eq!(setup.selected_channels(), ChannelPlan::Downmix(DownmixTarget::Stereo));
+        assert_eq!(
+            setup.selected_plan(),
+            SelectedPlan::Plan(ChannelPlan::Downmix(DownmixTarget::Stereo))
+        );
         assert_eq!(setup.rungs(), &[64, 96, 128, 160, 192, 256]);
         assert_eq!(setup.bitrate(), 128);
 
         app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
         let setup = app.encoding().expect("box");
-        assert_eq!(setup.selected_channels(), ChannelPlan::Downmix(DownmixTarget::Mono));
+        assert_eq!(
+            setup.selected_plan(),
+            SelectedPlan::Plan(ChannelPlan::Downmix(DownmixTarget::Mono))
+        );
         assert_eq!(setup.rungs(), &[32, 48, 64, 80, 96, 128]);
         assert_eq!(setup.bitrate(), 64);
 
@@ -2483,26 +2611,26 @@ mod tests {
             app.commit_encode(),
             Some(Request::Encode {
                 track: "t2".to_owned(),
-                spec: EncodeSpec::Lossy {
-                    codec: "libopus".to_owned(),
-                    bitrate: Some("64k".to_owned()),
-                    channels: ChannelPlan::Downmix(DownmixTarget::Mono),
-                },
+                spec: EncodeSpec::transcode(
+                    codec("libopus"),
+                    Some(encode_protocol::Bitrate::parse("64k").unwrap()),
+                    ChannelPlan::Downmix(DownmixTarget::Mono),
+                )
+                .unwrap(),
             })
         );
 
         // Uncapped codec (`aac`) steps 512k -> 384k -> 128k -> 64k cleanly across 8 -> 6 -> 2 -> 1 ch.
         app.open_encode(Source {
             channels: Some(8),
+            layout: Some("7.1".to_owned()),
             bitrate_bps: Some(1_500_000),
             ..Source::default()
         });
         app.step_encode(true);
         app.step_encode(true);
         assert_eq!(
-            app.encoding().expect("box").choices()[app.encoding().expect("box").at()]
-                .name
-                .as_deref(),
+            app.encoding().expect("box").choices()[app.encoding().expect("box").at()].name(),
             Some("aac")
         );
         assert_eq!(app.encoding().expect("box").bitrate(), 512, "8 ch * 64k uncapped");
@@ -2528,14 +2656,16 @@ mod tests {
         assert_eq!(app.encoding().expect("box").panel(), EncodePanel::Codec);
 
         // On `libmp3lame` (max 2 ch), 7.1 omits impossible `keep` and `5.1`, leaving [stereo, mono].
-        let mut mp3_app = at_audio(Encoders::Ready(vec![Encoder {
-            name: Some("libmp3lame".into()),
-            description: "MP3".into(),
-            common: true,
-            lossless: false,
-        }]));
+        let mut mp3_app = at_audio(Encoders::Ready(vec![Encoder::codec(
+            "libmp3lame",
+            "MP3",
+            true,
+            false,
+            caps(&["mono", "stereo"], &[48_000, 44_100]),
+        )]));
         mp3_app.open_encode(Source {
             channels: Some(8),
+            layout: Some("7.1".to_owned()),
             bitrate_bps: Some(1_500_000),
             ..Source::default()
         });
@@ -2547,42 +2677,45 @@ mod tests {
             ]
         );
         assert_eq!(
-            mp3_app.encoding().expect("box").selected_channels(),
-            ChannelPlan::Downmix(DownmixTarget::Stereo)
+            mp3_app.encoding().expect("box").selected_plan(),
+            SelectedPlan::Plan(ChannelPlan::Downmix(DownmixTarget::Stereo))
         );
         mp3_app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
         mp3_app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
         mp3_app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
         assert_eq!(
-            mp3_app.encoding().expect("box").selected_channels(),
-            ChannelPlan::Downmix(DownmixTarget::Mono)
+            mp3_app.encoding().expect("box").selected_plan(),
+            SelectedPlan::Plan(ChannelPlan::Downmix(DownmixTarget::Mono))
         );
         mp3_app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
         assert_eq!(
-            mp3_app.encoding().expect("box").selected_channels(),
-            ChannelPlan::Downmix(DownmixTarget::Stereo)
+            mp3_app.encoding().expect("box").selected_plan(),
+            SelectedPlan::Plan(ChannelPlan::Downmix(DownmixTarget::Stereo))
         );
         assert_eq!(
             mp3_app.commit_encode(),
             Some(Request::Encode {
                 track: "t2".to_owned(),
-                spec: EncodeSpec::Lossy {
-                    codec: "libmp3lame".to_owned(),
-                    bitrate: Some("128k".to_owned()),
-                    channels: ChannelPlan::Downmix(DownmixTarget::Stereo),
-                },
+                spec: EncodeSpec::transcode(
+                    codec("libmp3lame"),
+                    Some(encode_protocol::Bitrate::parse("128k").unwrap()),
+                    ChannelPlan::Downmix(DownmixTarget::Stereo),
+                )
+                .unwrap(),
             })
         );
 
         // On `ac3` (max 6 ch), 7.1 omits impossible `keep` and defaults explicitly to 5.1.
-        let mut ac3_app = at_audio(Encoders::Ready(vec![Encoder {
-            name: Some("ac3".into()),
-            description: "AC-3".into(),
-            common: true,
-            lossless: false,
-        }]));
+        let mut ac3_app = at_audio(Encoders::Ready(vec![Encoder::codec(
+            "ac3",
+            "AC-3",
+            true,
+            false,
+            caps(&["mono", "stereo", "5.1", "5.1(side)"], &[48_000, 44_100, 32_000]),
+        )]));
         ac3_app.open_encode(Source {
             channels: Some(8),
+            layout: Some("7.1".to_owned()),
             bitrate_bps: Some(1_500_000),
             ..Source::default()
         });
@@ -2595,8 +2728,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            ac3_app.encoding().expect("box").selected_channels(),
-            ChannelPlan::Downmix(DownmixTarget::Surround51)
+            ac3_app.encoding().expect("box").selected_plan(),
+            SelectedPlan::Plan(ChannelPlan::Downmix(DownmixTarget::Surround51))
         );
         assert!(
             ac3_app.encoding().expect("box").target_summary().ends_with("6 ch"),
@@ -2612,61 +2745,61 @@ mod tests {
 
         // Switching libopus -> ac3 -> libmp3lame -> libopus clamps explicitly while preserving `keep`.
         let mut switch_app = at_audio(Encoders::Ready(vec![
-            Encoder {
-                name: Some("libopus".into()),
-                description: "Opus".into(),
-                common: true,
-                lossless: false,
-            },
-            Encoder {
-                name: Some("ac3".into()),
-                description: "AC-3".into(),
-                common: true,
-                lossless: false,
-            },
-            Encoder {
-                name: Some("libmp3lame".into()),
-                description: "MP3".into(),
-                common: true,
-                lossless: false,
-            },
+            Encoder::codec("libopus", "Opus", true, false, None),
+            Encoder::codec(
+                "ac3",
+                "AC-3",
+                true,
+                false,
+                caps(&["mono", "stereo", "5.1", "5.1(side)"], &[48_000, 44_100, 32_000]),
+            ),
+            Encoder::codec(
+                "libmp3lame",
+                "MP3",
+                true,
+                false,
+                caps(&["mono", "stereo"], &[48_000, 44_100]),
+            ),
         ]));
         switch_app.open_encode(Source {
             channels: Some(8),
+            layout: Some("7.1".to_owned()),
             bitrate_bps: Some(1_500_000),
             ..Source::default()
         });
-        // `at_audio` is AC-3, so `open_encode` preselects `ac3` (Surround51); switching to
-        // libopus -> ac3 -> libmp3lame -> libopus clamps explicitly while preserving `keep`.
         assert_eq!(
-            switch_app.encoding().expect("box").selected_channels(),
-            ChannelPlan::Downmix(DownmixTarget::Surround51)
+            switch_app.encoding().expect("box").selected_plan(),
+            SelectedPlan::Plan(ChannelPlan::Downmix(DownmixTarget::Surround51))
         );
         switch_app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
-        assert_eq!(switch_app.encoding().expect("box").selected_channels(), ChannelPlan::Keep);
-        switch_app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
         assert_eq!(
-            switch_app.encoding().expect("box").selected_channels(),
-            ChannelPlan::Downmix(DownmixTarget::Surround51)
+            switch_app.encoding().expect("box").selected_plan(),
+            SelectedPlan::Plan(ChannelPlan::Keep)
         );
         switch_app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
         assert_eq!(
-            switch_app.encoding().expect("box").selected_channels(),
-            ChannelPlan::Downmix(DownmixTarget::Stereo)
+            switch_app.encoding().expect("box").selected_plan(),
+            SelectedPlan::Plan(ChannelPlan::Downmix(DownmixTarget::Surround51))
+        );
+        switch_app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(
+            switch_app.encoding().expect("box").selected_plan(),
+            SelectedPlan::Plan(ChannelPlan::Downmix(DownmixTarget::Stereo))
         );
         switch_app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
         switch_app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
-        assert_eq!(switch_app.encoding().expect("box").selected_channels(), ChannelPlan::Keep);
+        assert_eq!(
+            switch_app.encoding().expect("box").selected_plan(),
+            SelectedPlan::Plan(ChannelPlan::Keep)
+        );
 
-        // 10-ch source on libopus (max 8 ch) omits `keep` and defaults explicitly to 5.1 (6 ch).
-        let mut atmos_app = at_audio(Encoders::Ready(vec![Encoder {
-            name: Some("libopus".into()),
-            description: "Opus".into(),
-            common: true,
-            lossless: false,
-        }]));
+        // 10-ch Atmos source on libopus omits `keep` and defaults explicitly to 5.1 (6 ch).
+        let mut atmos_app = at_audio(Encoders::Ready(vec![Encoder::codec(
+            "libopus", "Opus", true, false, None,
+        )]));
         atmos_app.open_encode(Source {
             channels: Some(10),
+            layout: Some("5.1.4".to_owned()),
             bitrate_bps: Some(1_500_000),
             ..Source::default()
         });
@@ -2680,28 +2813,19 @@ mod tests {
             ]
         );
         assert_eq!(
-            atmos.selected_channels(),
-            ChannelPlan::Downmix(DownmixTarget::Surround51)
+            atmos.selected_plan(),
+            SelectedPlan::Plan(ChannelPlan::Downmix(DownmixTarget::Surround51))
         );
-        assert_eq!(atmos.effective_channels(), 6);
+        assert_eq!(atmos.effective_channels(), Some(6));
 
         // Pass-through disables both Bitrate & Channels and clears channels on commit.
         let mut pass_app = at_audio(Encoders::Ready(vec![
-            Encoder {
-                name: None,
-                description: "keep original stream".into(),
-                common: true,
-                lossless: false,
-            },
-            Encoder {
-                name: Some("libopus".into()),
-                description: "Opus".into(),
-                common: true,
-                lossless: false,
-            },
+            Encoder::copy("keep original stream"),
+            Encoder::codec("libopus", "Opus", true, false, None),
         ]));
         pass_app.open_encode(Source {
             channels: Some(6),
+            layout: Some("5.1".to_owned()),
             bitrate_bps: Some(448_000),
             ..Source::default()
         });
@@ -2709,14 +2833,14 @@ mod tests {
         assert!(pass_app.click_encode(EncodePanel::Channels, 1));
         assert_eq!(pass_app.encoding().expect("box").panel(), EncodePanel::Channels);
         assert_eq!(
-            pass_app.encoding().expect("box").selected_channels(),
-            ChannelPlan::Downmix(DownmixTarget::Stereo)
+            pass_app.encoding().expect("box").selected_plan(),
+            SelectedPlan::Plan(ChannelPlan::Downmix(DownmixTarget::Stereo))
         );
         assert!(pass_app.wheel_encode(EncodePanel::Bitrate, false));
         assert_eq!(pass_app.encoding().expect("box").panel(), EncodePanel::Channels);
         pass_app.step_encode(false);
         assert_eq!(pass_app.encoding().expect("box").panel(), EncodePanel::Codec);
-        assert_eq!(pass_app.encoding().expect("box").selected_channels(), ChannelPlan::Keep);
+        assert_eq!(pass_app.encoding().expect("box").selected_plan(), SelectedPlan::Copy);
         assert_eq!(
             pass_app.commit_encode(),
             Some(Request::Encode {
@@ -2729,6 +2853,7 @@ mod tests {
         let mut stereo = at_audio(ffmpeg());
         stereo.open_encode(Source {
             channels: Some(2),
+            layout: Some("stereo".to_owned()),
             bitrate_bps: Some(320_000),
             ..Source::default()
         });
@@ -2739,6 +2864,7 @@ mod tests {
         let mut mono = at_audio(ffmpeg());
         mono.open_encode(Source {
             channels: Some(1),
+            layout: Some("mono".to_owned()),
             bitrate_bps: Some(128_000),
             ..Source::default()
         });
@@ -2772,7 +2898,7 @@ mod tests {
         lossy_app.learn_encoders(ffmpeg());
         lossy_app.open_encode(five_one());
         let s = lossy_app.encoding().expect("box");
-        assert!(s.has_any_warning());
+        assert!(s.has_any_alert());
         assert_eq!(
             s.summary(),
             "AC-3 \u{b7} 448k (75k/ch) \u{b7} 6 ch  \u{2192}  libopus \u{b7} 384k (64k/ch) \u{b7} 6 ch"
@@ -2782,7 +2908,7 @@ mod tests {
             s.bitrate_footnote_lines(),
             vec!["capped at".to_owned(), "source 448k".to_owned()]
         );
-        assert_eq!(s.warning(), None);
+        assert_eq!(s.alert(), None);
 
         // Switching to FLAC warns about inflating size.
         lossy_app.step_encode(true);
@@ -2791,13 +2917,12 @@ mod tests {
             flac_s.summary(),
             "AC-3 \u{b7} 448k (75k/ch) \u{b7} 6 ch  \u{2192}  flac \u{b7} lossless \u{b7} 6 ch"
         );
-        assert!(
-            flac_s
-                .warning()
-                .as_deref()
-                .is_some_and(|w| w.contains("inflates size")),
-            "{:?}",
-            flac_s.warning()
+        assert_eq!(
+            flac_s.alert(),
+            Some(EncodeAlert::Warning(
+                " \u{25b2} lossy \u{2192} lossless inflates size without recovering quality "
+                    .to_owned()
+            ))
         );
 
         // Lossless DTS-HD Master Audio (A_DTS!) has NO warning at all.
@@ -2805,8 +2930,8 @@ mod tests {
         ma_app.learn_encoders(ffmpeg());
         ma_app.open_encode(five_one());
         let ma = ma_app.encoding().expect("box");
-        assert!(!ma.has_any_warning());
-        assert_eq!(ma.warning(), None);
+        assert!(!ma.has_any_alert());
+        assert_eq!(ma.alert(), None);
     }
 
     #[test]
@@ -2828,24 +2953,15 @@ mod tests {
         .expect("state");
 
         let encoders = Encoders::Ready(vec![
-            Encoder {
-                name: Some("libopus".into()),
-                description: "Opus".into(),
-                common: true,
-                lossless: false,
-            },
-            Encoder {
-                name: Some("ac3".into()),
-                description: "ATSC A/52A (AC-3)".into(),
-                common: true,
-                lossless: false,
-            },
+            Encoder::codec("libopus", "Opus", true, false, None),
+            Encoder::codec("ac3", "ATSC A/52A (AC-3)", true, false, None),
         ]);
 
         let mut app = App::new(state);
         app.learn_encoders(encoders);
         app.open_encode(Source {
             channels: Some(6),
+            layout: Some("5.1".to_owned()),
             bitrate_bps: Some(448_000),
             ..Source::default()
         });
@@ -2864,8 +2980,10 @@ mod tests {
         app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
         let ac3_stereo = app.encoding().expect("box");
         assert_eq!(
-            ac3_stereo.selected_channels(),
-            encode_protocol::ChannelPlan::Downmix(encode_protocol::DownmixTarget::Stereo)
+            ac3_stereo.selected_plan(),
+            SelectedPlan::Plan(encode_protocol::ChannelPlan::Downmix(
+                encode_protocol::DownmixTarget::Stereo
+            ))
         );
         assert_eq!(ac3_stereo.rungs(), &[64, 96, 128, 160, 192, 256]);
         assert_eq!(ac3_stereo.bitrate(), 128);
@@ -2879,8 +2997,10 @@ mod tests {
         let opus_mono = app.encoding().expect("box");
         assert_eq!(opus_mono.at(), 0);
         assert_eq!(
-            opus_mono.selected_channels(),
-            encode_protocol::ChannelPlan::Downmix(encode_protocol::DownmixTarget::Mono)
+            opus_mono.selected_plan(),
+            SelectedPlan::Plan(encode_protocol::ChannelPlan::Downmix(
+                encode_protocol::DownmixTarget::Mono
+            ))
         );
         assert!(!opus_mono.rungs().contains(&448));
         assert_eq!(opus_mono.bitrate(), 64);
@@ -2891,8 +3011,8 @@ mod tests {
         app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
         app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
         assert_eq!(
-            app.encoding().expect("box").selected_channels(),
-            encode_protocol::ChannelPlan::Keep
+            app.encoding().expect("box").selected_plan(),
+            SelectedPlan::Plan(encode_protocol::ChannelPlan::Keep)
         );
         app.key_in_encode(KeyCode::Left, KeyModifiers::NONE);
         // Set 192k (bottom rung) manually.
@@ -2920,6 +3040,7 @@ mod tests {
         // Stereo 96k -> mono still caps at total source (96k), while stereo 192k -> mono caps at 128k uncapped.
         app.open_encode(Source {
             channels: Some(2),
+            layout: Some("stereo".to_owned()),
             bitrate_bps: Some(96_000),
             ..Source::default()
         });
@@ -2928,8 +3049,10 @@ mod tests {
         app.key_in_encode(KeyCode::Down, KeyModifiers::NONE); // mono
         let mono_96 = app.encoding().expect("box");
         assert_eq!(
-            mono_96.selected_channels(),
-            encode_protocol::ChannelPlan::Downmix(encode_protocol::DownmixTarget::Mono)
+            mono_96.selected_plan(),
+            SelectedPlan::Plan(encode_protocol::ChannelPlan::Downmix(
+                encode_protocol::DownmixTarget::Mono
+            ))
         );
         assert_eq!(mono_96.rungs(), &[32, 48, 64, 80, 96]);
         assert_eq!(
@@ -2939,6 +3062,7 @@ mod tests {
 
         app.open_encode(Source {
             channels: Some(2),
+            layout: Some("stereo".to_owned()),
             bitrate_bps: Some(192_000),
             ..Source::default()
         });
@@ -2947,8 +3071,10 @@ mod tests {
         app.key_in_encode(KeyCode::Down, KeyModifiers::NONE); // mono
         let mono_192 = app.encoding().expect("box");
         assert_eq!(
-            mono_192.selected_channels(),
-            encode_protocol::ChannelPlan::Downmix(encode_protocol::DownmixTarget::Mono)
+            mono_192.selected_plan(),
+            SelectedPlan::Plan(encode_protocol::ChannelPlan::Downmix(
+                encode_protocol::DownmixTarget::Mono
+            ))
         );
         assert_eq!(mono_192.rungs(), &[32, 48, 64, 80, 96, 128]);
         assert!(mono_192.bitrate_footnote_lines().is_empty());
@@ -2989,30 +3115,37 @@ mod tests {
         }))
         .expect("state");
         let encoders = Encoders::Ready(vec![
-            Encoder {
-                name: Some("aac_at".into()),
-                description: "AAC (AudioToolbox)".into(),
-                common: true,
-                lossless: false,
-            },
-            Encoder {
-                name: Some("aac".into()),
-                description: "AAC (FFmpeg native)".into(),
-                common: true,
-                lossless: false,
-            },
-            Encoder {
-                name: Some("alac".into()),
-                description: "ALAC".into(),
-                common: true,
-                lossless: true,
-            },
-            Encoder {
-                name: Some("pcm_alaw".into()),
-                description: "PCM A-law".into(),
-                common: true,
-                lossless: false,
-            },
+            Encoder::codec(
+                "aac_at",
+                "AAC (AudioToolbox)",
+                true,
+                false,
+                caps(
+                    &[
+                        "mono", "stereo", "3.0", "4.0", "5.0(side)", "5.1(side)", "6.0", "6.1",
+                        "7.0", "7.1(wide)", "quad", "octagonal",
+                    ],
+                    encode_protocol::AAC_AT_SAMPLE_RATES,
+                ),
+            ),
+            Encoder::codec(
+                "aac",
+                "AAC (FFmpeg native)",
+                true,
+                false,
+                caps(&[], &[96_000, 88_200, 64_000, 48_000, 44_100]),
+            ),
+            Encoder::codec(
+                "alac",
+                "ALAC",
+                true,
+                true,
+                caps(
+                    &["mono", "stereo", "3.0", "4.0", "5.0", "5.1", "6.1(back)", "7.1(wide)"],
+                    &[],
+                ),
+            ),
+            Encoder::codec("pcm_alaw", "PCM A-law", true, false, None),
         ]);
         let mut app = App::new(aac_state);
         app.learn_encoders(encoders);
@@ -3022,50 +3155,57 @@ mod tests {
             channels: Some(8),
             bitrate_bps: Some(512_000),
             layout: Some("7.1".into()),
-            sample_format: Some("fltp".into()),
+            sample_format: Some(encode_protocol::SampleFormat::Fltp),
+            bits_per_sample: None,
             sample_rate_hz: Some(48_000),
         });
         let box_71 = app.encoding().expect("box");
         assert_eq!(box_71.at(), 1, "expected native aac preselected for 7.1");
-        assert!(!box_71.can_keep_with("aac_at"));
-        assert!(!box_71.can_keep_with("alac"));
+        assert!(
+            !box_71
+                .feasible_plans_for(&box_71.every()[0])
+                .contains(&encode_protocol::ChannelPlan::Keep)
+        );
+        assert!(
+            !box_71
+                .feasible_plans_for(&box_71.every()[2])
+                .contains(&encode_protocol::ChannelPlan::Keep)
+        );
 
         // Quad omits `keep` on `aac_at`.
         app.open_encode(Source {
             channels: Some(4),
             bitrate_bps: Some(384_000),
             layout: Some("quad".into()),
-            sample_format: Some("fltp".into()),
+            sample_format: Some(encode_protocol::SampleFormat::Fltp),
+            bits_per_sample: None,
             sample_rate_hz: Some(48_000),
         });
         let box_quad = app.encoding().expect("box");
-        assert!(!box_quad.can_keep_with("aac_at"));
+        assert!(
+            !box_quad
+                .feasible_plans_for(&box_quad.every()[0])
+                .contains(&encode_protocol::ChannelPlan::Keep)
+        );
 
-        // `pcm_alaw` omits bitrate picker, uses FixedBitrate in summaries/width, and sends EncodeSpec::NoBitrate.
+        // `pcm_alaw` omits bitrate picker, uses FixedBitrate in summaries, and sends EncodeSpec::no_bitrate.
         app.click_encode(EncodePanel::Codec, 3);
         let box_alaw = app.encoding().expect("box");
         assert!(!box_alaw.takes_bitrate());
-        assert!(box_alaw.widest_summary_line().contains("→"));
-        assert!(!box_alaw.widest_bitrate_row().contains("pcm_alaw"));
+        assert_eq!(box_alaw.target_summary(), "pcm_alaw \u{b7} 4 ch");
         assert_eq!(
             app.commit_encode(),
             Some(Request::Encode {
                 track: "t0".to_owned(),
-                spec: encode_protocol::EncodeSpec::NoBitrate {
-                    codec: "pcm_alaw".to_owned(),
-                    channels: encode_protocol::ChannelPlan::Keep,
-                },
+                spec: encode_protocol::EncodeSpec::no_bitrate(
+                    codec("pcm_alaw"),
+                    encode_protocol::ChannelPlan::Keep,
+                ),
             })
         );
 
         // Unknown channel count shows `keep` without fabricating `2 ch`.
-        app.open_encode(Source {
-            channels: None,
-            bitrate_bps: None,
-            layout: None,
-            sample_format: None,
-            sample_rate_hz: None,
-        });
+        app.open_encode(Source::default());
         let box_unknown = app.encoding().expect("box");
         assert_eq!(box_unknown.channel_options(), vec![encode_protocol::ChannelPlan::Keep]);
         assert_eq!(
@@ -3077,150 +3217,126 @@ mod tests {
     }
 
     #[test]
-    fn high_sample_rate_resampling_alerts_and_pcm_layout_caps_match_protocol() {
+    fn sample_rate_resampling_distinguishes_upsample_note_from_downsample_warning_and_blocks_unavailable() {
         let encoders = Encoders::Ready(vec![
-            Encoder {
-                name: Some("libopus".into()),
-                description: "Opus".into(),
-                common: true,
-                lossless: false,
-            },
-            Encoder {
-                name: Some("aac_at".into()),
-                description: "AAC (AudioToolbox)".into(),
-                common: true,
-                lossless: false,
-            },
-            Encoder {
-                name: Some("aac".into()),
-                description: "AAC (FFmpeg native)".into(),
-                common: true,
-                lossless: false,
-            },
-            Encoder {
-                name: Some("ac3".into()),
-                description: "AC-3".into(),
-                common: true,
-                lossless: false,
-            },
-            Encoder {
-                name: Some("flac".into()),
-                description: "FLAC".into(),
-                common: true,
-                lossless: true,
-            },
-            Encoder {
-                name: Some("alac".into()),
-                description: "ALAC".into(),
-                common: true,
-                lossless: true,
-            },
-            Encoder {
-                name: Some("pcm_dvd".into()),
-                description: "PCM DVD".into(),
-                common: false,
-                lossless: true,
-            },
-            Encoder {
-                name: Some("pcm_bluray".into()),
-                description: "PCM Blu-ray".into(),
-                common: false,
-                lossless: true,
-            },
+            Encoder::codec(
+                "libopus",
+                "Opus",
+                true,
+                false,
+                caps(&[], &[48_000, 24_000, 16_000, 12_000, 8_000]),
+            ),
+            Encoder::codec(
+                "aac_at",
+                "AAC (AudioToolbox)",
+                true,
+                false,
+                caps(&["mono", "stereo"], encode_protocol::AAC_AT_SAMPLE_RATES),
+            ),
+            Encoder::codec(
+                "aac",
+                "AAC (FFmpeg native)",
+                true,
+                false,
+                caps(&[], &[96_000, 88_200, 64_000, 48_000, 44_100]),
+            ),
+            Encoder::codec(
+                "ac3",
+                "AC-3",
+                true,
+                false,
+                caps(&["mono", "stereo", "5.1"], &[48_000, 44_100, 32_000]),
+            ),
+            Encoder::codec("flac", "FLAC", true, true, None),
+            Encoder::codec(
+                "aptx",
+                "aptX",
+                false,
+                false,
+                caps(&["stereo"], &[48_000, 44_100]),
+            ),
         ]);
 
-        // Lossy 96 kHz source: warns on 48 kHz-capped codecs and combines with lossy->lossless warning.
+        // 44.1 kHz -> libopus produces a soft Note (unavoidable upsample).
         let mut app = at_audio(encoders);
         app.open_encode(Source {
             channels: Some(2),
-            bitrate_bps: Some(320_000),
+            bitrate_bps: Some(192_000),
             layout: Some("stereo".into()),
-            sample_format: Some("fltp".into()),
-            sample_rate_hz: Some(96_000),
+            sample_format: Some(encode_protocol::SampleFormat::Fltp),
+            bits_per_sample: None,
+            sample_rate_hz: Some(44_100),
         });
-        let setup = app.encoding().expect("box");
-        assert!(setup.has_any_warning());
-        for (idx, expected) in [
-            (0, Some("resamples 96 kHz \u{2192} 48 kHz")), // libopus
-            (1, Some("resamples 96 kHz \u{2192} 48 kHz")), // aac_at
-            (2, None),                                     // aac supports 96 kHz
-            (3, Some("resamples 96 kHz \u{2192} 48 kHz")), // ac3
-            (4, Some("lossy \u{2192} lossless")),          // flac
-            (5, Some("lossy \u{2192} lossless")),          // alac
-        ] {
-            app.click_encode(EncodePanel::Codec, idx);
-            let warn = app.encoding().expect("box").warning();
-            match expected {
-                Some(needle) => assert!(
-                    warn.as_deref().is_some_and(|w| w.contains(needle)),
-                    "idx {idx}: expected warning containing {needle:?}, got {warn:?}"
-                ),
-                None => assert_eq!(warn, None, "idx {idx}: expected no warning"),
-            }
-        }
+        app.click_encode(EncodePanel::Codec, 0);
+        assert_eq!(
+            app.encoding().expect("box").alert(),
+            Some(EncodeAlert::Note("resamples 44.1 kHz \u{2192} 48 kHz".to_owned()))
+        );
 
-        // Lossy 192 kHz source: triggers combined lossy->lossless + resample warning on pcm_dvd, resample-only on aac.
+        // Lossy 96 kHz source: warns on downsampling and refuses float -> flac.
         app.open_encode(Source {
             channels: Some(2),
             bitrate_bps: Some(320_000),
             layout: Some("stereo".into()),
-            sample_format: Some("fltp".into()),
-            sample_rate_hz: Some(192_000),
+            sample_format: Some(encode_protocol::SampleFormat::Fltp),
+            bits_per_sample: None,
+            sample_rate_hz: Some(96_000),
         });
-        app.widen_encode();
-        app.click_encode(EncodePanel::Codec, 2); // aac -> 96 kHz
-        assert!(
-            app.encoding()
-                .expect("box")
-                .warning()
-                .as_deref()
-                .is_some_and(|w| w.contains("resamples 192 kHz \u{2192} 96 kHz")),
-        );
-        app.click_encode(EncodePanel::Codec, 6); // pcm_dvd -> 96 kHz + lossy->lossless
-        assert!(
-            app.encoding()
-                .expect("box")
-                .warning()
-                .as_deref()
-                .is_some_and(|w| w.contains("lossy \u{2192} lossless")
-                    && w.contains("resamples 192 kHz \u{2192} 96 kHz")),
-        );
-        app.click_encode(EncodePanel::Codec, 7); // pcm_bluray supports 192 kHz
-        assert!(
-            app.encoding()
-                .expect("box")
-                .warning()
-                .as_deref()
-                .is_some_and(|w| w.contains("lossy \u{2192} lossless") && !w.contains("resamples")),
+        assert!(app.encoding().expect("box").has_any_alert());
+        for (idx, expected) in [
+            (0, Some(EncodeAlert::Warning(" \u{25b2} resamples 96 kHz \u{2192} 48 kHz ".to_owned()))),
+            (1, Some(EncodeAlert::Warning(" \u{25b2} resamples 96 kHz \u{2192} 48 kHz ".to_owned()))),
+            (2, None),
+            (3, Some(EncodeAlert::Warning(" \u{25b2} resamples 96 kHz \u{2192} 48 kHz ".to_owned()))),
+            (
+                4,
+                Some(EncodeAlert::Warning(
+                    " \u{25b2} flac cannot losslessly preserve fltp floating-point audio (max float: 0-bit) "
+                        .to_owned(),
+                )),
+            ),
+        ] {
+            app.click_encode(EncodePanel::Codec, idx);
+            assert_eq!(app.encoding().expect("box").alert(), expected, "idx {idx}");
+        }
+
+        // Lossy 96 kHz integer source warns lossy -> lossless on flac.
+        app.open_encode(Source {
+            channels: Some(2),
+            bitrate_bps: Some(320_000),
+            layout: Some("stereo".into()),
+            sample_format: Some(encode_protocol::SampleFormat::S16),
+            bits_per_sample: None,
+            sample_rate_hz: Some(96_000),
+        });
+        app.click_encode(EncodePanel::Codec, 4);
+        assert_eq!(
+            app.encoding().expect("box").alert(),
+            Some(EncodeAlert::Warning(
+                " \u{25b2} lossy \u{2192} lossless inflates size without recovering quality "
+                    .to_owned(),
+            ))
         );
 
-        // Layout gating for pcm_dvd and pcm_bluray.
-        for (layout, dvd_ok, bluray_ok) in [
-            ("quad", false, false),
-            ("6.1", false, false),
-            ("5.1(side)", true, true),
-            ("7.1", true, true),
-        ] {
-            app.open_encode(Source {
-                channels: Some(match layout {
-                    "quad" => 4,
-                    "6.1" => 7,
-                    "5.1(side)" => 6,
-                    _ => 8,
-                }),
-                bitrate_bps: None,
-                layout: Some(layout.into()),
-                sample_format: Some("s16".into()),
-                sample_rate_hz: Some(48_000),
-            });
-            let setup = app.encoding().expect("box");
-            assert_eq!(setup.can_keep_with("pcm_dvd"), dvd_ok, "pcm_dvd on {layout}");
-            assert_eq!(
-                setup.can_keep_with("pcm_bluray"),
-                bluray_ok,
-                "pcm_bluray on {layout}"
-            );
-        }
+        // T4: Mono source + aptx (stereo-only) is Unavailable, hides Enter start, and blocks commit.
+        app.open_encode(Source {
+            channels: Some(1),
+            bitrate_bps: Some(128_000),
+            layout: Some("mono".into()),
+            sample_format: Some(encode_protocol::SampleFormat::S16),
+            bits_per_sample: None,
+            sample_rate_hz: Some(48_000),
+        });
+        app.widen_encode();
+        app.click_encode(EncodePanel::Codec, 5);
+        let setup = app.encoding().expect("aptx box");
+        assert_eq!(setup.selected_plan(), SelectedPlan::Unavailable);
+        assert!(!EncodeAction::Start.available(setup));
+        assert!(!setup.takes_bitrate());
+        assert_eq!(setup.target_summary(), "aptx \u{b7} unavailable");
+        assert_eq!(app.commit_encode(), None);
+        assert!(app.encoding().is_some(), "unavailable commit must leave dialog open");
+        assert!(app.message().is_some());
     }
 }
 

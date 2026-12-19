@@ -6,7 +6,7 @@ use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
-use crate::app::{Encode, EncodePanel};
+use crate::app::{Encode, EncodeAlert, EncodePanel, EncoderRateMode, SelectedPlan};
 
 use super::{View, display_width, elide_end, fit};
 
@@ -131,9 +131,9 @@ fn choices(setup: &Encode) -> Vec<(String, String)> {
     setup
         .choices()
         .iter()
-        .map(|choice| match &choice.name {
-            Some(name) => (name.clone(), said(name, &choice.description)),
-            None => (String::new(), choice.description.clone()),
+        .map(|choice| match choice.name() {
+            Some(name) => (name.to_owned(), said(name, choice.description())),
+            None => (String::new(), choice.description().to_owned()),
         })
         .collect()
 }
@@ -142,9 +142,9 @@ fn all_choices(setup: &Encode) -> Vec<(String, String)> {
     setup
         .every()
         .iter()
-        .map(|choice| match &choice.name {
-            Some(name) => (name.clone(), said(name, &choice.description)),
-            None => (String::new(), choice.description.clone()),
+        .map(|choice| match choice.name() {
+            Some(name) => (name.to_owned(), said(name, choice.description())),
+            None => (String::new(), choice.description().to_owned()),
         })
         .collect()
 }
@@ -153,7 +153,7 @@ fn name_column_in<'a>(list: impl IntoIterator<Item = &'a crate::app::Encoder>) -
     const GAP: usize = 2;
 
     list.into_iter()
-        .filter_map(|choice| choice.name.as_deref())
+        .filter_map(|choice| choice.name())
         .map(display_width)
         .max()
         .map(|widest| widest + GAP)
@@ -179,7 +179,7 @@ fn wanted_width(setup: &Encode, area: Rect) -> u16 {
     let three_col = codec_pref + bitrate_pref + channels_pref + 10;
     let wide_line = display_width(&widest_keys(setup))
         .max(display_width(&setup.widest_summary_line()))
-        .max(display_width(&setup.widest_warning()))
+        .max(display_width(&setup.widest_alert()))
         + 4;
 
     three_col
@@ -244,7 +244,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<Rendered> {
 
     let area_inner_h = area.height.saturating_sub(2) as usize;
     let show_summary = area_inner_h >= 5;
-    let show_alert = setup.has_any_warning() && area_inner_h >= 6;
+    let show_alert = setup.has_any_alert() && area_inner_h >= 6;
     let show_sep = show_summary && area_inner_h >= 6 + usize::from(show_alert);
     let extra_h = 1 + usize::from(show_summary) + usize::from(show_alert) + usize::from(show_sep);
     let avail_panels_h = area_inner_h.saturating_sub(extra_h);
@@ -334,11 +334,15 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<Rendered> {
             Paragraph::new(vec![summary_row(setup, view, inner_w, !show_alert)]),
             Rect::new(content_x, sum_y, inner_w, 1),
         );
-        if show_alert && let Some(warn) = setup.warning() {
+        if show_alert && let Some(alert) = setup.alert() {
+            let style = match alert {
+                EncodeAlert::Warning(_) => view.theme.notice(),
+                EncodeAlert::Note(_) => view.theme.dim(),
+            };
             frame.render_widget(
                 Paragraph::new(vec![Line::from(Span::styled(
-                    elide_end(&warn, inner_w as usize),
-                    view.theme.notice(),
+                    elide_end(alert.text(), inner_w as usize),
+                    style,
                 ))]),
                 Rect::new(content_x, sum_y + 1, inner_w, 1),
             );
@@ -529,11 +533,17 @@ fn render_bitrate_column(
     let body_h = body.height as usize;
 
     if !enabled {
-        let is_copy = setup
+        let rate_mode = setup
             .choices()
             .get(setup.at())
-            .is_some_and(|c| c.name.is_none());
-        let label = if is_copy { "  \u{2014}" } else { "  lossless" };
+            .map(|c| c.rate_mode())
+            .unwrap_or(EncoderRateMode::Copy);
+        let label = match (setup.selected_plan(), rate_mode) {
+            (SelectedPlan::Unavailable, _) | (_, EncoderRateMode::Copy) => "  \u{2014}",
+            (_, EncoderRateMode::Lossless) => "  lossless",
+            (_, EncoderRateMode::FixedBitrate) => "  fixed",
+            (_, EncoderRateMode::VariableBitrate) => "  \u{2014}",
+        };
         let lines = vec![Line::from(Span::styled(
             fit(label, width),
             view.theme.read_only(),
@@ -558,7 +568,7 @@ fn render_bitrate_column(
     } else {
         0
     };
-    let per_ch = u32::from(setup.effective_channels()).max(1);
+    let effective_ch = setup.effective_channels();
 
     let mut lines: Vec<Line> = rungs
         .iter()
@@ -568,8 +578,13 @@ fn render_bitrate_column(
         .map(|(offset, rung)| {
             let (prefix, style) =
                 row_prefix_and_style(view, offset == setup.rung_at(), focused);
-            let text = if width >= 15 {
-                format!("{prefix}{rung:>4}  {}k/ch", (rung + per_ch / 2) / per_ch)
+            let text = if width >= 15
+                && let Some(ch) = effective_ch
+            {
+                format!(
+                    "{prefix}{rung:>4}  {}k/ch",
+                    crate::app::per_channel_kbps(*rung, ch)
+                )
             } else if width >= 8 {
                 format!("{prefix}{rung:>4}")
             } else {
@@ -633,9 +648,10 @@ fn render_channels_column(
     let width = body.width as usize;
 
     if !enabled {
-        let label = match opts.first().copied() {
-            Some(opt) => format!("  {}", setup.channel_option_label(opt)),
-            None => "  \u{2014}".to_owned(),
+        let label = match setup.selected_plan() {
+            SelectedPlan::Copy => "  \u{2014}".to_owned(),
+            SelectedPlan::Unavailable => "  unavailable".to_owned(),
+            SelectedPlan::Plan(opt) => format!("  {}", setup.channel_option_label(opt)),
         };
         let lines = vec![Line::from(Span::styled(
             fit(&label, width),
@@ -705,27 +721,32 @@ fn render_channels_column(
     }
 }
 
-fn summary_row(setup: &Encode, view: &View, width: u16, inline_warning: bool) -> Line<'static> {
+fn summary_row(setup: &Encode, view: &View, width: u16, inline_alert: bool) -> Line<'static> {
     let w = width as usize;
-    if inline_warning && let Some(warn) = setup.warning() {
+    if inline_alert && let Some(alert) = setup.alert() {
+        let style = match alert {
+            EncodeAlert::Warning(_) => view.theme.notice(),
+            EncodeAlert::Note(_) => view.theme.dim(),
+        };
+        let text = alert.text().to_owned();
         let summary = setup.summary();
-        let warn_w = display_width(&warn);
+        let alert_w = display_width(&text);
         let sum_w = display_width(&summary);
-        if sum_w + 2 + warn_w <= w {
+        if sum_w + 2 + alert_w <= w {
             return Line::from(vec![
                 Span::styled(summary, view.theme.normal()),
                 Span::raw("  "),
-                Span::styled(warn, view.theme.notice()),
+                Span::styled(text, style),
             ]);
-        } else if warn_w + 4 <= w {
-            let room = w - warn_w - 2;
+        } else if alert_w + 4 <= w {
+            let room = w - alert_w - 2;
             return Line::from(vec![
                 Span::styled(elide_end(&summary, room), view.theme.normal()),
                 Span::raw("  "),
-                Span::styled(warn, view.theme.notice()),
+                Span::styled(text, style),
             ]);
         }
-        return Line::from(Span::styled(elide_end(&warn, w), view.theme.notice()));
+        return Line::from(Span::styled(elide_end(&text, w), style));
     }
 
     let from = setup.source_summary();
@@ -842,11 +863,14 @@ mod tests {
         let mut app = crate::app::App::starting_from(state, Some("/tmp".to_owned()));
         app.learn_encoders(crate::app::Encoders::Ready(
             (0..6)
-                .map(|n| crate::app::Encoder {
-                    name: Some(format!("enc{n}")),
-                    description: format!("encoder {n}"),
-                    common: true,
-                    lossless: false,
+                .map(|n| {
+                    crate::app::Encoder::codec(
+                        format!("enc{n}"),
+                        format!("encoder {n}"),
+                        true,
+                        false,
+                        None,
+                    )
                 })
                 .collect(),
         ));
@@ -884,22 +908,13 @@ mod tests {
 
         let mut app = crate::app::App::starting_from(state, Some("/tmp".to_owned()));
         app.learn_encoders(crate::app::Encoders::Ready(vec![
-            crate::app::Encoder {
-                name: Some("libopus".to_owned()),
-                description: "Opus".to_owned(),
-                common: true,
-                lossless: false,
-            },
-            crate::app::Encoder {
-                name: Some("flac".to_owned()),
-                description: "FLAC".to_owned(),
-                common: true,
-                lossless: true,
-            },
+            crate::app::Encoder::codec("libopus", "Opus", true, false, None),
+            crate::app::Encoder::codec("flac", "FLAC", true, true, None),
         ]));
         app.act(crate::app::Action::Encode);
         app.open_encode(crate::app::Source {
             channels: Some(6),
+            layout: Some("5.1".to_owned()),
             bitrate_bps: Some(448_000),
             ..crate::app::Source::default()
         });
@@ -968,34 +983,33 @@ mod tests {
 
         let mut app = crate::app::App::starting_from(state, Some("/tmp".to_owned()));
         app.learn_encoders(crate::app::Encoders::Ready(vec![
-            crate::app::Encoder {
-                name: Some("aac_at".to_owned()),
-                description: "aac (AudioToolbox) (codec aac)".to_owned(),
-                common: true,
-                lossless: false,
-            },
-            crate::app::Encoder {
-                name: Some("aac".to_owned()),
-                description: "AAC (Advanced Audio Coding)".to_owned(),
-                common: true,
-                lossless: false,
-            },
-            crate::app::Encoder {
-                name: Some("libmp3lame".to_owned()),
-                description: "libmp3lame MP3 (MPEG audio layer 3) (codec mp3)".to_owned(),
-                common: true,
-                lossless: false,
-            },
-            crate::app::Encoder {
-                name: Some("pcm_s24le_planar".to_owned()),
-                description: "PCM signed 24-bit little-endian planar".to_owned(),
-                common: false,
-                lossless: true,
-            },
+            crate::app::Encoder::codec(
+                "aac_at",
+                "aac (AudioToolbox) (codec aac)",
+                true,
+                false,
+                None,
+            ),
+            crate::app::Encoder::codec("aac", "AAC (Advanced Audio Coding)", true, false, None),
+            crate::app::Encoder::codec(
+                "libmp3lame",
+                "libmp3lame MP3 (MPEG audio layer 3) (codec mp3)",
+                true,
+                false,
+                None,
+            ),
+            crate::app::Encoder::codec(
+                "pcm_s24le_planar",
+                "PCM signed 24-bit little-endian planar",
+                false,
+                true,
+                None,
+            ),
         ]));
         app.act(crate::app::Action::Encode);
         app.open_encode(crate::app::Source {
             channels: Some(2),
+            layout: Some("stereo".to_owned()),
             bitrate_bps: Some(192_000),
             ..crate::app::Source::default()
         });
@@ -1048,15 +1062,13 @@ mod tests {
         .expect("parse state");
 
         let mut app = crate::app::App::starting_from(state, Some("/tmp".to_owned()));
-        app.learn_encoders(crate::app::Encoders::Ready(vec![crate::app::Encoder {
-            name: Some("libopus".to_owned()),
-            description: "Opus".to_owned(),
-            common: true,
-            lossless: false,
-        }]));
+        app.learn_encoders(crate::app::Encoders::Ready(vec![crate::app::Encoder::codec(
+            "libopus", "Opus", true, false, None,
+        )]));
         app.act(crate::app::Action::Encode);
         app.open_encode(crate::app::Source {
             channels: Some(6),
+            layout: Some("5.1".to_owned()),
             bitrate_bps: Some(448_000),
             ..crate::app::Source::default()
         });
@@ -1100,5 +1112,149 @@ mod tests {
         let idle_rule = buf[(bitrate.area.x, bitrate.area.y + 1)].style();
         assert_eq!(idle_rule.fg, theme.rule(false).fg);
         assert_eq!(idle_rule.add_modifier, theme.rule(false).add_modifier);
+    }
+
+    #[test]
+    fn renders_fixed_label_hides_unknown_per_channel_marks_unavailable_and_styles_alerts() {
+        let state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "global": {},
+            "files": [{"id": "f0", "fileName": "/media/film.mkv"}],
+            "tracks": [
+                {
+                    "id": "t0",
+                    "type": "audio",
+                    "codec": "PCM",
+                    "file": "f0",
+                    "trackId": 1,
+                    "copy": true
+                }
+            ]
+        }))
+        .expect("parse state");
+
+        let mut app = crate::app::App::starting_from(state, Some("/tmp".to_owned()));
+        app.learn_encoders(crate::app::Encoders::Ready(vec![
+            crate::app::Encoder::codec("pcm_alaw", "PCM A-law", true, false, None),
+            crate::app::Encoder::codec(
+                "libopus",
+                "Opus",
+                true,
+                false,
+                Some(encode_protocol::EncoderCapabilities {
+                    layouts: Vec::new(),
+                    sample_rates: vec![48_000, 24_000, 16_000, 12_000, 8_000],
+                    sample_formats: Vec::new(),
+                }),
+            ),
+            crate::app::Encoder::codec(
+                "aptx",
+                "aptX",
+                true,
+                false,
+                Some(encode_protocol::EncoderCapabilities {
+                    layouts: vec!["stereo".to_owned()],
+                    sample_rates: vec![48_000],
+                    sample_formats: Vec::new(),
+                }),
+            ),
+            crate::app::Encoder::codec(
+                "aac_at",
+                "AAC (AudioToolbox)",
+                true,
+                false,
+                Some(encode_protocol::EncoderCapabilities {
+                    layouts: vec!["mono".to_owned(), "stereo".to_owned()],
+                    sample_rates: encode_protocol::AAC_AT_SAMPLE_RATES.to_vec(),
+                    sample_formats: Vec::new(),
+                }),
+            ),
+        ]));
+
+        let layout = crate::layout::Layout::default();
+        let theme = crate::theme::Theme::light();
+        let render_buf = |app: &crate::app::App, theme: &crate::theme::Theme| {
+            let backend = ratatui::backend::TestBackend::new(100, 24);
+            let mut terminal = ratatui::Terminal::new(backend).expect("terminal");
+            terminal
+                .draw(|frame| {
+                    render(
+                        frame,
+                        frame.area(),
+                        &crate::ui::View::test_default(
+                            &app.state,
+                            app.facts(),
+                            &layout,
+                            theme,
+                            app.mode(),
+                        ),
+                    );
+                })
+                .expect("draw");
+            terminal.backend().buffer().clone()
+        };
+        let buf_text = |buf: &ratatui::buffer::Buffer| -> String {
+            (0..buf.area.height)
+                .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+
+        // T1: pcm_alaw renders "fixed", not "lossless".
+        app.open_encode(crate::app::Source {
+            channels: Some(1),
+            layout: Some("mono".to_owned()),
+            sample_rate_hz: Some(44_100),
+            ..crate::app::Source::default()
+        });
+        let text = buf_text(&render_buf(&app, &theme));
+        assert!(text.contains("  fixed"), "expected fixed bitrate label:\n{text}");
+        assert!(!text.contains("  lossless"), "pcm_alaw must not say lossless:\n{text}");
+
+        // E4: libopus 44.1 kHz -> 48 kHz renders soft Note styled with theme.dim().
+        app.click_encode(EncodePanel::Codec, 1);
+        let buf = render_buf(&app, &theme);
+        let note_row = (0..buf.area.height)
+            .find(|&y| {
+                let row: String = (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();
+                row.contains("resamples 44.1 kHz \u{2192} 48 kHz")
+            })
+            .expect("note row");
+        let note_x = (0..buf.area.width)
+            .find(|&x| buf[(x, note_row)].symbol() == "r")
+            .expect("start of note");
+        assert_eq!(buf[(note_x, note_row)].style().fg, theme.dim().fg);
+        let note_text: String = (0..buf.area.width).map(|x| buf[(x, note_row)].symbol()).collect();
+        assert!(!note_text.contains('\u{25b2}'), "upsample note must not show triangle: {note_text}");
+
+        // T4: mono + aptx renders "unavailable".
+        app.click_encode(EncodePanel::Codec, 2);
+        let aptx_text = buf_text(&render_buf(&app, &theme));
+        assert!(aptx_text.contains("unavailable"), "expected unavailable label:\n{aptx_text}");
+
+        // E4: downsampling 96 kHz -> 48 kHz renders Warning styled with theme.notice().
+        app.open_encode(crate::app::Source {
+            channels: Some(2),
+            layout: Some("stereo".to_owned()),
+            sample_rate_hz: Some(96_000),
+            ..crate::app::Source::default()
+        });
+        app.click_encode(EncodePanel::Codec, 3);
+        let buf2 = render_buf(&app, &theme);
+        let warn_row = (0..buf2.area.height)
+            .find(|&y| {
+                let row: String = (0..buf2.area.width).map(|x| buf2[(x, y)].symbol()).collect();
+                row.contains("\u{25b2} resamples 96 kHz \u{2192} 48 kHz")
+            })
+            .expect("warning row");
+        let warn_x = (0..buf2.area.width)
+            .find(|&x| buf2[(x, warn_row)].symbol() == "\u{25b2}")
+            .expect("start of warning");
+        assert_eq!(buf2[(warn_x, warn_row)].style().fg, theme.notice().fg);
+
+        // T2: unknown channel count omits k/ch in bitrate column.
+        app.open_encode(crate::app::Source::default());
+        app.click_encode(EncodePanel::Codec, 3);
+        let unknown_text = buf_text(&render_buf(&app, &theme));
+        assert!(!unknown_text.contains("k/ch"), "unknown channels must omit k/ch:\n{unknown_text}");
     }
 }

@@ -100,7 +100,7 @@ pub fn start_with_binary(
         return (None, crate::app::Encoders::NoFfmpeg);
     }
 
-    let listing = match encoder.ask(crate::wire::Encoders {}) {
+    let listing = match encoder.ask(crate::wire::Encoders::default()) {
         Ok(listing) => listing,
         Err(error) => {
             encoder.shutdown();
@@ -111,12 +111,7 @@ pub fn start_with_binary(
     let listed = listing
         .encoders
         .into_iter()
-        .map(|reported| crate::app::Encoder {
-            name: Some(reported.name),
-            description: reported.description,
-            common: reported.common,
-            lossless: reported.lossless,
-        })
+        .filter_map(crate::app::Encoder::from_wire)
         .collect();
 
     (Some(encoder), crate::app::Encoders::Ready(listed))
