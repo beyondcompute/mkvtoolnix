@@ -46,6 +46,26 @@ qt_test_home=$(mktemp -d /tmp/.qttest-mkvtoolnix.XXXXXX)
 CFFIXED_USER_HOME="$qt_test_home" ruby tests/corpus/rpc.rb
 ```
 
+## Process lifetimes in tests
+
+The test runners enforce explicit timeouts and process-group cleanup so a stuck
+run cannot hang a session:
+
+- **Ruby corpus drivers:** [`process_helper.rb`](../../tests/corpus/process_helper.rb)
+  (`MtxTestProcess.capture_bounded`) drains stdout/stderr concurrently, enforces
+  a timeout and tears down the child process group on timeout or unwind. Used by
+  `run.rb`, `differential.rb` and `identification.rb`.
+- **Rust PTY and fuzzer suites:**
+  [`terminal_pty.rs`](../../tui-rust/tests/terminal_pty.rs) kills the PTY
+  process group on drop and breaks its reader on `POLLERR`/`POLLNVAL`;
+  [`qt_differential_fuzzer.rs`](../../tui-rust/tests/qt_differential_fuzzer.rs)
+  runs `model-harness` in its own process group with a 30s `recv_timeout` reader
+  thread and bounded drop.
+- **Qt GUI interop:** [`interop.sh`](../../tests/corpus/interop.sh) leaves
+  upstream `src/mkvtoolnix-gui/` untouched and instead wraps `mkvtoolnix-gui` in
+  a detached pipe-EOF watchdog (120s cap) plus `SIGTERM`/`SIGHUP` handlers so
+  parent exit or `SIGKILL` reaps the GUI process group.
+
 ## What each check establishes
 
 | Check | Establishes |

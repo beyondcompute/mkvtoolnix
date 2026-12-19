@@ -21,3 +21,13 @@ Link to code and tests for implementation details. Document observable
 behavior, invariants, and reproducible commands where readers need them.
 Remove superseded guidance when behavior changes. Use Git history for old
 plans and investigations, and keep proposals clearly marked.
+
+## Running apps and tests
+
+Agents may run `mkvtui` or `mkvtoolnix-gui` in real interactive mode when a task
+calls for it. Prefer `--preview`, `--once`, `--inspect` or `just test-*` when a
+non-interactive check suffices. When launching interactive `mkvtui`,
+`mkvtoolnix-gui` or headless `mkvtoolnix-core` / `mtx-encode` directly outside a
+test runner, bound the run with an explicit timeout or drive exit cleanly (`q`,
+`Ctrl+C`, `SIGTERM` or closing stdin) rather than relying on broad `pkill`. See
+[process lifetimes in tests](doc/frontend-decoupling/testing.md#process-lifetimes-in-tests).
