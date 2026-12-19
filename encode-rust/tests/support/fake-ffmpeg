@@ -18,6 +18,7 @@
 # Behaviour is read from MTX_FAKE_FFMPEG, a script of directives, one per line:
 #
 #   write                   create the output file, with a few bytes in it
+#   pid <path>              record the fake encoder PID
 #   progress <us>           emit one -progress block reporting that microsecond
 #   sleep <seconds>         wait, so there is something to interrupt
 #   wait <path> <seconds>   wait until <path> appears (up to <seconds>)
@@ -87,6 +88,9 @@ File.readlines(script, chomp: true).each do |line|
     # Something on disk, so that "a stopped encode leaves nothing" has
     # something to be true about.
     File.write(output, "partial output from the fake encoder")
+
+  when "pid"
+    File.write(argument, Process.pid.to_s)
 
   when "progress"
     # One -progress block. The sidecar reads out_time_us and ignores the rest,

@@ -25,5 +25,6 @@ fn main() {
         std::process::exit(2);
     }
 
+    server::install_termination_handler();
     server::serve();
 }

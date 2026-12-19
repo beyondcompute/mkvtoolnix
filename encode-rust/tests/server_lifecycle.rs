@@ -459,3 +459,52 @@ fn shutdown_and_eof_reap_active_worker_and_cleanup_staging() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn sigterm_reaps_active_ffmpeg_and_cleans_staging() {
+    let dir = ScratchDir::new("sigterm");
+    let pid_file = dir.path().join("ffmpeg.pid");
+    let mut sidecar = Sidecar::faked(
+        dir.path(),
+        &format!("pid {}\nwrite\nprogress 100000\nsleep 30\nexit 0\n", pid_file.display()),
+    );
+    let src = dir.path().join("source.mka");
+    std::fs::write(&src, b"dummy").expect("write source");
+    let out = dir.path().join("interrupted.mka");
+
+    let since = sidecar.transcript.len();
+    let (_, _, started) = sidecar.run_encode(&src, &out, Some(120_000));
+    assert_eq!(started["result"]["started"], true);
+    sidecar.wait_for_notification_since("encode.progress", since);
+    assert_eq!(staging_dirs(dir.path()).len(), 1);
+
+    let ffmpeg_pid: libc::pid_t = std::fs::read_to_string(&pid_file)
+        .expect("ffmpeg pid file")
+        .trim()
+        .parse()
+        .expect("numeric ffmpeg pid");
+
+    // Signal only mtx-encode while stdin remains open.
+    let rc = unsafe { libc::kill(sidecar.child.id() as libc::pid_t, libc::SIGTERM) };
+    assert_eq!(rc, 0, "SIGTERM failed");
+
+    let status = sidecar.wait_exit(Duration::from_secs(5));
+    assert!(status.success(), "mtx-encode exited abnormally on SIGTERM: {status}");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let alive = unsafe { libc::kill(ffmpeg_pid, 0) } == 0
+            || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH);
+        if !alive {
+            break;
+        }
+        assert!(Instant::now() < deadline, "ffmpeg pid {ffmpeg_pid} survived SIGTERM");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!out.exists(), "output file should not be published after SIGTERM");
+    assert!(
+        staging_dirs(dir.path()).is_empty(),
+        "staging directory leaked after SIGTERM"
+    );
+}

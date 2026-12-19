@@ -445,6 +445,7 @@ name = "mtx-encode"
 version = "0.1.0"
 dependencies = [
  "encode-protocol",
+ "libc",
  "proptest",
  "rpc-framing",
  "serde",

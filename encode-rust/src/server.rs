@@ -374,16 +374,64 @@ impl Drop for WorkerGuard {
     }
 }
 
+static TERMINATION_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+fn termination_requested() -> bool {
+    TERMINATION_REQUESTED.load(Ordering::Acquire)
+}
+
+/// Installs a POSIX `SIGTERM` handler without `SA_RESTART` so blocking stdin reads wake on `EINTR`.
+#[cfg(unix)]
+pub fn install_termination_handler() {
+    extern "C" fn handle_termination_signal(_sig: libc::c_int) {
+        TERMINATION_REQUESTED.store(true, Ordering::Release);
+    }
+
+    let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+    action.sa_sigaction = handle_termination_signal as *const () as usize;
+    action.sa_flags = 0;
+    unsafe {
+        libc::sigemptyset(&mut action.sa_mask);
+        libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut());
+    }
+}
+
+#[cfg(not(unix))]
+pub fn install_termination_handler() {}
+
+struct InterruptibleStdin(std::io::Stdin);
+
+impl std::io::Read for InterruptibleStdin {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if termination_requested() {
+            return Ok(0);
+        }
+        match self.0.read(buf) {
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {
+                if termination_requested() {
+                    Ok(0)
+                } else {
+                    Err(err)
+                }
+            }
+            other => other,
+        }
+    }
+}
+
 pub fn serve() {
     let output = Arc::new(Output {
         lock: Mutex::new(()),
     });
     let state = Arc::new(State::default());
 
-    let mut input = BufReader::new(std::io::stdin());
+    let mut input = BufReader::new(InterruptibleStdin(std::io::stdin()));
 
-    // Closed, or unreadable: either way there is nobody left to tell.
-    while let Ok(frame) = rpc_framing::read_frame(&mut input) {
+    // Closed, interrupted by SIGTERM, or unreadable: stop any active worker.
+    while !termination_requested() {
+        let Ok(frame) = rpc_framing::read_frame(&mut input) else {
+            break;
+        };
         let Ok(message) = serde_json::from_slice::<Value>(&frame) else {
             output.send(&error(Value::Null, -32700, "not JSON"));
             continue;
