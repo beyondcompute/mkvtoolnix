@@ -109,14 +109,14 @@ mod signals {
     use std::mem::MaybeUninit;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    static TERMINATION_REQUESTED: AtomicBool = AtomicBool::new(false);
+    static TERMINATE: AtomicBool = AtomicBool::new(false);
 
     extern "C" fn handle_termination_signal(_sig: libc::c_int) {
-        TERMINATION_REQUESTED.store(true, Ordering::SeqCst);
+        TERMINATE.store(true, Ordering::Release);
     }
 
     pub fn requested() -> bool {
-        TERMINATION_REQUESTED.load(Ordering::SeqCst)
+        TERMINATE.load(Ordering::Acquire)
     }
 
     pub struct Guard {
@@ -126,7 +126,7 @@ mod signals {
 
     impl Guard {
         pub fn install() -> Self {
-            TERMINATION_REQUESTED.store(false, Ordering::SeqCst);
+            TERMINATE.store(false, Ordering::Release);
             Self {
                 prev_term: install_handler(libc::SIGTERM),
                 prev_hup: install_handler(libc::SIGHUP),
@@ -179,9 +179,349 @@ mod signals {
     }
 }
 
+/// Restores previous `SIGTERM`/`SIGHUP` handlers when dropped.
+pub struct SignalGuard(#[allow(dead_code)] signals::Guard);
+
+impl SignalGuard {
+    /// Installs termination handlers without `SA_RESTART`.
+    pub fn install() -> Self {
+        Self(signals::Guard::install())
+    }
+}
+
+/// Result of polling the terminal for input while guarding against PTY hangups.
+#[derive(Debug)]
+pub enum PollOutcome {
+    /// An input event was read from the terminal.
+    Event(crossterm::event::Event),
+    /// The poll deadline elapsed with no input.
+    Timeout,
+    /// A termination signal, watchdog trigger, or PTY EOF/hangup was observed.
+    Terminate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EmptyPollAction {
+    Continue,
+    Backoff(std::time::Duration),
+    Exit,
+}
+
+const FAST_EMPTY_BACKOFF_AFTER: u32 = 4;
+const FAST_EMPTY_EXIT_AFTER: u32 = 16;
+const FAST_EMPTY_BACKOFF: std::time::Duration = std::time::Duration::from_millis(10);
+
+fn classify_empty_poll(
+    elapsed: std::time::Duration,
+    wait: std::time::Duration,
+    fast_streak: &mut u32,
+    hung_up: bool,
+) -> EmptyPollAction {
+    if hung_up {
+        return EmptyPollAction::Exit;
+    }
+    if elapsed >= wait / 2 {
+        *fast_streak = 0;
+        return EmptyPollAction::Continue;
+    }
+    *fast_streak = fast_streak.saturating_add(1);
+    if *fast_streak >= FAST_EMPTY_EXIT_AFTER {
+        EmptyPollAction::Exit
+    } else if *fast_streak >= FAST_EMPTY_BACKOFF_AFTER {
+        EmptyPollAction::Backoff(FAST_EMPTY_BACKOFF)
+    } else {
+        EmptyPollAction::Continue
+    }
+}
+
+fn classify_io_error(error: std::io::Error) -> std::io::Result<PollOutcome> {
+    if signals::requested() || stdin_pty_hung_up() {
+        Ok(PollOutcome::Terminate)
+    } else if error.kind() == std::io::ErrorKind::Interrupted {
+        Ok(PollOutcome::Timeout)
+    } else {
+        Err(error)
+    }
+}
+
+#[cfg(unix)]
+enum StdinWait {
+    Ready,
+    Timeout,
+    Interrupted,
+    Hangup,
+}
+
+#[cfg(unix)]
+fn wait_stdin(remaining: std::time::Duration) -> std::io::Result<StdinWait> {
+    let mut pfd = libc::pollfd {
+        fd: libc::STDIN_FILENO,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let timeout_ms = remaining.as_millis().min(i32::MAX as u128) as libc::c_int;
+    let ready = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+    if ready < 0 {
+        let err = std::io::Error::last_os_error();
+        return if err.kind() == std::io::ErrorKind::Interrupted {
+            Ok(StdinWait::Interrupted)
+        } else {
+            Err(err)
+        };
+    }
+    if ready == 0 {
+        return Ok(StdinWait::Timeout);
+    }
+
+    if (pfd.revents & libc::POLLNVAL) != 0 {
+        // On Darwin, poll(2) reports POLLNVAL on a valid open /dev/tty fd.
+        if unsafe { libc::fcntl(libc::STDIN_FILENO, libc::F_GETFD) } < 0 {
+            return Ok(StdinWait::Hangup);
+        }
+        return match select_stdin_readable(remaining) {
+            Ok(true) => Ok(StdinWait::Ready),
+            Ok(false) => Ok(StdinWait::Timeout),
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {
+                Ok(StdinWait::Interrupted)
+            }
+            Err(err) => Err(err),
+        };
+    }
+    if (pfd.revents & (libc::POLLHUP | libc::POLLERR)) != 0 {
+        // Never enter crossterm after POLLHUP: draining to EOF traps mio.rs at 100% CPU.
+        return Ok(StdinWait::Hangup);
+    }
+    if (pfd.revents & libc::POLLIN) == 0 {
+        return Ok(StdinWait::Timeout);
+    }
+    let mut available: libc::c_int = 0;
+    if unsafe { libc::ioctl(libc::STDIN_FILENO, libc::FIONREAD, &mut available) } == 0
+        && available == 0
+    {
+        return Ok(StdinWait::Hangup);
+    }
+    Ok(StdinWait::Ready)
+}
+
+#[cfg(unix)]
+fn stdin_pty_hung_up() -> bool {
+    if unsafe { libc::isatty(libc::STDIN_FILENO) } == 0 {
+        return false;
+    }
+    matches!(wait_stdin(std::time::Duration::ZERO), Ok(StdinWait::Hangup))
+}
+
+#[cfg(unix)]
+fn terminal_window_size() -> Option<(u16, u16)> {
+    let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
+    if unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ as _, &mut ws) } == 0
+        && ws.ws_col > 0
+        && ws.ws_row > 0
+    {
+        Some((ws.ws_col, ws.ws_row))
+    } else {
+        None
+    }
+}
+
+#[cfg(unix)]
+fn select_stdin_readable(remaining: std::time::Duration) -> std::io::Result<bool> {
+    let fd = libc::STDIN_FILENO;
+    if fd < 0 || (fd as usize) >= libc::FD_SETSIZE {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "stdin fd exceeds FD_SETSIZE",
+        ));
+    }
+    let mut rfds: libc::fd_set = unsafe { std::mem::zeroed() };
+    unsafe {
+        libc::FD_ZERO(&mut rfds);
+        libc::FD_SET(fd, &mut rfds);
+    }
+    let mut tv = libc::timeval {
+        tv_sec: remaining.as_secs().min(libc::time_t::MAX as u64) as libc::time_t,
+        tv_usec: remaining.subsec_micros() as libc::suseconds_t,
+    };
+    let ready = unsafe {
+        libc::select(
+            fd + 1,
+            &mut rfds,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut tv,
+        )
+    };
+    if ready < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(ready > 0)
+}
+
+#[cfg(not(unix))]
+fn stdin_pty_hung_up() -> bool {
+    false
+}
+
+/// Polls crossterm events while exiting cleanly on signals, PTY hangup, or tight EOF spins.
+#[derive(Debug)]
+pub struct TerminalPoller {
+    fast_empty_streak: u32,
+    #[cfg(unix)]
+    maybe_buffered: bool,
+    #[cfg(unix)]
+    last_size: Option<(u16, u16)>,
+}
+
+impl Default for TerminalPoller {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TerminalPoller {
+    /// Creates a new poller with empty spin tracking state.
+    pub fn new() -> Self {
+        Self {
+            fast_empty_streak: 0,
+            // Drain any events left buffered by crossterm's singleton from
+            // `supports_keyboard_enhancement()` on the first poll.
+            #[cfg(unix)]
+            maybe_buffered: true,
+            #[cfg(unix)]
+            last_size: terminal_window_size(),
+        }
+    }
+
+    fn handle_empty_poll(
+        &mut self,
+        elapsed: std::time::Duration,
+        wait: std::time::Duration,
+    ) -> PollOutcome {
+        match classify_empty_poll(elapsed, wait, &mut self.fast_empty_streak, stdin_pty_hung_up()) {
+            EmptyPollAction::Exit => PollOutcome::Terminate,
+            EmptyPollAction::Backoff(delay) => {
+                std::thread::sleep(delay);
+                PollOutcome::Timeout
+            }
+            EmptyPollAction::Continue => PollOutcome::Timeout,
+        }
+    }
+
+    #[cfg(unix)]
+    fn take_resize_event(&mut self) -> Option<crossterm::event::Event> {
+        let size = terminal_window_size()?;
+        if self.last_size == Some(size) {
+            return None;
+        }
+        self.last_size = Some(size);
+        Some(crossterm::event::Event::Resize(size.0, size.1))
+    }
+
+    #[cfg(unix)]
+    fn read_crossterm_zero(&mut self) -> std::io::Result<Option<crossterm::event::Event>> {
+        use crossterm::event::{self, Event};
+
+        if !event::poll(std::time::Duration::ZERO)? {
+            self.maybe_buffered = false;
+            return Ok(None);
+        }
+        let ev = event::read()?;
+        self.fast_empty_streak = 0;
+        if let Event::Resize(w, h) = ev {
+            self.last_size = Some((w, h));
+        }
+        self.maybe_buffered = true;
+        Ok(Some(ev))
+    }
+
+    #[cfg(unix)]
+    fn poll_unix_tty(&mut self, wait: std::time::Duration) -> std::io::Result<PollOutcome> {
+        use std::time::Instant;
+
+        if self.maybe_buffered {
+            if signals::requested() || stdin_pty_hung_up() {
+                return Ok(PollOutcome::Terminate);
+            }
+            match self.read_crossterm_zero() {
+                Ok(Some(ev)) => return Ok(PollOutcome::Event(ev)),
+                Ok(None) => {}
+                Err(error) => return classify_io_error(error),
+            }
+        }
+        if let Some(ev) = self.take_resize_event() {
+            return Ok(PollOutcome::Event(ev));
+        }
+
+        let deadline = Instant::now() + wait;
+        loop {
+            if signals::requested() {
+                return Ok(PollOutcome::Terminate);
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match wait_stdin(remaining)? {
+                StdinWait::Hangup => return Ok(PollOutcome::Terminate),
+                StdinWait::Timeout => {
+                    self.fast_empty_streak = 0;
+                    return Ok(self.take_resize_event().map_or(PollOutcome::Timeout, PollOutcome::Event));
+                }
+                StdinWait::Interrupted => {
+                    if signals::requested() || stdin_pty_hung_up() {
+                        return Ok(PollOutcome::Terminate);
+                    }
+                    if let Some(ev) = self.take_resize_event() {
+                        return Ok(PollOutcome::Event(ev));
+                    }
+                    if Instant::now() >= deadline {
+                        return Ok(PollOutcome::Timeout);
+                    }
+                }
+                StdinWait::Ready => {
+                    self.maybe_buffered = true;
+                    return match self.read_crossterm_zero() {
+                        Ok(Some(ev)) => Ok(PollOutcome::Event(ev)),
+                        Ok(None) => {
+                            let elapsed = wait.saturating_sub(deadline.saturating_duration_since(Instant::now()));
+                            Ok(self.handle_empty_poll(elapsed, wait))
+                        }
+                        Err(error) => classify_io_error(error),
+                    };
+                }
+            }
+        }
+    }
+
+    /// Waits up to `wait` for a terminal event, returning [`PollOutcome::Terminate`]
+    /// on `SIGTERM`/`SIGHUP`, watchdog expiry, PTY hangup, or repeated zero-time empty polls.
+    pub fn poll(&mut self, wait: std::time::Duration) -> std::io::Result<PollOutcome> {
+        use crossterm::event;
+
+        if signals::requested() || stdin_pty_hung_up() {
+            return Ok(PollOutcome::Terminate);
+        }
+
+        #[cfg(unix)]
+        if unsafe { libc::isatty(libc::STDIN_FILENO) } != 0 {
+            return self.poll_unix_tty(wait);
+        }
+
+        let started = std::time::Instant::now();
+        match event::poll(wait) {
+            Ok(true) => match event::read() {
+                Ok(ev) => {
+                    self.fast_empty_streak = 0;
+                    Ok(PollOutcome::Event(ev))
+                }
+                Err(error) => classify_io_error(error),
+            },
+            Ok(false) => Ok(self.handle_empty_poll(started.elapsed(), wait)),
+            Err(error) => classify_io_error(error),
+        }
+    }
+}
+
 /// Prints raw key events as delivered by the terminal (`--keys`).
 pub fn report_keys() -> Result<(), String> {
-    use crossterm::event::{self, Event};
+    use crossterm::event::Event;
 
     struct ReportKeysGuard;
     impl Drop for ReportKeysGuard {
@@ -191,11 +531,19 @@ pub fn report_keys() -> Result<(), String> {
         }
     }
 
+    let _signal_guard = SignalGuard::install();
+    if signals::requested() || stdin_pty_hung_up() {
+        return Ok(());
+    }
     crossterm::terminal::enable_raw_mode()
         .map_err(|e| format!("--keys needs to run in a terminal, not a pipe ({e})"))?;
     let _guard = ReportKeysGuard;
 
-    let enhanced = request_unambiguous_keys();
+    let enhanced = if !signals::requested() && !stdin_pty_hung_up() {
+        request_unambiguous_keys()
+    } else {
+        false
+    };
 
     println!(
         "terminal: TERM={} TERM_PROGRAM={}\r",
@@ -216,9 +564,12 @@ pub fn report_keys() -> Result<(), String> {
     println!("If 'Release' ever appears in the kind column, holding a key is detectable.\r");
     println!("\r");
 
+    let mut poller = TerminalPoller::new();
     loop {
-        match event::read() {
-            Ok(Event::Key(key)) => {
+        match poller.poll(std::time::Duration::from_millis(120)) {
+            Ok(PollOutcome::Terminate) => break,
+            Ok(PollOutcome::Timeout) => continue,
+            Ok(PollOutcome::Event(Event::Key(key))) => {
                 let modifiers = if key.modifiers.is_empty() {
                     "none".to_owned()
                 } else {
@@ -238,7 +589,7 @@ pub fn report_keys() -> Result<(), String> {
                     break;
                 }
             }
-            Ok(_) => {}
+            Ok(PollOutcome::Event(_)) => {}
             Err(_) => break,
         }
     }
@@ -259,7 +610,6 @@ pub fn interactive(
     measure: bool,
     scratch: &Path,
 ) -> Result<(), String> {
-    use crossterm::event;
     use crossterm::event::{
         DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
     };
@@ -282,12 +632,17 @@ pub fn interactive(
         previous_hook(info);
     }));
 
-    let _signal_guard = signals::Guard::install();
+    let _signal_guard = SignalGuard::install();
+    if signals::requested() || stdin_pty_hung_up() {
+        return Ok(());
+    }
 
     enable_raw_mode().map_err(|e| {
         format!("this needs a terminal; try --once to render a single frame instead ({e})")
     })?;
-    request_unambiguous_keys();
+    if !signals::requested() && !stdin_pty_hung_up() {
+        request_unambiguous_keys();
+    }
     let mut out = std::io::stdout();
     if let Err(error) = crossterm::execute!(out, EnterAlternateScreen) {
         release_unambiguous_keys();
@@ -345,6 +700,8 @@ pub fn interactive(
 
     poll_encoder_startup(&mut encoder, &mut encoder_startup, &mut stage.app);
 
+    let mut poller = TerminalPoller::new();
+
     let outcome = loop {
         if signals::requested() {
             break Ok(());
@@ -366,8 +723,9 @@ pub fn interactive(
         } else {
             std::time::Duration::from_millis(120)
         };
-        match event::poll(wait) {
-            Ok(false) => {
+        let event = match poller.poll(wait) {
+            Ok(PollOutcome::Terminate) => break Ok(()),
+            Ok(PollOutcome::Timeout) => {
                 let mut host = LiveTerminalHost {
                     terminal: &mut terminal,
                     client: &mut client,
@@ -408,29 +766,8 @@ pub fn interactive(
 
                 continue;
             }
-            Err(error) => {
-                if signals::requested() {
-                    break Ok(());
-                }
-                if error.kind() == std::io::ErrorKind::Interrupted {
-                    continue;
-                }
-                break Err(error.to_string());
-            }
-            Ok(true) => {}
-        }
-
-        let event = match event::read() {
-            Ok(event) => event,
-            Err(error) => {
-                if signals::requested() {
-                    break Ok(());
-                }
-                if error.kind() == std::io::ErrorKind::Interrupted {
-                    continue;
-                }
-                break Err(error.to_string());
-            }
+            Ok(PollOutcome::Event(event)) => event,
+            Err(error) => break Err(error.to_string()),
         };
 
         stage.elapsed_ms = started_at.elapsed().as_millis();
@@ -473,4 +810,54 @@ pub fn interactive(
     client.shutdown();
 
     outcome.and(cleanup)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        EmptyPollAction, FAST_EMPTY_BACKOFF, FAST_EMPTY_BACKOFF_AFTER, FAST_EMPTY_EXIT_AFTER,
+        classify_empty_poll,
+    };
+    use std::time::Duration;
+
+    #[test]
+    fn classify_empty_poll_handles_hangup_backoff_spin_exit_and_reset() {
+        let wait = Duration::from_millis(120);
+        let mut streak = 0;
+
+        // Normal timeout clears streak and continues without delay.
+        assert_eq!(
+            classify_empty_poll(Duration::from_millis(118), wait, &mut streak, false),
+            EmptyPollAction::Continue
+        );
+        assert_eq!(streak, 0);
+
+        // Immediate hangup exits on the very first poll.
+        assert_eq!(
+            classify_empty_poll(Duration::from_millis(118), wait, &mut streak, true),
+            EmptyPollAction::Exit
+        );
+
+        // Consecutive fast empty polls trigger backoff, then exit.
+        for expected_streak in 1..FAST_EMPTY_EXIT_AFTER {
+            let action = classify_empty_poll(Duration::ZERO, wait, &mut streak, false);
+            assert_eq!(streak, expected_streak);
+            if expected_streak < FAST_EMPTY_BACKOFF_AFTER {
+                assert_eq!(action, EmptyPollAction::Continue);
+            } else {
+                assert_eq!(action, EmptyPollAction::Backoff(FAST_EMPTY_BACKOFF));
+            }
+        }
+        assert_eq!(
+            classify_empty_poll(Duration::ZERO, wait, &mut streak, false),
+            EmptyPollAction::Exit
+        );
+
+        // A normal timeout resets the spin streak.
+        assert_eq!(
+            classify_empty_poll(Duration::from_millis(80), wait, &mut streak, false),
+            EmptyPollAction::Continue
+        );
+        assert_eq!(streak, 0);
+    }
 }

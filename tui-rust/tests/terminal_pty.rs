@@ -152,6 +152,11 @@ impl PtySession {
                 if ready == 0 {
                     continue;
                 }
+                if (poller.revents & (libc::POLLERR | libc::POLLNVAL)) != 0
+                    && (poller.revents & libc::POLLIN) == 0
+                {
+                    break;
+                }
                 if poller.revents & (libc::POLLIN | libc::POLLHUP) != 0 {
                     let n = unsafe {
                         libc::read(master, buf.as_mut_ptr().cast(), buf.len())
@@ -349,6 +354,9 @@ impl Drop for PtySession {
     fn drop(&mut self) {
         self.stop_reader.store(true, Ordering::Relaxed);
         if matches!(self.child.try_wait(), Ok(None)) {
+            unsafe {
+                libc::kill(-self.pid(), libc::SIGKILL);
+            }
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
@@ -1745,4 +1753,153 @@ while True:
     let status = session.wait_exit(Duration::from_secs(5));
     assert!(status.success(), "expected clean exit, got {status:?}");
     assert!(session.term_is_cooked());
+}
+
+#[test]
+fn pty_eof_without_sighup_exits_cleanly_and_reaps_children() {
+    let Some(core) = common::core_binary() else {
+        return;
+    };
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let qt_home = isolated_qt_home(dir.path());
+    let core_pid_file = dir.path().join("core.pid");
+    let enc_pid_file = dir.path().join("enc.pid");
+    let core_wrap = write_pid_wrapper(dir.path(), "core-wrap", &core, &core_pid_file);
+    let enc_script = common::write_scripted_encoder(
+        dir.path(),
+        &common::ScriptedEncoderOpts {
+            pid_file: Some(&enc_pid_file),
+            started_flag: None,
+            mode_file: None,
+            template_wav: None,
+            release_flag: None,
+        },
+    );
+
+    let mut master: libc::c_int = -1;
+    let mut slave: libc::c_int = -1;
+    let mut ws = libc::winsize {
+        ws_row: 24,
+        ws_col: 100,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    let rc = unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut ws,
+        )
+    };
+    assert_eq!(rc, 0, "openpty failed");
+
+    let slave_in = unsafe { libc::dup(slave) };
+    let slave_out = unsafe { libc::dup(slave) };
+    let slave_err = unsafe { libc::dup(slave) };
+    assert!(slave_in >= 0 && slave_out >= 0 && slave_err >= 0);
+
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mkvtui"));
+    cmd.args([
+        "--isolated",
+        "--no-measure",
+        "--theme",
+        "dark",
+        "--core",
+        core_wrap.to_str().unwrap(),
+    ])
+    .current_dir(dir.path())
+    .env("CFFIXED_USER_HOME", &qt_home)
+    .env("MTX_ENCODE", &enc_script)
+    .env("TERM", "xterm-256color")
+    .stdin(unsafe { Stdio::from_raw_fd(slave_in) })
+    .stdout(unsafe { Stdio::from_raw_fd(slave_out) })
+    .stderr(unsafe { Stdio::from_raw_fd(slave_err) });
+
+    // Call setsid() WITHOUT TIOCSCTTY so closing master_fd delivers no SIGHUP.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            libc::close(master);
+            libc::close(slave);
+            Ok(())
+        });
+    }
+
+    let mut child = cmd.spawn().expect("spawn detached mkvtui");
+    unsafe {
+        libc::close(slave);
+    }
+
+    let output = Arc::new((Mutex::new(Vec::new()), Condvar::new()));
+    let sink = Arc::clone(&output);
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_reader = Arc::clone(&stop);
+    let reader = thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while !stop_reader.load(Ordering::Relaxed) {
+            let mut pfd = libc::pollfd {
+                fd: master,
+                events: libc::POLLIN | libc::POLLHUP,
+                revents: 0,
+            };
+            let ready = unsafe { libc::poll(&mut pfd, 1, 50) };
+            if ready <= 0 {
+                continue;
+            }
+            if (pfd.revents & (libc::POLLIN | libc::POLLHUP)) != 0 {
+                let n = unsafe { libc::read(master, buf.as_mut_ptr().cast(), buf.len()) };
+                if n <= 0 {
+                    break;
+                }
+                let (lock, cvar) = &*sink;
+                let mut guard = lock.lock().unwrap();
+                guard.extend_from_slice(&buf[..n as usize]);
+                cvar.notify_all();
+            }
+        }
+    });
+
+    // Wait for the main event loop ("Tracks") and both sidecars before closing master.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    {
+        let (lock, cvar) = &*output;
+        let mut guard = lock.lock().unwrap();
+        while !String::from_utf8_lossy(&guard).contains("Tracks") {
+            let left = deadline
+                .checked_duration_since(Instant::now())
+                .expect("timed out waiting for Tracks frame");
+            let (next, _) = cvar.wait_timeout(guard, left.min(Duration::from_millis(50))).unwrap();
+            guard = next;
+        }
+    }
+    let core_pid = read_pid_file(&core_pid_file, Duration::from_secs(5));
+    let enc_pid = read_pid_file(&enc_pid_file, Duration::from_secs(5));
+
+    // Close PTY master without sending SIGHUP.
+    stop.store(true, Ordering::Relaxed);
+    let _ = reader.join();
+    unsafe {
+        libc::close(master);
+    }
+
+    let exit_deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if child.try_wait().expect("try_wait").is_some() {
+            break;
+        }
+        if Instant::now() >= exit_deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("mkvtui did not exit after PTY master closed without SIGHUP");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    wait_pid_dead(core_pid, "core after PTY EOF", Duration::from_secs(5));
+    wait_pid_dead(enc_pid, "encoder after PTY EOF", Duration::from_secs(5));
 }

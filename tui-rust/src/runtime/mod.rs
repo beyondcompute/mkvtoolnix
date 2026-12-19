@@ -8,4 +8,4 @@ pub mod terminal;
 pub use dispatch::{Host, dispatch_actions_with, language_key_with};
 pub use external::{externalize, hand_to_the_desktop};
 pub use stage::{CoreHost, FrameInfo, Stage};
-pub use terminal::{interactive, report_keys};
+pub use terminal::{PollOutcome, SignalGuard, TerminalPoller, interactive, report_keys};

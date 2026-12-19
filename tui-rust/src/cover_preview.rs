@@ -4,12 +4,13 @@ use std::collections::HashSet;
 use std::io;
 use std::path::PathBuf;
 
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use mkvtui::app::{ImagePickerOutcome, Opening};
 use mkvtui::cover_art::{Choice, CoverArt, ImageId, Slot};
 use mkvtui::layout::Layout as TuiLayout;
 use mkvtui::paths::{self, CoverFormat as ImageFormat};
+use mkvtui::runtime::{PollOutcome, SignalGuard, TerminalPoller};
 use mkvtui::theme::{CursorState, Theme};
 use mkvtui::ui::{self, cover_art};
 use ratatui::backend::CrosstermBackend;
@@ -381,6 +382,7 @@ impl Drop for RestoreTerminal {
 }
 
 pub fn run(theme: Theme) -> Result<(), String> {
+    let _signal_guard = SignalGuard::install();
     terminal::enable_raw_mode()
         .map_err(|error| format!("--preview-cover needs an interactive terminal ({error})"))?;
     let _restore = RestoreTerminal;
@@ -389,20 +391,29 @@ pub fn run(theme: Theme) -> Result<(), String> {
         Terminal::new(CrosstermBackend::new(io::stdout())).map_err(|error| error.to_string())?;
     let mut preview = Preview::new();
     let layout = TuiLayout::default();
+    let mut poller = TerminalPoller::new();
 
     loop {
         terminal
             .draw(|frame| preview.render(frame, &layout, &theme))
             .map_err(|error| error.to_string())?;
-        if let Event::Key(key) = event::read().map_err(|error| error.to_string())?
-            && key.kind != KeyEventKind::Release
+        match poller
+            .poll(std::time::Duration::from_millis(120))
+            .map_err(|error| error.to_string())?
         {
-            if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-                break;
+            PollOutcome::Terminate => break,
+            PollOutcome::Timeout => continue,
+            PollOutcome::Event(Event::Key(key)) if key.kind != KeyEventKind::Release => {
+                if key.code == KeyCode::Char('c')
+                    && key.modifiers.contains(KeyModifiers::CONTROL)
+                {
+                    break;
+                }
+                if !preview.key(key) {
+                    break;
+                }
             }
-            if !preview.key(key) {
-                break;
-            }
+            PollOutcome::Event(_) => {}
         }
     }
     Ok(())
