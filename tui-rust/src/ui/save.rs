@@ -89,7 +89,7 @@ fn surface<'a>(field: &'a Saving) -> path_box::Surface<'a> {
         )
     } else {
         match field.extract_kind() {
-            Some(ExtractKind::Subtitle { extension }) => {
+            Some(ExtractKind::Subtitle { extension, .. }) => {
                 let format = crate::paths::subtitle_format_label(extension);
                 (
                     format!(" extract subtitle ({format}) "),

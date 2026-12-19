@@ -465,9 +465,15 @@ impl App {
     pub fn extractable(&self) -> Option<(&crate::model::Track, ExtractKind)> {
         let track = self.current_track()?;
         if track.is_stream() && track.kind == "subtitles" {
-            return track
-                .extractable_subtitle_extension()
-                .map(|ext| (track, ExtractKind::Subtitle { extension: ext.to_owned() }));
+            return track.extractable_subtitle_extension().map(|ext| {
+                (
+                    track,
+                    ExtractKind::Subtitle {
+                        extension: ext.to_owned(),
+                        accepted: track.extractable_subtitle_extensions(),
+                    },
+                )
+            });
         }
         if track.is_attachment() && !track.is_external_attachment() && !track.generated_cover() {
             return Some((track, ExtractKind::Attachment));

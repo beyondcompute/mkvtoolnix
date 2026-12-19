@@ -239,7 +239,13 @@ while True:
     elif method == "encode.probe":
         send({{"jsonrpc": "2.0", "id": rid, "result": {{"available": True, "version": "fake", "path": "/usr/bin/ffmpeg"}}}})
     elif method == "encode.encoders":
-        send({{"jsonrpc": "2.0", "id": rid, "result": {{"encoders": [{{"name": "libopus", "description": "Opus", "common": True, "lossless": False}}]}}}})
+        mode = open(cfg["mode_file"]).read().strip() if cfg["mode_file"] and os.path.exists(cfg["mode_file"]) else ""
+        if params.get("detailed") and mode == "fail_detailed_encoders":
+            send({{"jsonrpc": "2.0", "id": rid, "error": {{"code": -32010, "message": "probe failed"}}}})
+        elif params.get("detailed") and mode == "crash_detailed_encoders":
+            os._exit(137)
+        else:
+            send({{"jsonrpc": "2.0", "id": rid, "result": {{"encoders": [{{"name": "libopus", "description": "Opus", "common": True, "lossless": False}}]}}}})
     elif method == "encode.source":
         send({{"jsonrpc": "2.0", "id": rid, "result": {{"channels": 2, "layout": "stereo", "bitrate": 1536000, "durationMs": 2000}}}})
     elif method == "encode.run":

@@ -455,9 +455,11 @@ pub fn subtitle_format_label(ext: &str) -> &str {
 }
 
 /// Returns the typed extension (lowercased) when `path` uses a known text-subtitle
-/// extension that does not match `expected_ext` (since extraction does not convert formats).
-pub fn mismatched_subtitle_extension(path: &str, expected_ext: &str) -> Option<String> {
-    if !is_subtitle_file(path) || has_extension(path, expected_ext) {
+/// extension that is not in `accepted_exts` (since extraction does not convert formats).
+pub fn mismatched_subtitle_extension(path: &str, accepted_exts: &[String]) -> Option<String> {
+    if !is_subtitle_file(path)
+        || accepted_exts.iter().any(|ext| has_extension(path, ext))
+    {
         return None;
     }
     Path::new(path)

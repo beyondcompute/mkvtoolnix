@@ -1264,6 +1264,28 @@ impl Track {
         }
     }
 
+    /// Accepted output extensions for extracting this subtitle track.
+    /// Non-Matroska `SubStationAlpha` tracks may contain either ASS or SSA.
+    pub fn extractable_subtitle_extensions(&self) -> Vec<String> {
+        let Some(ext) = self.extractable_subtitle_extension() else {
+            return Vec::new();
+        };
+        let codec_id = self
+            .properties
+            .get("codec_id")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        let is_mkv_ass = matches!(
+            codec_id.trim().to_ascii_uppercase().as_str(),
+            "S_TEXT/ASS" | "S_ASS"
+        );
+        if ext.eq_ignore_ascii_case("ass") && self.codec_display() == "SubStationAlpha" && !is_mkv_ass {
+            vec!["ass".to_owned(), "ssa".to_owned()]
+        } else {
+            vec![ext.to_owned()]
+        }
+    }
+
     /// Suggested `<stem>.<lang>.<ext>` filename (omitting `.<lang>` when empty or `und`).
     pub fn default_subtitle_filename(&self, files: &[File], ext: &str) -> String {
         let stem = self

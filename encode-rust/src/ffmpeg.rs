@@ -36,6 +36,38 @@ const UNSUPPORTED_AUDIO_ENCODERS: &[&str] = &[
     "pcm_dvd",
     "pcm_s8",
     "pcm_s8_planar",
+    // Matroska has no WAV codec tag for these PCM encoders.
+    "pcm_f32be",
+    "pcm_f64be",
+    "pcm_s16be_planar",
+    "pcm_s16le_planar",
+    "pcm_s24daud",
+    "pcm_s24le_planar",
+    "pcm_s32le_planar",
+    "pcm_s64be",
+    "pcm_u16be",
+    "pcm_u16le",
+    "pcm_u24be",
+    "pcm_u24le",
+    "pcm_u32be",
+    "pcm_u32le",
+    "pcm_vidc",
+    // Unmuxable non-PCM encoders in Matroska.
+    "adpcm_adx",
+    "adpcm_argo",
+    "adpcm_ima_alp",
+    "adpcm_ima_amv",
+    "adpcm_ima_apm",
+    "adpcm_ima_qt",
+    "adpcm_ima_ssi",
+    "adpcm_ima_ws",
+    "g726le",
+    "aptx",
+    "aptx_hd",
+    "ilbc_at",
+    "nellymoser",
+    "roq_dpcm",
+    "sbc",
 ];
 
 pub type EncoderInfo = encode_protocol::EncoderCapabilities;
@@ -76,11 +108,17 @@ fn parse_encoder_info(text: &str, expected_name: &str) -> Result<EncoderInfo, St
         return Err(format!("ffmpeg does not recognize audio encoder {expected_name}"));
     }
 
-    let layouts = text
+    let mut layouts = text
         .lines()
         .find_map(|line| line.trim().strip_prefix("Supported channel layouts:"))
         .map(parse_channel_layouts)
         .unwrap_or_default();
+    if layouts.is_empty() {
+        layouts = encode_protocol::implicit_encoder_layouts(expected_name)
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+    }
     let sample_formats = text
         .lines()
         .find_map(|line| line.trim().strip_prefix("Supported sample formats:"))
@@ -101,8 +139,8 @@ fn parse_encoder_info(text: &str, expected_name: &str) -> Result<EncoderInfo, St
                 .collect()
         })
         .unwrap_or_default();
-    if expected_name == "aac_at" && sample_rates.is_empty() {
-        sample_rates = encode_protocol::AAC_AT_SAMPLE_RATES.to_vec();
+    if sample_rates.is_empty() {
+        sample_rates = encode_protocol::implicit_encoder_sample_rates(expected_name).to_vec();
     }
     Ok(EncoderInfo {
         layouts,
@@ -414,11 +452,13 @@ impl JobMode {
 #[derive(Clone, Debug)]
 pub struct Job {
     pub source: PathBuf,
-    /// Source channel count, layout name, sample format, and raw bit depth from `ffmpeg -i` (when known).
+    /// Source channel count, layout name, sample format, raw bit depth, sample rate, and losslessness from `ffmpeg -i`.
     pub source_channels: Option<u16>,
     pub source_layout: Option<String>,
     pub source_sample_format: Option<encode_protocol::SampleFormat>,
     pub source_bits_per_sample: Option<u8>,
+    pub source_sample_rate_hz: Option<u32>,
+    pub source_lossless: Option<bool>,
     /// The track to take, as mkvmerge numbers them -- which is what the state a
     /// front-end is holding calls `trackId`. ffmpeg is told `-map 0:<id>`.
     pub track: u64,
@@ -605,20 +645,13 @@ impl Job {
         if bitrate.is_some() && rate_mode != encode_protocol::RateMode::VariableBitrate {
             return Err(format!("bitrate cannot be set for {codec}"));
         }
-        if matches!(codec, "ac3" | "ac3_fixed")
-            && let Some(br) = bitrate
-            && !br
-                .kbps_exact()
-                .is_some_and(|kbps| encode_protocol::AC3_VALID_BITRATES_KBPS.contains(&kbps))
-        {
-            return Err(format!(
-                "{codec} bitrate {br} is not in the ATSC A/52 table; choose one of {}",
-                encode_protocol::AC3_VALID_BITRATES_KBPS
-                    .iter()
-                    .map(|k| format!("{k}k"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
+        let effective_sr = self.source_sample_rate_hz.map(|sr| {
+            encode_protocol::resample_target(sr, &encoder.sample_rates)
+                .map_or(sr, |r| r.target_hz)
+        });
+        let target_channels = channels.channels().or(self.source_channels);
+        if let Some(br) = bitrate {
+            encode_protocol::validate_bitrate(codec, br, target_channels, effective_sr)?;
         }
 
         let source = encode_protocol::SourceFormat {
@@ -626,7 +659,8 @@ impl Job {
             layout: self.source_layout.as_deref(),
             sample_format: self.source_sample_format,
             bits_per_sample: self.source_bits_per_sample,
-            sample_rate_hz: None,
+            sample_rate_hz: self.source_sample_rate_hz,
+            source_lossless: self.source_lossless,
         };
         let planned =
             encode_protocol::check_channel_plan(codec, rate_mode, Some(encoder), &source, channels)?;
@@ -639,8 +673,9 @@ impl Job {
         if let Some(layouts) = planned.aformat_layout {
             aformat_parts.push(format!("channel_layouts={layouts}"));
         }
-        if codec == "aac_at" {
-            let rates = encode_protocol::AAC_AT_SAMPLE_RATES
+        let implicit_rates = encode_protocol::implicit_encoder_sample_rates(codec);
+        if !implicit_rates.is_empty() {
+            let rates = implicit_rates
                 .iter()
                 .map(u32::to_string)
                 .collect::<Vec<_>>()
@@ -926,7 +961,7 @@ fn channels_in(field: &str) -> Option<u16> {
         "22.2" => Some(24),
         other => other
             .strip_suffix(" channels")
-            .and_then(|count| count.parse().ok())
+            .and_then(|count| count.parse().ok().filter(|&ch| ch > 0))
             .or_else(|| dotted_channels(other)),
     }
 }
@@ -1236,6 +1271,12 @@ pub fn resolve_source_by(
     let mut found = Source {
         duration_ms,
         kind: kind_in(line),
+        is_lossless: audio_codec_in(line).map(|codec| {
+            encode_protocol::is_lossless_stream_codec(
+                codec,
+                line.split_once("Audio:").map_or("", |(_, tail)| tail),
+            )
+        }),
         output_ts_offset_us: output_ts_offset_us(
             input_formats,
             input_start_us,
@@ -1327,6 +1368,7 @@ pub struct Source {
     pub sample_format: Option<encode_protocol::SampleFormat>,
     pub bits_per_sample: Option<u8>,
     pub sample_rate_hz: Option<u32>,
+    pub is_lossless: Option<bool>,
     pub bitrate_bps: Option<u64>,
     pub duration_ms: Option<u64>,
     /// What ffmpeg called the stream at the index asked about: "Audio", "Video",
@@ -1642,6 +1684,8 @@ Input #0, matroska,webm, from 'a.mkv':
             source_layout: None,
             source_sample_format: None,
             source_bits_per_sample: None,
+            source_sample_rate_hz: None,
+            source_lossless: None,
             track: 1,
             output: "/media/incoming/Film.track1.mka".into(),
             mode,
@@ -2098,6 +2142,7 @@ Input #0, matroska,webm, from 'a.mkv':
                 sample_format: Some(encode_protocol::SampleFormat::Fltp),
                 bits_per_sample: None,
                 sample_rate_hz: Some(48_000),
+                is_lossless: Some(false),
                 bitrate_bps: Some(384_000),
                 duration_ms: Some(10_000),
                 kind: Some("Audio".to_owned()),
@@ -2391,10 +2436,17 @@ Input #0, mpegts, from 'transport.ts':
             "flac with empty layouts injected an aformat filter: {flac:?}"
         );
 
-        let alac = job(Some("alac")).arguments();
+        assert!(
+            job(Some("alac")).plan().is_err(),
+            "alac uses implicit ALAC_SUPPORTED_LAYOUTS and must refuse unknown source layout"
+        );
+        let mut alac_stereo = job(Some("alac"));
+        alac_stereo.source_channels = Some(2);
+        alac_stereo.source_layout = Some("stereo".to_owned());
+        let alac = alac_stereo.arguments();
         assert!(
             !alac.iter().any(|arg| arg == "-af"),
-            "alac with empty layouts injected an aformat filter: {alac:?}"
+            "alac with supported stereo layout injected an aformat filter: {alac:?}"
         );
 
         // Native aac with no declared layouts also skips fallback CANONICAL filter.
@@ -3097,6 +3149,8 @@ mod proptests {
                 source_layout: source_layout.map(str::to_owned),
                 source_sample_format: None,
                 source_bits_per_sample: None,
+                source_sample_rate_hz: None,
+                source_lossless: None,
                 track: 1,
                 output: PathBuf::from("/tmp/out.mka"),
                 mode,
@@ -3113,7 +3167,12 @@ mod proptests {
                 .find(|w| w[0] == "-af")
                 .and_then(|w| w[1].to_str());
 
-            if layout.is_empty() && codec.is_some_and(super::is_lossless_codec) {
+            if layout.is_empty()
+                && codec.is_some_and(|c| {
+                    super::is_lossless_codec(c)
+                        && encode_protocol::implicit_encoder_layouts(c).is_empty()
+                })
+            {
                 prop_assert!(af.is_none(), "lossless with empty layouts should skip -af: {af:?}");
             }
             if codec == Some("aac_at") {
@@ -3188,6 +3247,7 @@ mod proptests {
                 sample_format: source_sample_format,
                 bits_per_sample: source_bits_per_sample,
                 sample_rate_hz: None,
+                source_lossless: None,
             };
             let feasible = encode_protocol::feasible_channel_plans(
                 codec,
@@ -3208,6 +3268,8 @@ mod proptests {
                     source_layout: source_layout.map(str::to_owned),
                     source_sample_format,
                     source_bits_per_sample,
+                    source_sample_rate_hz: None,
+                    source_lossless: None,
                     track: 1,
                     output: PathBuf::from("/tmp/out.mka"),
                     mode: JobMode::transcode(

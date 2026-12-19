@@ -160,9 +160,9 @@ impl Saving {
                 })
             }
             SavingPurpose::Extract {
-                kind: ExtractKind::Subtitle { extension },
+                kind: ExtractKind::Subtitle { extension, accepted },
                 ..
-            } => crate::paths::mismatched_subtitle_extension(name, extension).map(|typed_ext| {
+            } => crate::paths::mismatched_subtitle_extension(name, accepted).map(|typed_ext| {
                 let format = crate::paths::subtitle_format_label(extension);
                 format!("writes {format} as-is — .{typed_ext} will not convert it")
             }),
@@ -613,7 +613,7 @@ impl Saving {
                     SavingPurpose::Configuration => crate::paths::is_configuration(&entry.name),
                     SavingPurpose::Destination => crate::paths::is_output_container(&entry.name),
                     SavingPurpose::Extract {
-                        kind: ExtractKind::Subtitle { extension },
+                        kind: ExtractKind::Subtitle { extension, .. },
                         ..
                     } => crate::paths::has_extension(&entry.name, extension),
                     SavingPurpose::Extract {
@@ -1056,7 +1056,7 @@ impl App {
             .or_else(|| self.opened_in.clone())
             .unwrap_or_else(crate::paths::current_directory);
         let name = match &kind {
-            ExtractKind::Subtitle { extension } => {
+            ExtractKind::Subtitle { extension, .. } => {
                 track.default_subtitle_filename(&self.state.files, extension)
             }
             ExtractKind::Chapters { .. } => self
@@ -1359,7 +1359,7 @@ impl App {
                 }
                 SavingPurpose::Extract { track, kind } => {
                     let path = match kind {
-                        ExtractKind::Subtitle { extension } => {
+                        ExtractKind::Subtitle { extension, .. } => {
                             crate::paths::subtitle_name(&raw_path, extension)
                         }
                         ExtractKind::Chapters { .. } => {
@@ -2620,5 +2620,50 @@ mod tests {
         assert!(idle_app.is_available(Action::Save));
         assert_eq!(idle_app.act(Action::Save), None);
         assert!(idle_app.saving().is_some());
+    }
+
+    #[test]
+    fn non_matroska_ssa_accepts_both_ass_and_ssa_without_mismatch_warning() {
+        let mut avi_app = App::new(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": "/tmp/a.avi", "container": "AVI"}],
+                "tracks": [{"id": "t0", "type": "subtitles", "file": "f0", "trackId": 0, "codec": "SubStationAlpha", "language": "en", "copy": true, "extractableExtension": "ass", "properties": {}}]
+            }))
+            .expect("avi state"),
+        );
+        assert_eq!(avi_app.act(Action::Extract), None);
+        avi_app.key_in_saving(KeyCode::End, KeyModifiers::NONE);
+        for _ in 0..3 {
+            avi_app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
+        }
+        for ch in "ssa".chars() {
+            avi_app.key_in_saving(KeyCode::Char(ch), KeyModifiers::NONE);
+        }
+        assert!(avi_app.saving().unwrap().name().ends_with(".ssa"));
+        assert_eq!(avi_app.saving().unwrap().warning(), None);
+
+        let mut mkv_app = App::new(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f1", "fileName": "/tmp/b.mkv", "container": "Matroska"}],
+                "tracks": [{"id": "t1", "type": "subtitles", "file": "f1", "trackId": 0, "codec": "SubStationAlpha", "language": "en", "copy": true, "extractableExtension": "ass", "properties": {"codec_id": "S_TEXT/ASS"}}]
+            }))
+            .expect("mkv state"),
+        );
+        assert_eq!(mkv_app.act(Action::Extract), None);
+        mkv_app.key_in_saving(KeyCode::End, KeyModifiers::NONE);
+        for _ in 0..3 {
+            mkv_app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
+        }
+        for ch in "ssa".chars() {
+            mkv_app.key_in_saving(KeyCode::Char(ch), KeyModifiers::NONE);
+        }
+        assert!(mkv_app.saving().unwrap().name().ends_with(".ssa"));
+        assert!(
+            mkv_app
+                .saving()
+                .unwrap()
+                .warning()
+                .is_some_and(|w| w.contains(".ssa will not convert"))
+        );
     }
 }

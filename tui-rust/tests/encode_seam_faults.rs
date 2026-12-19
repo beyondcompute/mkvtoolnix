@@ -679,3 +679,46 @@ fn two_alike_tracks_late_abort_installs_intended_payload_once_and_inflight_swap_
         "recovered replacement track must be enabled"
     );
 }
+
+#[test]
+fn failed_load_all_encoders_rolls_back_widen_and_crash_retires_sidecar() {
+    let Some(mut h) = Harness::setup(&["tone.wav"]) else {
+        return;
+    };
+    h.stage.app.learn_encoders(Encoders::Ready(vec![
+        Encoder::codec("libopus", "Opus", true, false, None),
+        Encoder::codec("mp2", "MP2", false, false, None),
+    ]));
+    let track = h.stage.app.state.tracks[0].id.clone();
+    h.apply(Request::ProbeSource { track: track.clone() });
+    assert!(h.stage.app.encoding().is_some(), "encode modal should open");
+
+    // 1. Failing `encode.encoders { detailed: true }` rolls back optimistic widen.
+    h.set_mode("fail_detailed_encoders");
+    assert!(h.stage.app.widen_encode());
+    assert!(h.stage.app.encoding().unwrap().showing_all());
+    h.apply(Request::LoadAllEncoders);
+    assert!(
+        !h.stage.app.encoding().unwrap().showing_all(),
+        "failed LoadAllEncoders must roll back showing_all"
+    );
+    assert!(h.encoder.is_some(), "RPC error must keep healthy sidecar connected");
+
+    // 2. Crashing sidecar during LoadAllEncoders evicts encoder, marks Lost, closes modal.
+    h.set_mode("crash_detailed_encoders");
+    assert!(h.stage.app.widen_encode());
+    h.apply(Request::LoadAllEncoders);
+    assert!(h.encoder.is_none(), "dead sidecar must be evicted from session");
+    assert!(
+        h.stage.app.encoding().is_none(),
+        "dead sidecar must close open encode modal"
+    );
+    assert!(
+        h.stage
+            .app
+            .no_encoder()
+            .is_some_and(|why| why.contains("no longer running")),
+        "expected Encoders::Lost diagnostic, got {:?}",
+        h.stage.app.no_encoder()
+    );
+}

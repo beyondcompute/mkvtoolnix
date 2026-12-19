@@ -208,22 +208,26 @@ timestamps do not survive re-encoding; both `mkvtui` and
 
 The local `ffmpeg` build determines available encoders, channel layouts, and
 sample formats, so they are queried before presenting options and failed probes
-are never cached. Bitrate defaults account for channel count, AC-3 ladders snap
-to ATSC A/52 bitrates, and lossless or fixed-bitrate PCM encoders (`pcm_alaw`,
-`pcm_mulaw`, `pcm_vidc`) omit bitrate selection. Shared layout/codec rules live
-in `encode-protocol` so `mkvtui` and `mtx-encode` agree on capabilities. Lossy
-`libopus` normalizes only speaker-preserving equivalents (`5.1(side)` → `5.1`,
-`6.1(back)` → `6.1`, `7.1(wide)` → `7.1`) and refuses layouts that would drop
-LFE (`2.1`, `3.1`, `4.1`) or fold speakers (`6.0`, `7.0`, `5.1.2`). Apple's
-`aac_at` is restricted to `AAC_AT_SAFE_LAYOUTS` (`mono`, `stereo`, `3.0`,
-`5.0(side)`, `5.1(side)`) because CoreAudio silently zeroes/permutes `quad`,
-`4.0`, `6.0`, `6.1`, `7.1(wide)`, and `octagonal` in FFmpeg 9.1. `alac_at`
-refuses >16-bit/float lossless sources because CoreAudio only declares
-`s16 u8`. Explicit channel downmixing via `channels` (`1` for mono, `2` for
-stereo, `6` for 5.1) in `encode.run` opts into
-`aresample=ochl=<layout>:rematrix_maxval=1.0` to prevent clipping while
-requiring a known source channel count and rejecting same-channel/upmix targets
-and incompatible layouts upfront.
+are never cached. Bitrate defaults account for channel count, AC-3 and MP2
+ladders snap to valid bitrate tables, and lossless or fixed-bitrate encoders
+(`pcm_alaw`, `pcm_alaw_at`, `pcm_mulaw`, `pcm_mulaw_at`, `g722`, `g723_1`,
+`dfpwm`, `real_144`, `adpcm_*`) omit bitrate selection. Shared layout/codec
+rules live in `encode-protocol` so `mkvtui` and `mtx-encode` agree on
+capabilities. Lossy `libopus` normalizes only speaker-preserving equivalents
+(`quad(side)` → `quad`, `5.0(side)` → `5.0`, `5.1(side)` → `5.1`) and refuses
+layouts that would drop LFE (`2.1`, `3.1`, `4.1`) or fold speakers (`6.0`,
+`6.1(back)`, `7.0`, `7.1(wide)`, `7.1(wide-side)`, `5.1.2`). Apple's `aac_at`
+is restricted to `AAC_AT_SAFE_LAYOUTS` (`mono`, `stereo`, `3.0`, `5.0(side)`,
+`5.1(side)`) because CoreAudio silently zeroes/permutes `quad`, `4.0`, `6.0`,
+`6.1`, `7.1(wide)`, and `octagonal` in FFmpeg 9.1. Native `alac` and `alac_at`
+preserve `5.0(side)`/`5.1(side)` via speaker equivalence; `alac_at` refuses
+>16-bit lossless sources because CoreAudio only declares `s16 u8`, `flac` is
+capped at 8 channels, and lossless bit-depth/float truncation guards apply only
+to lossless sources (not lossy decoders emitting `fltp`). Explicit channel
+downmixing via `channels` (`1` for mono, `2` for stereo, `6` for 5.1) in
+`encode.run` opts into `aresample=ochl=<layout>:rematrix_maxval=1.0` to prevent
+clipping while requiring a known named source channel layout and rejecting
+`binaural`, same-channel/upmix targets, and incompatible layouts upfront.
 
 In `mkvtui`, re-encode (`r`) stays available on lossy sources, preselecting
 the matching codec and exact source bitrate when keeping source channels, while

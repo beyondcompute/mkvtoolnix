@@ -528,7 +528,7 @@ fn dispatch_with_gate(
                 .map(|(_, name, _)| name.clone())
                 .collect();
 
-            let probed = probe_encoder_capabilities(state, &found, &to_probe);
+            let probed = probe_encoder_capabilities(state, &found, &to_probe)?;
 
             let encoders = encoders
                 .into_iter()
@@ -577,6 +577,7 @@ fn dispatch_with_gate(
                 sample_format: about.sample_format,
                 bits_per_sample: about.bits_per_sample,
                 sample_rate: about.sample_rate_hz,
+                lossless: about.is_lossless,
             })
         }
 
@@ -599,32 +600,48 @@ fn probe_encoder_capabilities(
     state: &State,
     found: &Ffmpeg,
     codecs: &[String],
-) -> HashMap<String, EncoderInfo> {
+) -> Result<HashMap<String, EncoderInfo>, RpcError> {
     if codecs.is_empty() {
-        return HashMap::new();
+        return Ok(HashMap::new());
     }
     let next = AtomicUsize::new(0);
     let results = Mutex::new(HashMap::with_capacity(codecs.len()));
+    let first_err: Mutex<Option<RpcError>> = Mutex::new(None);
     let workers = codecs.len().min(8);
 
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| loop {
+                if first_err.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+                    break;
+                }
                 let idx = next.fetch_add(1, Ordering::Relaxed);
                 let Some(codec) = codecs.get(idx) else {
                     break;
                 };
-                if let Ok(info) = state.encoder_info(found, codec) {
-                    results
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert(codec.clone(), info);
+                match state.encoder_info(found, codec) {
+                    Ok(info) => {
+                        results
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(codec.clone(), info);
+                    }
+                    Err(err) => {
+                        let mut slot = first_err.lock().unwrap_or_else(|e| e.into_inner());
+                        if slot.is_none() {
+                            *slot = Some(err);
+                        }
+                        break;
+                    }
                 }
             });
         }
     });
 
-    results.into_inner().unwrap_or_else(|e| e.into_inner())
+    if let Some(err) = first_err.into_inner().unwrap_or_else(|e| e.into_inner()) {
+        return Err(err);
+    }
+    Ok(results.into_inner().unwrap_or_else(|e| e.into_inner()))
 }
 
 fn start(
@@ -640,10 +657,6 @@ fn start(
         }
     }
 
-    let Some(found) = state.ffmpeg() else {
-        return Err(RpcError::FfmpegUnavailable("no ffmpeg".to_owned()));
-    };
-
     let asked: wire::Run = asked(params)?;
     let (source, target) = (asked.source.as_str(), asked.output.as_str());
 
@@ -652,6 +665,10 @@ fn start(
             "encode.run needs a source and an output".to_owned(),
         ));
     }
+
+    let Some(found) = state.ffmpeg() else {
+        return Err(RpcError::FfmpegUnavailable("no ffmpeg".to_owned()));
+    };
 
     // What that index actually names, asked before anything is reserved or
     // started.
@@ -689,6 +706,8 @@ fn start(
         source_layout: about.channel_layout,
         source_sample_format: about.sample_format,
         source_bits_per_sample: about.bits_per_sample,
+        source_sample_rate_hz: about.sample_rate_hz,
+        source_lossless: about.is_lossless,
         track: resolved_track,
         output: target.into(),
         mode,
@@ -1413,5 +1432,47 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn encoders_propagates_capability_probe_failure_and_run_validates_params_first() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = std::env::temp_dir().join(format!("mtx-test-probe-err-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(&temp).unwrap();
+        let script = temp.join("fake-ffmpeg.sh");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\ncase \"$*\" in\n\
+             *-codecs*) printf ' DEAIL. flac FLAC\\n' ;;\n\
+             *-encoders*) printf 'Encoders:\\n ------\\n A....D libopus libopus Opus\\n' ;;\n\
+             *encoder=libopus*) exit 1 ;;\n\
+             *) exit 1 ;;\n\
+             esac\n",
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&script).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script, perms).unwrap();
+
+        let output = Arc::new(Output {
+            lock: Mutex::new(()),
+        });
+        let state = Arc::new(State::default());
+        state.capabilities.lock().unwrap().ffmpeg = Some(super::Ffmpeg {
+            path: script,
+            version: "fake".to_owned(),
+        });
+
+        let err = dispatch("encode.encoders", &json!({}), &output, &state)
+            .expect_err("encode.encoders must return -32010 when -h encoder= fails");
+        assert_eq!(err.code(), -32010);
+
+        let run_err = dispatch("encode.run", &json!({ "source": "", "output": "" }), &output, &state)
+            .expect_err("encode.run must validate params before running ffmpeg");
+        assert_eq!(run_err.code(), -32602);
+        let _ = std::fs::remove_dir_all(&temp);
     }
 }

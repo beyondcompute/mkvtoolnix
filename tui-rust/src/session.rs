@@ -179,7 +179,7 @@ pub fn apply(
             if application.pending_encode().is_some() {
                 note = Some(app::Notice::Info("an encode is already running".to_owned()));
                 Ok(None)
-            } else if let Some(encoder) = encoder.as_mut() {
+            } else if let Some(enc) = encoder.as_mut() {
                 if let Ok(state) = client.ask(wire::WholeState {}) {
                     application.adopt(state);
                 }
@@ -197,29 +197,35 @@ pub fn apply(
                         Ok(None) => {
                             let output = job.output.clone();
                             let in_fallback_dir = job.in_fallback_dir;
-                            encoder
+                            let result = enc
                                 .ask(wire::Encode {
                                     source: job.source,
                                     selector: job.selector,
                                     output: job.output,
                                     spec,
                                     duration_ms: None,
-                                })
-                                .map(|_| {
+                                });
+                            match result {
+                                Ok(_) => {
                                     application.start_encode(
                                         track.clone(),
                                         output,
                                         in_fallback_dir,
                                     );
-                                    None
-                                })
-                                .inspect_err(|error| {
+                                    Ok(None)
+                                }
+                                Err(error) => {
+                                    let reason = error.user_message();
                                     application.finish_encode();
+                                    if encoder.as_mut().is_some_and(Client::is_disconnected) {
+                                        retire_dead_encoder(encoder, application, reason.clone());
+                                    }
                                     note = Some(app::Notice::Alert(format!(
-                                        "the encoder refused: {}",
-                                        error.user_message()
+                                        "the encoder refused: {reason}"
                                     )));
-                                })
+                                    Err(error)
+                                }
+                            }
                         }
                     },
                 }
@@ -250,14 +256,25 @@ pub fn apply(
                     if application.pending_encode().is_some() {
                         application.finish_encode();
                     }
+                    if encoder.as_mut().is_some_and(Client::is_disconnected) {
+                        retire_dead_encoder(encoder, application, error.user_message());
+                    }
                     Err(error)
                 }
             }
         }
 
         Request::LoadAllEncoders => match encoder.as_mut() {
-            None => Ok(None),
-            Some(encoder) => match encoder.ask(wire::Encoders { detailed: true }) {
+            None => {
+                application.rollback_encode_widen();
+                note = Some(app::Notice::Alert(
+                    application
+                        .no_encoder()
+                        .unwrap_or_else(|| "the encoder sidecar is not running".to_owned()),
+                ));
+                Ok(None)
+            }
+            Some(enc) => match enc.ask(wire::Encoders { detailed: true }) {
                 Ok(listing) => {
                     let listed = listing
                         .encoders
@@ -268,9 +285,13 @@ pub fn apply(
                     Ok(None)
                 }
                 Err(error) => {
+                    let reason = error.user_message();
+                    application.rollback_encode_widen();
+                    if encoder.as_mut().is_some_and(Client::is_disconnected) {
+                        retire_dead_encoder(encoder, application, reason.clone());
+                    }
                     note = Some(app::Notice::Alert(format!(
-                        "could not inspect encoder capabilities: {}",
-                        error.user_message()
+                        "could not inspect encoder capabilities: {reason}"
                     )));
                     Err(error)
                 }
@@ -285,7 +306,7 @@ pub fn apply(
                 note = Some(app::Notice::Alert(text));
                 Ok(None)
             }
-            Some(encoder) => {
+            Some(enc) => {
                 if let Ok(state) = client.ask(wire::WholeState {}) {
                     application.adopt(state);
                 }
@@ -304,7 +325,7 @@ pub fn apply(
                         note = Some(app::Notice::Alert(problem));
                         Ok(None)
                     }
-                    Ok(None) => match encoder.ask(wire::Source {
+                    Ok(None) => match enc.ask(wire::Source {
                         source: source_info.source,
                         selector: source_info.selector,
                     }) {
@@ -318,14 +339,18 @@ pub fn apply(
                                     sample_format: about.sample_format,
                                     bits_per_sample: about.bits_per_sample,
                                     sample_rate_hz: about.sample_rate,
+                                    lossless: about.lossless,
                                 },
                             );
                             Ok(None)
                         }
                         Err(error) => {
+                            let reason = error.user_message();
+                            if encoder.as_mut().is_some_and(Client::is_disconnected) {
+                                retire_dead_encoder(encoder, application, reason.clone());
+                            }
                             note = Some(app::Notice::Alert(format!(
-                                "the encoder could not inspect that track: {}",
-                                error.user_message()
+                                "the encoder could not inspect that track: {reason}"
                             )));
                             Err(error)
                         }
@@ -730,18 +755,32 @@ fn verify_encode_output(
     Ok(())
 }
 
+/// Shuts down and drops a disconnected encoder sidecar, marking it `Lost` and closing any modal.
+fn retire_dead_encoder(encoder: &mut Option<Client>, application: &mut app::App, reason: String) {
+    if let Some(mut dead) = encoder.take() {
+        dead.shutdown();
+    }
+    application.learn_encoders(app::Encoders::Lost(reason));
+    if application.encoding().is_some() {
+        application.stop_encoding();
+    }
+}
+
 /// Drains notifications from the encoder sidecar and installs finished output tracks.
 pub fn drain_encoder(
     client: &mut Client,
     encoder: &mut Option<Client>,
     application: &mut app::App,
 ) {
-    let Some(encoder) = encoder.as_mut() else {
-        return;
+    let (notes, disconnected) = {
+        let Some(enc) = encoder.as_mut() else {
+            return;
+        };
+        (enc.take_notifications(), enc.is_disconnected())
     };
     let now = app::Message::now();
 
-    for note in &encoder.take_notifications() {
+    for note in &notes {
         match note.method.as_str() {
             wire::EncodeProgress::NAME => {
                 if let Some(progress) = wire::payload::<wire::EncodeProgress>(note) {
@@ -795,11 +834,14 @@ pub fn drain_encoder(
         }
     }
 
-    if application.pending_encode().is_some() && encoder.is_disconnected() {
-        application.finish_encode();
-        let message = "re-encoding failed: the encoder sidecar exited unexpectedly".to_owned();
-        application.post(app::Severity::Failed, message.clone(), now);
-        application.set_error(message);
+    if disconnected {
+        if application.pending_encode().is_some() {
+            application.finish_encode();
+            let message = "re-encoding failed: the encoder sidecar exited unexpectedly".to_owned();
+            application.post(app::Severity::Failed, message.clone(), now);
+            application.set_error(message);
+        }
+        retire_dead_encoder(encoder, application, "sidecar exited unexpectedly".to_owned());
     }
 }
 

@@ -1039,8 +1039,14 @@ fn lossless_preserves_speaker_pulses_and_refuses_incompatible_remixes() {
             );
             assert_eq!(refused["error"]["code"], -32602, "{lossless} on 7.1 must be refused: {refused}");
             assert!(
-                refused["error"]["message"].as_str().is_some_and(|m| m.contains("7.1")),
-                "{lossless} refusal should explain layout mismatch: {refused}"
+                refused["error"]["message"].as_str().is_some_and(|m| {
+                    if lossless == "alac_at" {
+                        m.contains("16-bit") && m.contains("truncate")
+                    } else {
+                        m.contains("7.1")
+                    }
+                }),
+                "{lossless} refusal should explain layout/truncation mismatch: {refused}"
             );
             assert!(!out.exists(), "{lossless} created output on refusal");
             assert_eq!(sidecar.call("encode.state", json!({}))["result"]["encoding"], false);
@@ -1932,17 +1938,23 @@ fn sidecar_enforces_encoder_validation_and_capabilities() {
         assert!(layouts.iter().any(|v| v == "5.1"), "{ac3}");
     }
 
-    // `detailed: true` probes capabilities for uncommon encoders too.
+    // `detailed: true` probes capabilities for uncommon encoders too and excludes Matroska-unmuxable ones.
     let detailed = sidecar.call("encode.encoders", json!({ "detailed": true }));
     let detailed_encoders = detailed["result"]["encoders"]
         .as_array()
         .expect("detailed encoders array");
-    if let Some(aptx) = detailed_encoders.iter().find(|e| e["name"] == "aptx") {
+    for excluded in ["aptx", "pcm_u24le", "sbc", "nellymoser"] {
         assert!(
-            aptx["capabilities"]["layouts"]
+            detailed_encoders.iter().all(|e| e["name"] != excluded),
+            "Matroska-unmuxable encoder {excluded} must be excluded"
+        );
+    }
+    if let Some(mp2) = detailed_encoders.iter().find(|e| e["name"] == "mp2") {
+        assert!(
+            mp2["capabilities"]["layouts"]
                 .as_array()
                 .is_some_and(|l| l.iter().any(|v| v == "stereo")),
-            "{aptx}"
+            "{mp2}"
         );
     }
 
@@ -2161,5 +2173,300 @@ fn sidecar_enforces_encoder_validation_and_capabilities() {
         let finished = sidecar.wait_for("encode.finished");
         assert_eq!(finished["params"]["status"], "ok", "{finished}");
         assert!(ok_out.exists());
+    }
+}
+
+#[test]
+fn lossy_fltp_to_lossless_alac_side_layouts_and_all_listed_encoders_mux_to_matroska() {
+    let mut sidecar = Sidecar::start();
+    if !require_ffmpeg(&mut sidecar) {
+        return;
+    }
+
+    let dir = ScratchDir::new("review-fixes");
+    let refused = dir.path().join("refused.mka");
+
+    let listed = sidecar.call("encode.encoders", json!({ "detailed": true }));
+    let encoders = listed["result"]["encoders"]
+        .as_array()
+        .expect("detailed encoders array");
+    let find_enc = |name: &str| encoders.iter().find(|e| e["name"] == name);
+
+    // 1. Real lossy `aac` and 5.1 `ac3` (`fltp`) transcode cleanly to `flac`/`alac` and downmix.
+    if find_enc("aac").is_some() && find_enc("flac").is_some() {
+        let aac_src = dir.path().join("src_aac.mka");
+        assert!(run_ffmpeg(
+            &[
+                "-f", "lavfi", "-i", "sine=f=440:r=48000:d=0.2",
+                "-ac", "2", "-c:a", "aac", "-b:a", "128k",
+            ],
+            &aac_src,
+        ));
+        let about = sidecar.call(
+            "encode.source",
+            json!({ "source": aac_src, "selector": { "kind": "audio-ordinal", "index": 0 } }),
+        );
+        assert_eq!(about["result"]["lossless"], false, "{about}");
+        for codec in ["flac", "alac"] {
+            if find_enc(codec).is_some() {
+                let out = dir.path().join(format!("aac_to_{codec}.mka"));
+                let started = sidecar.call(
+                    "encode.run",
+                    json!({
+                        "source": aac_src,
+                        "selector": { "kind": "audio-ordinal", "index": 0 },
+                        "output": out,
+                        "codec": codec
+                    }),
+                );
+                assert!(started["result"]["started"].as_bool().unwrap_or(false), "{started}");
+                let fin = sidecar.wait_for("encode.finished");
+                assert_eq!(fin["params"]["status"], "ok", "{codec}: {fin}");
+                assert!(out.exists());
+            }
+        }
+    }
+
+    if find_enc("ac3").is_some() && find_enc("flac").is_some() {
+        let ac3_51 = dir.path().join("src_ac3_51.mka");
+        assert!(run_ffmpeg(
+            &[
+                "-f", "lavfi", "-i", "anullsrc=cl=5.1(side):r=48000",
+                "-t", "0.2", "-c:a", "ac3", "-b:a", "384k",
+            ],
+            &ac3_51,
+        ));
+        let out = dir.path().join("ac3_51_to_flac_stereo.mka");
+        let started = sidecar.call(
+            "encode.run",
+            json!({
+                "source": ac3_51,
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": out,
+                "codec": "flac",
+                "channels": 2
+            }),
+        );
+        assert!(started["result"]["started"].as_bool().unwrap_or(false), "{started}");
+        let fin = sidecar.wait_for("encode.finished");
+        assert_eq!(fin["params"]["status"], "ok", "{fin}");
+    }
+
+    // Real lossless float `pcm_f32le` (`flt`) is still refused for `flac`/`alac` and accepted for `wavpack`.
+    let f32_src = dir.path().join("src_f32.mka");
+    assert!(run_ffmpeg(
+        &[
+            "-f", "lavfi", "-i", "sine=f=440:r=48000:d=0.2",
+            "-ac", "2", "-c:a", "pcm_f32le",
+        ],
+        &f32_src,
+    ));
+    let f32_about = sidecar.call(
+        "encode.source",
+        json!({ "source": f32_src, "selector": { "kind": "audio-ordinal", "index": 0 } }),
+    );
+    assert_eq!(f32_about["result"]["lossless"], true, "{f32_about}");
+    for codec in ["flac", "alac"] {
+        if find_enc(codec).is_some() {
+            let err = sidecar.call(
+                "encode.run",
+                json!({
+                    "source": f32_src,
+                    "selector": { "kind": "audio-ordinal", "index": 0 },
+                    "output": refused,
+                    "codec": codec
+                }),
+            );
+            assert_eq!(err["error"]["code"], -32602, "{codec} must refuse lossless flt: {err}");
+        }
+    }
+    if find_enc("wavpack").is_some() {
+        let out = dir.path().join("f32_to_wavpack.mka");
+        let started = sidecar.call(
+            "encode.run",
+            json!({
+                "source": f32_src,
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": out,
+                "codec": "wavpack"
+            }),
+        );
+        assert!(started["result"]["started"].as_bool().unwrap_or(false), "{started}");
+        let fin = sidecar.wait_for("encode.finished");
+        assert_eq!(fin["params"]["status"], "ok", "{fin}");
+    }
+
+    // 2. Real `5.1(side)` 16-bit and 24-bit FLAC transcode cleanly to ALAC (and 16-bit to alac_at).
+    if find_enc("alac").is_some() {
+        for (bits, sample_fmt) in [(16, "s16"), (24, "s32")] {
+            let src = dir.path().join(format!("src_51side_{bits}.mka"));
+            assert!(run_ffmpeg(
+                &[
+                    "-f", "lavfi", "-i",
+                    "aevalsrc=sin(2*PI*220*t)|sin(2*PI*330*t)|sin(2*PI*440*t)|sin(2*PI*110*t)|sin(2*PI*550*t)|sin(2*PI*660*t):d=0.2:s=48000:c=5.1(side)",
+                    "-sample_fmt", sample_fmt, "-c:a", "flac",
+                ],
+                &src,
+            ));
+            let out = dir.path().join(format!("src_51side_{bits}_alac.mka"));
+            let started = sidecar.call(
+                "encode.run",
+                json!({
+                    "source": src,
+                    "selector": { "kind": "audio-ordinal", "index": 0 },
+                    "output": out,
+                    "codec": "alac"
+                }),
+            );
+            assert!(started["result"]["started"].as_bool().unwrap_or(false), "{started}");
+            let fin = sidecar.wait_for("encode.finished");
+            assert_eq!(fin["params"]["status"], "ok", "alac {bits}b: {fin}");
+            if bits == 16 && find_enc("alac_at").is_some() {
+                let out_at = dir.path().join("src_51side_16_alac_at.mka");
+                let started = sidecar.call(
+                    "encode.run",
+                    json!({
+                        "source": src,
+                        "selector": { "kind": "audio-ordinal", "index": 0 },
+                        "output": out_at,
+                        "codec": "alac_at"
+                    }),
+                );
+                assert!(started["result"]["started"].as_bool().unwrap_or(false), "{started}");
+                let fin = sidecar.wait_for("encode.finished");
+                assert_eq!(fin["params"]["status"], "ok", "alac_at 16b: {fin}");
+            }
+        }
+    }
+
+    // 3. `quad(side)` -> libopus succeeds; `5.1.4` -> flac refused; new layouts downmix; `binaural` refused.
+    if find_enc("libopus").is_some() {
+        let qside = dir.path().join("quad_side.mka");
+        assert!(run_ffmpeg(
+            &["-f", "lavfi", "-i", "anullsrc=cl=quad(side):r=48000", "-t", "0.2", "-c:a", "flac"],
+            &qside,
+        ));
+        let out = dir.path().join("quad_side_opus.mka");
+        let started = sidecar.call(
+            "encode.run",
+            json!({
+                "source": qside,
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": out,
+                "codec": "libopus"
+            }),
+        );
+        assert!(started["result"]["started"].as_bool().unwrap_or(false), "{started}");
+        let fin = sidecar.wait_for("encode.finished");
+        assert_eq!(fin["params"]["status"], "ok", "{fin}");
+
+        for (layout, target) in [
+            ("downmix", 1),
+            ("3.1.2", 2),
+            ("9.1.6", 2),
+            ("22.2", 2),
+        ] {
+            let src = dir.path().join(format!("lay_{layout}.mka"));
+            assert!(run_ffmpeg(
+                &[
+                    "-f", "lavfi", "-i", &format!("anullsrc=cl={layout}:r=48000"),
+                    "-t", "0.1", "-c:a", "pcm_s16le",
+                ],
+                &src,
+            ));
+            let out = dir.path().join(format!("lay_{layout}_out.mka"));
+            let started = sidecar.call(
+                "encode.run",
+                json!({
+                    "source": src,
+                    "selector": { "kind": "audio-ordinal", "index": 0 },
+                    "output": out,
+                    "codec": "libopus",
+                    "channels": target
+                }),
+            );
+            assert!(started["result"]["started"].as_bool().unwrap_or(false), "{layout}: {started}");
+            let fin = sidecar.wait_for("encode.finished");
+            assert_eq!(fin["params"]["status"], "ok", "{layout}: {fin}");
+        }
+
+        // `binaural` is coerced to `stereo` when muxed to Matroska/WAV/FLAC by ffmpeg,
+        // so direct `binaural` downmix refusal is asserted in `encode-protocol` unit tests.
+        // Here `9.1.6` and `22.2` preserve their exact layout names in Matroska.
+    }
+
+    if find_enc("flac").is_some() {
+        let src_514 = dir.path().join("src_514.mka");
+        assert!(run_ffmpeg(
+            &["-f", "lavfi", "-i", "anullsrc=cl=5.1.4:r=48000", "-t", "0.1", "-c:a", "pcm_s16le"],
+            &src_514,
+        ));
+        let err = sidecar.call(
+            "encode.run",
+            json!({
+                "source": src_514,
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": refused,
+                "codec": "flac"
+            }),
+        );
+        assert_eq!(err["error"]["code"], -32602, "flac must refuse >8ch: {err}");
+    }
+
+    // 4. Every encoder returned by `encode.encoders { detailed: true }` can mux into `.mka`.
+    let mono_48 = dir.path().join("mono48.mka");
+    let stereo_48 = dir.path().join("stereo48.mka");
+    let mono_8 = dir.path().join("mono8.mka");
+    let stereo_u8 = dir.path().join("stereo_u8.mka");
+    assert!(run_ffmpeg(
+        &["-f", "lavfi", "-i", "sine=f=440:r=48000:d=0.1", "-ac", "1", "-c:a", "pcm_s16le"],
+        &mono_48,
+    ));
+    assert!(run_ffmpeg(
+        &["-f", "lavfi", "-i", "sine=f=440:r=48000:d=0.1", "-ac", "2", "-c:a", "pcm_s16le"],
+        &stereo_48,
+    ));
+    assert!(run_ffmpeg(
+        &["-f", "lavfi", "-i", "sine=f=440:r=8000:d=0.1", "-ac", "1", "-c:a", "pcm_s16le"],
+        &mono_8,
+    ));
+    assert!(run_ffmpeg(
+        &["-f", "lavfi", "-i", "sine=f=440:r=48000:d=0.1", "-ac", "2", "-c:a", "pcm_u8"],
+        &stereo_u8,
+    ));
+    for enc in encoders {
+        let name = enc["name"].as_str().expect("encoder name");
+        let layouts = enc["capabilities"]["layouts"].as_array();
+        let rates = enc["capabilities"]["sampleRates"].as_array();
+        let formats = enc["capabilities"]["sampleFormats"].as_array();
+        let wants_mono = layouts.is_some_and(|l| l.iter().any(|v| v == "mono"))
+            && !layouts.is_some_and(|l| l.iter().any(|v| v == "stereo"));
+        let wants_8k = rates.is_some_and(|r| r.iter().any(|v| v == 8_000))
+            && !rates.is_some_and(|r| r.iter().any(|v| v == 48_000));
+        let wants_u8 = formats.is_some_and(|f| f.iter().any(|v| v == "u8"))
+            && !formats.is_some_and(|f| f.iter().any(|v| v != "u8" && v != "u8p"))
+            && enc["lossless"].as_bool().unwrap_or(false);
+        let src = if wants_u8 {
+            &stereo_u8
+        } else if wants_8k {
+            &mono_8
+        } else if wants_mono {
+            &mono_48
+        } else {
+            &stereo_48
+        };
+        let out = dir.path().join(format!("mux_all_{name}.mka"));
+        let started = sidecar.call(
+            "encode.run",
+            json!({
+                "source": src,
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": out,
+                "codec": name
+            }),
+        );
+        assert!(started["result"]["started"].as_bool().unwrap_or(false), "{name}: {started}");
+        let fin = sidecar.wait_for("encode.finished");
+        assert_eq!(fin["params"]["status"], "ok", "listed encoder {name} failed to mux .mka: {fin}");
     }
 }

@@ -18,7 +18,10 @@ pub enum Target {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExtractKind {
-    Subtitle { extension: String },
+    Subtitle {
+        extension: String,
+        accepted: Vec<String>,
+    },
     Chapters { overridden: bool },
     Attachment,
 }

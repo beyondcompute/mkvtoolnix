@@ -25,12 +25,14 @@ editing and muxing remain available. Baseline capabilities are `encode`,
 |---|---|
 | `encode.probe` | `{available}`, plus `version` and `path` when ffmpeg is available |
 | `encode.encoders {detailed?}` | `{encoders}` containing entries with `name`, `description`, `common`, `lossless`, and optional `capabilities` (`layouts`, `sampleRates`, `sampleFormats`). Capabilities are probed for `common` encoders by default and for all encoders when `detailed` is `true`. |
-| `encode.source {source, selector}` | `{channels, bitrate, durationMs, layout?, sampleFormat?, bitsPerSample?, sampleRate?}`. Unknown values can be null or omitted. Bitrate is in bits per second; sample rate is in Hz. |
+| `encode.source {source, selector}` | `{channels, bitrate, durationMs, layout?, sampleFormat?, bitsPerSample?, sampleRate?, lossless?}`. Unknown values can be null or omitted. Bitrate is in bits per second; sample rate is in Hz. |
 
 The encoder list is queried from the local `ffmpeg`, excludes experimental
-and Matroska-incompatible encoders (`pcm_bluray`, `pcm_dvd`, `pcm_s8`,
-`pcm_s8_planar`), and places common encoders first. An unavailable `ffmpeg` is
-a valid `encode.probe` result.
+and Matroska-incompatible encoders (unmuxable PCM, ADPCM, telephony, and pseudo
+codecs such as `pcm_bluray`, `pcm_dvd`, `pcm_s8*`, `pcm_u16*`/`u24*`/`u32*`,
+`pcm_*_planar`, `pcm_s24daud`, `pcm_vidc`, `aptx*`, `sbc`, `nellymoser`,
+`ilbc_at`, `roq_dpcm`, `g726le`, `adpcm_adx`/`argo`/`ima_*`), and places common
+encoders first. An unavailable `ffmpeg` is a valid `encode.probe` result.
 
 ## Encoding
 
@@ -45,19 +47,25 @@ using FFmpeg `aresample=ochl=<layout>:rematrix_maxval=1.0`; omitting `channels`
 preserves the source channel layout without silently dropping LFE or remapping
 speaker roles (and refuses unsupported layouts or unknown layouts on constrained
 encoders). `encode.run` refuses `channels` with stream copy (`codec` omitted),
-unsupported channel targets, downmixing without a known named source layout,
+unsupported channel targets, downmixing without a known named source layout
+(and `binaural`, which `swresample` cannot downmix directly),
 same-channel or upmix requests (`target >= source`), unknown/unlisted/untrimmed
 encoder names, malformed or non-positive `bitrate` values, non-table AC-3
-bitrates (`ac3`/`ac3_fixed`), lossless encodes that would truncate source bit
-depth or floating-point precision (e.g. `s32` / `fltp` into `flac` or `alac`,
-or 24-bit into `alac_at`), `durationMs: 0`, and `bitrate` on stream copy,
-lossless encoders, or fixed-bitrate codecs (`pcm_alaw`, `pcm_alaw_at`,
-`pcm_mulaw`, `pcm_mulaw_at`, `pcm_vidc`, `g722`, `roq_dpcm`, `adpcm_*`).
+bitrates (`ac3`/`ac3_fixed`, minimum `64k` for surround) and MP2 bitrates
+(`mp2`/`mp2fixed`, MPEG-1/MPEG-2 tables), out-of-range `libopus` (`500` bps to
+`256k/ch`) and `libmp3lame` (`64k`/`160k`/`320k` by sample rate) bitrates,
+lossless encodes that would truncate a **lossless** source's bit depth or
+floating-point precision (e.g. lossless `s32` / `fltp` into `flac` or `alac`,
+or 24-bit into `alac_at`; lossy decoders emitting `fltp` are allowed),
+`durationMs: 0`, and `bitrate` on stream copy, lossless encoders, or
+fixed-bitrate codecs (`pcm_alaw`, `pcm_alaw_at`, `pcm_mulaw`, `pcm_mulaw_at`,
+`g722`, `g723_1`, `dfpwm`, `real_144`, `adpcm_*`).
 
 When a source sample rate is not in an encoder's discrete `sampleRates` set,
-FFmpeg negotiates the nearest supported rate (preferring the higher rate on an
-exact tie); `encode.encoders` exposes `sampleRates` so clients can surface
-resampling notices or warnings before starting the job.
+FFmpeg negotiates the nearest supported rate (breaking exact distance ties by
+the encoder's declared list order, matching `libavfilter`); `encode.encoders`
+exposes `sampleRates` so clients can surface resampling notices or warnings
+before starting the job.
 
 Both `encode.source` and `encode.run` require a single tagged `selector`
 object (`kind` tag, unknown fields rejected):

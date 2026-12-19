@@ -100,13 +100,20 @@ pub fn start_with_binary(
         return (None, crate::app::Encoders::NoFfmpeg);
     }
 
-    let listing = match encoder.ask(crate::wire::Encoders::default()) {
+    let mut listing = match encoder.ask(crate::wire::Encoders::default()) {
         Ok(listing) => listing,
         Err(error) => {
             encoder.shutdown();
             return (None, crate::app::Encoders::Unstartable(error.to_string()));
         }
     };
+
+    if !listing.encoders.is_empty()
+        && !listing.encoders.iter().any(|enc| enc.common)
+        && let Ok(detailed) = encoder.ask(crate::wire::Encoders { detailed: true })
+    {
+        listing = detailed;
+    }
 
     let listed = listing
         .encoders
