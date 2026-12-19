@@ -206,38 +206,44 @@ timestamps do not survive re-encoding; both `mkvtui` and
 
 ### Encoder capability discovery, layouts, and decode errors
 
-The local `ffmpeg` build determines available encoders, channel layouts, and
-sample formats, so they are queried before presenting options and failed probes
-are never cached. Bitrate defaults account for channel count, AC-3 and MP2
-ladders snap to valid bitrate tables, and lossless or fixed-bitrate encoders
-(`pcm_alaw`, `pcm_alaw_at`, `pcm_mulaw`, `pcm_mulaw_at`, `g722`, `g723_1`,
-`dfpwm`, `real_144`, `adpcm_*`) omit bitrate selection. Shared layout/codec
-rules live in `encode-protocol` so `mkvtui` and `mtx-encode` agree on
-capabilities. Lossy `libopus` normalizes only speaker-preserving equivalents
-(`quad(side)` → `quad`, `5.0(side)` → `5.0`, `5.1(side)` → `5.1`) and refuses
-layouts that would drop LFE (`2.1`, `3.1`, `4.1`) or fold speakers (`6.0`,
-`6.1(back)`, `7.0`, `7.1(wide)`, `7.1(wide-side)`, `5.1.2`). Apple's `aac_at`
-is restricted to `AAC_AT_SAFE_LAYOUTS` (`mono`, `stereo`, `3.0`, `5.0(side)`,
-`5.1(side)`) because CoreAudio silently zeroes/permutes `quad`, `4.0`, `6.0`,
-`6.1`, `7.1(wide)`, and `octagonal` in FFmpeg 9.1. Native `alac` and `alac_at`
-preserve `5.0(side)`/`5.1(side)` via speaker equivalence; `alac_at` refuses
->16-bit lossless sources because CoreAudio only declares `s16 u8`, `flac` is
-capped at 8 channels, and lossless bit-depth/float truncation guards apply only
-to lossless sources (not lossy decoders emitting `fltp`). Explicit channel
+The local `ffmpeg` build determines which encoders are present from a curated
+allowlist of native Matroska `A_*` encoders (`MATROSKA_AUDIO_ENCODERS` in
+[`ffmpeg.rs`](../../encode-rust/src/ffmpeg.rs)), avoiding telephony, WMA/ACM,
+and pseudo codecs that either write opaque `A_MS/ACM` tags or crash `mkvmerge`
+(such as `dfpwm`). Channel layouts, sample rates, and sample formats are queried
+before presenting options and failed probes are never cached. Bitrate defaults
+account for channel count, AC-3 and MP2 ladders snap to valid bitrate tables,
+and lossless encoders omit bitrate selection. Shared layout/codec/bitrate rules
+live in `encode-protocol` (`max_bitrate_kbps` and `validate_bitrate`) so
+`mkvtui` and `mtx-encode` agree on capabilities. Lossy `libopus` normalizes only
+speaker-preserving equivalents (`quad(side)` → `quad`, `5.0(side)` → `5.0`,
+`5.1(side)` → `5.1`) and refuses layouts that would drop LFE (`2.1`, `3.1`,
+`4.1`) or fold speakers (`6.0`, `6.1(back)`, `7.0`, `7.1(wide)`,
+`7.1(wide-side)`, `5.1.2`). Apple's `aac_at` is restricted to
+`AAC_AT_SAFE_LAYOUTS` (`mono`, `stereo`, `3.0`, `5.0(side)`, `5.1(side)`)
+because CoreAudio silently zeroes/permutes `quad`, `4.0`, `6.0`, `6.1`,
+`7.1(wide)`, and `octagonal` in FFmpeg 9.1. Native `alac` and `alac_at` preserve
+`5.0(side)`/`5.1(side)` via speaker equivalence; `alac_at` refuses >16-bit
+lossless sources because CoreAudio only declares `s16 u8`, `flac` is capped at
+8 channels, and lossless bit-depth/float truncation guards apply only to
+lossless sources (not lossy decoders emitting `fltp`). Explicit channel
 downmixing via `channels` (`1` for mono, `2` for stereo, `6` for 5.1) in
 `encode.run` opts into `aresample=ochl=<layout>:rematrix_maxval=1.0` to prevent
 clipping while requiring a known named source channel layout and rejecting
 `binaural`, same-channel/upmix targets, and incompatible layouts upfront.
 
 In `mkvtui`, re-encode (`r`) stays available on lossy sources, preselecting
-the matching codec and exact source bitrate when keeping source channels, while
-downmixing keeps the standard `32..128 k/ch` ladder capped at the total source
-bitrate and each encoder's total and per-channel limits (such as `libopus`
-`510k` total / `256k/ch`), and preserves a manually chosen bitrate across
-channel or codec changes. A `from -> to` summary row with a dedicated alert line
-below warns on `lossy -> lossless` size-inflation mistakes while omitting noise
-for intentional `lossy -> lossy` transcodes, and lossless checks (such as
-DTS-HD Master Audio) precede `A_DTS` so lossless tracks do not false-warn.
+the matching codec and exact source bitrate when keeping source channels. The
+source-bitrate cap applies only when re-encoding a lossy source to the same
+codec family — lossless masters (such as quiet 5.1 FLAC with a low `BPS` tag)
+and cross-codec lossy transcodes (such as Opus → AC-3) offer the full
+`32..128 k/ch` ladder constrained only by `encode_protocol::max_bitrate_kbps`
+and `validate_bitrate` (for example `libopus` `256k/ch` and `libvorbis` `500k`
+total / `250k/ch`). Manually chosen bitrates survive channel and codec
+changes. A `from -> to` summary row with a dedicated alert line below warns on
+`lossy -> lossless` size-inflation mistakes while omitting noise for
+intentional `lossy -> lossy` transcodes, and lossless checks (such as DTS-HD
+Master Audio) precede `A_DTS` so lossless tracks do not false-warn.
 
 Re-encoding passes `-xerror` to `ffmpeg` (omitted for stream copy) so damaged
 or zeroed packet payloads fail the encode and discard staged output instead of

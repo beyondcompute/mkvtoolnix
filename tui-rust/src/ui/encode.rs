@@ -541,7 +541,6 @@ fn render_bitrate_column(
         let label = match (setup.selected_plan(), rate_mode) {
             (SelectedPlan::Unavailable, _) | (_, EncoderRateMode::Copy) => "  \u{2014}",
             (_, EncoderRateMode::Lossless) => "  lossless",
-            (_, EncoderRateMode::FixedBitrate) => "  fixed",
             (_, EncoderRateMode::VariableBitrate) => "  \u{2014}",
         };
         let lines = vec![Line::from(Span::styled(
@@ -999,8 +998,8 @@ mod tests {
                 None,
             ),
             crate::app::Encoder::codec(
-                "pcm_s24le_planar",
-                "PCM signed 24-bit little-endian planar",
+                "pcm_s24le",
+                "PCM signed 24-bit little-endian",
                 false,
                 true,
                 None,
@@ -1134,7 +1133,7 @@ mod tests {
 
         let mut app = crate::app::App::starting_from(state, Some("/tmp".to_owned()));
         app.learn_encoders(crate::app::Encoders::Ready(vec![
-            crate::app::Encoder::codec("pcm_alaw", "PCM A-law", true, false, None),
+            crate::app::Encoder::codec("flac", "FLAC", true, true, None),
             crate::app::Encoder::codec(
                 "libopus",
                 "Opus",
@@ -1147,8 +1146,8 @@ mod tests {
                 }),
             ),
             crate::app::Encoder::codec(
-                "aptx",
-                "aptX",
+                "mp2",
+                "MP2",
                 true,
                 false,
                 Some(encode_protocol::EncoderCapabilities {
@@ -1199,7 +1198,7 @@ mod tests {
                 .join("\n")
         };
 
-        // T1: pcm_alaw renders "fixed", not "lossless".
+        // Lossless encoder renders "lossless".
         app.open_encode(crate::app::Source {
             channels: Some(1),
             layout: Some("mono".to_owned()),
@@ -1207,8 +1206,7 @@ mod tests {
             ..crate::app::Source::default()
         });
         let text = buf_text(&render_buf(&app, &theme));
-        assert!(text.contains("  fixed"), "expected fixed bitrate label:\n{text}");
-        assert!(!text.contains("  lossless"), "pcm_alaw must not say lossless:\n{text}");
+        assert!(text.contains("  lossless"), "expected lossless label:\n{text}");
 
         // E4: libopus 44.1 kHz -> 48 kHz renders soft Note styled with theme.dim().
         app.click_encode(EncodePanel::Codec, 1);
@@ -1226,10 +1224,10 @@ mod tests {
         let note_text: String = (0..buf.area.width).map(|x| buf[(x, note_row)].symbol()).collect();
         assert!(!note_text.contains('\u{25b2}'), "upsample note must not show triangle: {note_text}");
 
-        // T4: mono + aptx renders "unavailable".
+        // T4: mono + stereo-only mp2 renders "unavailable".
         app.click_encode(EncodePanel::Codec, 2);
-        let aptx_text = buf_text(&render_buf(&app, &theme));
-        assert!(aptx_text.contains("unavailable"), "expected unavailable label:\n{aptx_text}");
+        let mp2_text = buf_text(&render_buf(&app, &theme));
+        assert!(mp2_text.contains("unavailable"), "expected unavailable label:\n{mp2_text}");
 
         // E4: downsampling 96 kHz -> 48 kHz renders Warning styled with theme.notice().
         app.open_encode(crate::app::Source {

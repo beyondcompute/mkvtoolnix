@@ -183,9 +183,6 @@ impl State {
     }
 
     fn rate_mode(&self, found: &Ffmpeg, codec: &str) -> Result<wire::RateMode, RpcError> {
-        if wire::is_fixed_bitrate_codec(codec) {
-            return Ok(wire::RateMode::FixedBitrate);
-        }
         if ffmpeg::is_lossless_codec(codec) {
             return Ok(wire::RateMode::Lossless);
         }

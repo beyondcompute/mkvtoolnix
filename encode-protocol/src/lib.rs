@@ -249,31 +249,16 @@ impl<'de> Deserialize<'de> for Bitrate {
     }
 }
 
-/// Lossy codecs whose bitrate is fixed by sample rate and channels (ignoring `-b:a`).
-pub fn is_fixed_bitrate_codec(codec: &str) -> bool {
-    matches!(
-        codec,
-        "pcm_alaw"
-            | "pcm_alaw_at"
-            | "pcm_mulaw"
-            | "pcm_mulaw_at"
-            | "pcm_vidc"
-            | "g722"
-            | "g723_1"
-            | "dfpwm"
-            | "real_144"
-            | "aptx"
-            | "aptx_hd"
-            | "roq_dpcm"
-    ) || codec.starts_with("adpcm_")
-}
-
 /// Whether a codec is inherently lossless (paired with `ffmpeg -codecs` lossless flags).
 pub fn is_lossless_codec(codec: &str) -> bool {
     matches!(
         codec,
         "flac" | "alac" | "alac_at" | "wavpack" | "truehd" | "mlp" | "ape" | "shorten" | "tak" | "tta"
-    ) || (codec.starts_with("pcm_") && !is_fixed_bitrate_codec(codec))
+    ) || (codec.starts_with("pcm_")
+        && !matches!(
+            codec,
+            "pcm_alaw" | "pcm_alaw_at" | "pcm_mulaw" | "pcm_mulaw_at" | "pcm_vidc"
+        ))
 }
 
 /// Whether an `ffmpeg -i` source stream codec represents a lossless format (vs a lossy
@@ -301,8 +286,6 @@ pub fn implicit_encoder_layouts(codec: &str) -> &'static [&'static str] {
     match codec {
         "alac" => ALAC_SUPPORTED_LAYOUTS,
         "alac_at" => ALAC_AT_LOSSLESS_LAYOUTS,
-        "wmav1" | "wmav2" => &["mono", "stereo"],
-        "g726" => &["mono"],
         _ => &[],
     }
 }
@@ -312,7 +295,6 @@ pub fn implicit_encoder_layouts(codec: &str) -> &'static [&'static str] {
 pub fn implicit_encoder_sample_rates(codec: &str) -> &'static [u32] {
     match codec {
         "aac_at" => AAC_AT_SAMPLE_RATES,
-        "g726" | "g723_1" => &[8_000],
         _ => &[],
     }
 }
@@ -322,15 +304,12 @@ pub fn implicit_encoder_sample_rates(codec: &str) -> &'static [u32] {
 #[serde(rename_all = "kebab-case")]
 pub enum RateMode {
     Lossless,
-    FixedBitrate,
     VariableBitrate,
 }
 
 /// Single authoritative classifier shared by `encode-protocol`, `mtx-encode`, and `mkvtui`.
 pub fn classify_rate_mode(codec: &str, listed_lossless: bool) -> RateMode {
-    if is_fixed_bitrate_codec(codec) {
-        RateMode::FixedBitrate
-    } else if is_lossless_codec(codec) {
+    if is_lossless_codec(codec) {
         RateMode::Lossless
     } else if matches!(
         codec,
@@ -348,7 +327,6 @@ pub fn classify_rate_mode(codec: &str, listed_lossless: bool) -> RateMode {
             | "dca"
             | "mp2"
             | "mp2fixed"
-            | "sbc"
     ) {
         RateMode::VariableBitrate
     } else if listed_lossless {
@@ -375,6 +353,32 @@ pub fn snap_mp2_bitrate(kbps: u32, sample_rate_hz: Option<u32>) -> u32 {
         MP2_MPEG1_BITRATES_KBPS
     };
     table.iter().copied().rfind(|&v| v <= kbps).unwrap_or(table[0])
+}
+
+/// Single source of truth for per-encoder maximum bitrate in kb/s (shared by UI ladders and sidecar validation).
+pub fn max_bitrate_kbps(
+    codec: &str,
+    channels: Option<u16>,
+    effective_sample_rate_hz: Option<u32>,
+) -> Option<u32> {
+    match codec {
+        "ac3" | "ac3_fixed" => Some(640),
+        "mp2" | "mp2fixed" => Some(if effective_sample_rate_hz.is_some_and(|sr| sr < 32_000) {
+            160
+        } else {
+            384
+        }),
+        "libopus" => channels.map(|ch| 256u32.saturating_mul(u32::from(ch.max(1)))),
+        "libvorbis" | "vorbis" => Some(channels.map_or(500, |ch| {
+            500u32.min(250u32.saturating_mul(u32::from(ch.max(1))))
+        })),
+        "libmp3lame" | "mp3" => Some(match effective_sample_rate_hz {
+            Some(sr) if sr <= 12_000 => 64,
+            Some(sr) if sr < 32_000 => 160,
+            _ => 320,
+        }),
+        _ => None,
+    }
 }
 
 /// Validates bitrate constraints for codecs with discrete tables or hard per-channel/rate bounds.
@@ -431,26 +435,21 @@ pub fn validate_bitrate(
                     "libopus bitrate {bitrate} is below the minimum of 500 bps"
                 ));
             }
-            if let Some(ch) = target_channels {
-                let max_bps = 256_000u32.saturating_mul(u32::from(ch.max(1)));
-                if bps > max_bps {
-                    return Err(format!(
-                        "libopus bitrate {bitrate} exceeds the {ch}-channel limit of {}k",
-                        max_bps / 1000
-                    ));
-                }
+            if let Some(max_kbps) = max_bitrate_kbps(codec, target_channels, effective_sample_rate_hz)
+                && bps > max_kbps.saturating_mul(1000)
+            {
+                return Err(format!(
+                    "libopus bitrate {bitrate} exceeds the {}-channel limit of {max_kbps}k",
+                    target_channels.unwrap_or(1)
+                ));
             }
         }
-        "libmp3lame" => {
-            let max_bps = match effective_sample_rate_hz {
-                Some(sr) if sr <= 12_000 => 64_000,
-                Some(sr) if sr < 32_000 => 160_000,
-                _ => 320_000,
-            };
-            if bps > max_bps {
+        "libvorbis" | "vorbis" | "libmp3lame" | "mp3" => {
+            if let Some(max_kbps) = max_bitrate_kbps(codec, target_channels, effective_sample_rate_hz)
+                && bps > max_kbps.saturating_mul(1000)
+            {
                 return Err(format!(
-                    "libmp3lame bitrate {bitrate} exceeds the {}k limit for this sample rate",
-                    max_bps / 1000
+                    "{codec} bitrate {bitrate} exceeds the {max_kbps}k limit"
                 ));
             }
         }
@@ -549,12 +548,11 @@ pub fn lossless_truncation_reason(
     source_bits: Option<u8>,
 ) -> Option<String> {
     let (max_int_bits, max_float_bits): (u8, u8) = match codec {
-        "alac_at" | "pcm_s24daud" => (16, 0),
-        "flac" | "alac" | "pcm_s24le" | "pcm_s24be" | "pcm_s24le_planar" | "pcm_u24le"
-        | "pcm_u24be" | "tta" => (24, 0),
+        "alac_at" => (16, 0),
+        "flac" | "alac" | "pcm_s24le" | "pcm_s24be" | "tta" => (24, 0),
         "wavpack" => (32, 32),
-        "pcm_f32le" | "pcm_f32be" => (24, 32),
-        "pcm_f64le" | "pcm_f64be" => (53, 64),
+        "pcm_f32le" => (24, 32),
+        "pcm_f64le" => (53, 64),
         _ => {
             if declared_formats.is_empty() {
                 return None;
@@ -1834,9 +1832,8 @@ mod tests {
             serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "bitrate": "128k" }),
             serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "channels": 2 }),
             serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "codec": "flac", "bitrate": "320k" }),
-            serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "codec": "pcm_alaw", "bitrate": "128k" }),
-            serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "codec": "adpcm_ms", "bitrate": "128k" }),
-            serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "codec": "g722", "bitrate": "64k" }),
+            serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "codec": "wavpack", "bitrate": "128k" }),
+            serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "codec": "pcm_s16le", "bitrate": "128k" }),
             serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "codec": "libopus", "bitrate": "0k" }),
             serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "codec": "libopus", "bitrate": " 128k " }),
             serde_json::json!({ "source": "a", "selector": { "kind": "audio-ordinal", "index": 0 }, "output": "b", "codec": " flac" }),
@@ -2009,19 +2006,9 @@ mod tests {
             Ok(Some("5.0".to_owned()))
         );
 
-        // Implicit limits: flac <= 8ch, wmav2 <= 2ch, g726 <= 1ch, aac rejects unsupported layouts.
+        // Implicit limits: flac <= 8ch, aac rejects unsupported layouts.
         assert!(plan_keep_layout("flac", RateMode::Lossless, &[], Some(10), Some("5.1.4")).is_err());
-        assert!(plan_keep_layout("wmav2", RateMode::VariableBitrate, &[], Some(6), Some("5.1")).is_err());
-        assert!(plan_keep_layout("g726", RateMode::VariableBitrate, &[], Some(2), Some("stereo")).is_err());
         assert!(plan_keep_layout("aac", RateMode::VariableBitrate, &[], Some(6), Some("3.1.2")).is_err());
-
-        // Fixed-bitrate codecs and 24-bit PCM truncation guards.
-        for codec in ["dfpwm", "real_144", "g723_1", "aptx", "aptx_hd"] {
-            assert_eq!(classify_rate_mode(codec, false), RateMode::FixedBitrate, "{codec}");
-        }
-        assert!(lossless_truncation_reason("pcm_u24le", &[SampleFormat::S32], SampleFormat::S32, None).is_some());
-        assert!(lossless_truncation_reason("pcm_s24le_planar", &[SampleFormat::S32p], SampleFormat::S32p, None).is_some());
-        assert!(lossless_truncation_reason("pcm_s24daud", &[SampleFormat::S16], SampleFormat::S32, Some(24)).is_some());
 
         // List-order tie-breaking in resample_target.
         assert_eq!(
@@ -2033,25 +2020,34 @@ mod tests {
             Some(ResampleInfo { source_hz: 36_000, target_hz: 48_000 })
         );
 
-        // Bitrate validator.
+        // max_bitrate_kbps and validate_bitrate stay in lockstep.
+        assert_eq!(max_bitrate_kbps("libopus", Some(6), Some(48_000)), Some(1536));
+        assert_eq!(max_bitrate_kbps("libvorbis", Some(1), Some(48_000)), Some(250));
+        assert_eq!(max_bitrate_kbps("libvorbis", Some(6), Some(48_000)), Some(500));
+        assert_eq!(max_bitrate_kbps("libmp3lame", Some(2), Some(22_050)), Some(160));
+        assert_eq!(max_bitrate_kbps("mp2", Some(2), Some(24_000)), Some(160));
+        assert_eq!(max_bitrate_kbps("ac3", Some(6), Some(48_000)), Some(640));
+
         assert!(validate_bitrate("ac3", Bitrate::parse("32k").unwrap(), Some(6), Some(48_000)).is_err());
         assert!(validate_bitrate("ac3", Bitrate::parse("64k").unwrap(), Some(6), Some(48_000)).is_ok());
         assert!(validate_bitrate("mp2", Bitrate::parse("144k").unwrap(), Some(2), Some(48_000)).is_err());
         assert!(validate_bitrate("mp2", Bitrate::parse("144k").unwrap(), Some(2), Some(24_000)).is_ok());
         assert!(validate_bitrate("libopus", Bitrate::parse("257k").unwrap(), Some(1), Some(48_000)).is_err());
         assert!(validate_bitrate("libopus", Bitrate::parse("768k").unwrap(), Some(6), Some(48_000)).is_ok());
+        assert!(validate_bitrate("libvorbis", Bitrate::parse("251k").unwrap(), Some(1), Some(48_000)).is_err());
+        assert!(validate_bitrate("libvorbis", Bitrate::parse("500k").unwrap(), Some(6), Some(48_000)).is_ok());
         assert!(validate_bitrate("libmp3lame", Bitrate::parse("384k").unwrap(), Some(2), Some(48_000)).is_err());
         assert!(validate_bitrate("libmp3lame", Bitrate::parse("320k").unwrap(), Some(2), Some(22_050)).is_err());
     }
 
     #[test]
     fn lossless_truncation_and_rate_negotiation_and_classifiers() {
-        assert_eq!(classify_rate_mode("adpcm_ms", false), RateMode::FixedBitrate);
-        assert_eq!(classify_rate_mode("g722", false), RateMode::FixedBitrate);
-        assert_eq!(classify_rate_mode("g726", false), RateMode::VariableBitrate);
-        assert_eq!(classify_rate_mode("pcm_alaw", false), RateMode::FixedBitrate);
         assert_eq!(classify_rate_mode("pcm_s24le", true), RateMode::Lossless);
         assert_eq!(classify_rate_mode("wavpack", true), RateMode::Lossless);
+        assert_eq!(classify_rate_mode("libopus", false), RateMode::VariableBitrate);
+        assert!(is_lossless_stream_codec("flac", "flac"));
+        assert!(!is_lossless_stream_codec("pcm_alaw", "pcm_alaw"));
+        assert!(!is_lossless_stream_codec("aac", "aac (LC)"));
 
         // Lossless bit depth / float checks.
         assert!(lossless_truncation_reason("flac", &[], SampleFormat::S32, None).is_some());

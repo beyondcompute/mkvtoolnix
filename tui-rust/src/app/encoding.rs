@@ -104,7 +104,6 @@ impl Encoding {
 pub enum EncoderRateMode {
     Copy,
     Lossless,
-    FixedBitrate,
     VariableBitrate,
 }
 
@@ -204,57 +203,8 @@ impl Encoder {
             Self::Copy { .. } => EncoderRateMode::Copy,
             Self::Codec { rate_mode, .. } => match rate_mode {
                 encode_protocol::RateMode::Lossless => EncoderRateMode::Lossless,
-                encode_protocol::RateMode::FixedBitrate => EncoderRateMode::FixedBitrate,
                 encode_protocol::RateMode::VariableBitrate => EncoderRateMode::VariableBitrate,
             },
-        }
-    }
-}
-
-/// Known bitrate ceiling for an audio encoder (channel feasibility comes from `encode-protocol`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct CodecLimits {
-    pub max_bitrate_kbps: Option<u32>,
-    pub max_kbps_per_channel: Option<u32>,
-}
-
-impl CodecLimits {
-    pub fn of(codec: &str) -> Self {
-        match codec {
-            "libmp3lame" | "mp3" => Self {
-                max_bitrate_kbps: Some(320),
-                max_kbps_per_channel: None,
-            },
-            "ac3" | "ac3_fixed" => Self {
-                max_bitrate_kbps: Some(640),
-                max_kbps_per_channel: None,
-            },
-            "libopus" => Self {
-                max_bitrate_kbps: None,
-                max_kbps_per_channel: Some(256),
-            },
-            "mp2" | "mp2fixed" => Self {
-                max_bitrate_kbps: Some(384),
-                max_kbps_per_channel: None,
-            },
-            "libvorbis" | "vorbis" => Self {
-                max_bitrate_kbps: Some(500),
-                max_kbps_per_channel: Some(250),
-            },
-            _ => Self::default(),
-        }
-    }
-
-    pub fn max_bitrate_for(self, channels: Option<u16>) -> Option<u32> {
-        let per_ch = self
-            .max_kbps_per_channel
-            .zip(channels)
-            .map(|(kbps, ch)| kbps.saturating_mul(u32::from(ch.max(1))));
-        match (self.max_bitrate_kbps, per_ch) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
         }
     }
 }
@@ -303,7 +253,12 @@ impl Source {
         }
     }
 
-    pub fn ladder_for(&self, limits: CodecLimits, channels: Option<u16>) -> Vec<u32> {
+    pub fn ladder_for(
+        &self,
+        max_kbps: Option<u32>,
+        channels: Option<u16>,
+        cap_to_source: bool,
+    ) -> Vec<u32> {
         const PER_CHANNEL: [u32; 6] = [32, 48, 64, 80, 96, 128];
         const AGNOSTIC: [u32; 6] = [64, 96, 128, 160, 192, 256];
 
@@ -315,11 +270,12 @@ impl Source {
             None => AGNOSTIC.to_vec(),
         };
 
-        let source_cap = self
-            .bitrate_bps
+        let source_cap = (cap_to_source && self.lossless != Some(true))
+            .then_some(self.bitrate_bps)
+            .flatten()
             .filter(|bits| *bits > 0)
             .map(|bits| u32::try_from(bits / 1000).unwrap_or(u32::MAX));
-        let cap = match (source_cap, limits.max_bitrate_for(channels)) {
+        let cap = match (source_cap, max_kbps) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (Some(a), None) => Some(a),
             (None, Some(b)) => Some(b),
@@ -342,17 +298,22 @@ impl Source {
         values
     }
 
-    /// Bitrate ladder in kbps scaled by channel count (or channel-agnostic when unknown) and capped at the source bitrate.
+    /// Bitrate ladder in kbps scaled by channel count (or channel-agnostic when unknown).
     pub fn ladder(&self) -> Vec<u32> {
-        self.ladder_for(CodecLimits::default(), self.channels)
+        self.ladder_for(None, self.channels, self.lossless != Some(true))
     }
 
-    pub fn default_rung_for(&self, limits: CodecLimits, channels: Option<u16>) -> usize {
+    pub fn default_rung_for(
+        &self,
+        max_kbps: Option<u32>,
+        channels: Option<u16>,
+        cap_to_source: bool,
+    ) -> usize {
         let wanted = match channels {
             Some(ch) => 64 * u32::from(ch.max(1)),
             None => 128,
         };
-        let ladder = self.ladder_for(limits, channels);
+        let ladder = self.ladder_for(max_kbps, channels, cap_to_source);
 
         ladder
             .iter()
@@ -362,7 +323,7 @@ impl Source {
 
     /// Default ladder index (64 kbps per channel when known, or 128 kbps when unknown).
     pub fn default_rung(&self) -> usize {
-        self.default_rung_for(CodecLimits::default(), self.channels)
+        self.default_rung_for(None, self.channels, self.lossless != Some(true))
     }
 }
 
@@ -485,19 +446,6 @@ impl Encode {
         Some(target.unwrap_or(src))
     }
 
-    fn effective_limits_for(&self, name: &str) -> CodecLimits {
-        let mut limits = CodecLimits::of(name);
-        if name == "libmp3lame" {
-            let max_kbps = match self.effective_sample_rate_for(name) {
-                Some(sr) if sr <= 12_000 => 64,
-                Some(sr) if sr < 32_000 => 160,
-                _ => 320,
-            };
-            limits.max_bitrate_kbps = Some(max_kbps);
-        }
-        limits
-    }
-
     fn source_format(&self) -> encode_protocol::SourceFormat<'_> {
         let source_lossless = self.source.lossless.or(match self.source_quality {
             crate::model::AudioQuality::Lossless => Some(true),
@@ -510,12 +458,10 @@ impl Encode {
         }
     }
 
-    fn effective_limits(&self) -> CodecLimits {
-        self.choices()
-            .get(self.at)
-            .and_then(|choice| choice.name())
-            .map(|name| self.effective_limits_for(name))
-            .unwrap_or_default()
+    fn caps_to_source(&self, codec: &str) -> bool {
+        self.source_quality == crate::model::AudioQuality::Lossy
+            && self.source.lossless != Some(true)
+            && self.is_current_codec(Some(codec))
     }
 
     /// Valid explicit downmix options for this source: `Keep` preserves source
@@ -720,75 +666,85 @@ impl Encode {
         self.source_codec.is_some() && name.and_then(encoder_audio_codec) == self.source_codec
     }
 
-    fn ladder_for_limits(
-        &self,
-        codec: &str,
-        limits: CodecLimits,
-        channels: Option<u16>,
-    ) -> Vec<u32> {
+    fn ladder_for_codec(&self, codec: &str, channels: Option<u16>) -> Vec<u32> {
         let is_ac3 = matches!(codec, "ac3" | "ac3_fixed");
         let is_mp2 = matches!(codec, "mp2" | "mp2fixed");
         let eff_sr = self.effective_sample_rate_for(codec);
-        let mut values = self.source.ladder_for(limits, channels);
+        let cap_to_source = self.caps_to_source(codec);
+        let codec_cap = encode_protocol::max_bitrate_kbps(codec, channels, eff_sr);
+        let mut values = self.source.ladder_for(None, channels, cap_to_source);
         if is_ac3 {
             for value in &mut values {
                 *value = encode_protocol::snap_ac3_bitrate(*value);
             }
-            if channels.is_some_and(|ch| ch >= 5) {
-                values.retain(|&v| v >= 64);
-                if values.is_empty() {
-                    values.push(64);
-                }
+            if let Some(cap) = codec_cap
+                && !cap_to_source
+                && values.last().is_some_and(|&top| top < cap)
+                && self.source.ladder_for(None, channels, false).last().is_some_and(|&raw_top| raw_top > cap)
+            {
+                values.push(encode_protocol::snap_ac3_bitrate(cap));
             }
-            values.sort_unstable();
-            values.dedup();
         } else if is_mp2 {
             for value in &mut values {
                 *value = encode_protocol::snap_mp2_bitrate(*value, eff_sr);
             }
-            values.sort_unstable();
-            values.dedup();
+        }
+        if let Some(cap) = codec_cap {
+            values.retain(|&v| v <= cap);
         }
         let keeping_channels = channels == self.source.channels;
         if keeping_channels
-            && self.source_quality == crate::model::AudioQuality::Lossy
+            && cap_to_source
             && let Some(src) = self.source_bitrate_kbps()
             && src >= 32
-            && limits.max_bitrate_for(channels).is_none_or(|cap| src <= cap)
-            && (!is_ac3 || encode_protocol::AC3_VALID_BITRATES_KBPS.contains(&src))
-            && (!is_mp2
-                || if eff_sr.is_some_and(|sr| sr < 32_000) {
-                    encode_protocol::MP2_MPEG2_BITRATES_KBPS.contains(&src)
-                } else {
-                    encode_protocol::MP2_MPEG1_BITRATES_KBPS.contains(&src)
-                })
-            && !values.contains(&src)
         {
             values.push(src);
-            values.sort_unstable();
+        }
+        values.retain(|&kbps| {
+            std::num::NonZeroU32::new(kbps)
+                .and_then(encode_protocol::Bitrate::from_kbps)
+                .is_some_and(|br| {
+                    encode_protocol::validate_bitrate(codec, br, channels, eff_sr).is_ok()
+                })
+        });
+        values.sort_unstable();
+        values.dedup();
+        if values.is_empty() {
+            values.push(if is_ac3 && channels.is_some_and(|ch| ch >= 5) {
+                64
+            } else {
+                32
+            });
         }
         values
     }
 
     pub fn bitrate_footnote_lines(&self) -> Vec<String> {
+        let Some(name) = self.choices().get(self.at).and_then(|c| c.name()) else {
+            return Vec::new();
+        };
         let src_kbps = self.source_bitrate_kbps();
         let channels = self.effective_channels();
         let full_top = match channels {
             Some(ch) => 128 * u32::from(ch.max(1)),
             None => 256,
         };
-        let limits = self.effective_limits();
+        let eff_sr = self.effective_sample_rate_for(name);
+        let codec_cap = encode_protocol::max_bitrate_kbps(name, channels, eff_sr);
+        let cap_to_source = self.caps_to_source(name);
 
         if let Some(&top) = self.bitrates.last()
             && top < full_top
         {
-            if let Some(cap) = limits.max_bitrate_for(channels)
-                && src_kbps.is_none_or(|src| cap < src)
+            if let Some(cap) = codec_cap
+                && cap < full_top
+                && (!cap_to_source || src_kbps.is_none_or(|src| cap < src))
                 && top <= cap
             {
                 return vec!["capped at".to_owned(), format!("codec {cap}k")];
             }
-            if let Some(src) = src_kbps
+            if cap_to_source
+                && let Some(src) = src_kbps
                 && top <= src
             {
                 return vec!["capped at".to_owned(), format!("source {src}k")];
@@ -807,18 +763,15 @@ impl Encode {
             .get(self.at)
             .and_then(|choice| match choice.rate_mode() {
                 EncoderRateMode::VariableBitrate => choice.name(),
-                EncoderRateMode::Copy | EncoderRateMode::Lossless | EncoderRateMode::FixedBitrate => {
-                    None
-                }
+                EncoderRateMode::Copy | EncoderRateMode::Lossless => None,
             })
             .map(str::to_owned);
         let Some(name) = active_name else {
             return;
         };
 
-        let limits = self.effective_limits();
         let eff_ch = self.effective_channels();
-        let next = self.ladder_for_limits(&name, limits, eff_ch);
+        let next = self.ladder_for_codec(&name, eff_ch);
         let prev_kbps = self.bitrates.get(self.bitrate_at).copied();
 
         self.bitrate_at = if self.bitrate_touched
@@ -988,10 +941,6 @@ impl Encode {
                 Some(ch) => format!("{name} \u{b7} lossless \u{b7} {}", channel_count_label(ch)),
                 None => format!("{name} \u{b7} lossless"),
             },
-            EncoderRateMode::FixedBitrate => match known_ch {
-                Some(ch) => format!("{name} \u{b7} {}", channel_count_label(ch)),
-                None => name.to_owned(),
-            },
             EncoderRateMode::VariableBitrate => match known_ch {
                 Some(ch) => {
                     let rate = bitrate_with_per_channel(self.bitrate(), ch);
@@ -1025,7 +974,6 @@ impl Encode {
                 }
                 continue;
             }
-            let limits = self.effective_limits_for(name);
             for opt in plans {
                 let eff_ch = opt.channels().or(self.source.channels);
                 let to = match choice.rate_mode() {
@@ -1036,13 +984,9 @@ impl Encode {
                         }
                         None => format!("{name} \u{b7} lossless"),
                     },
-                    EncoderRateMode::FixedBitrate => match eff_ch {
-                        Some(ch) => format!("{name} \u{b7} {}", channel_count_label(ch)),
-                        None => name.to_owned(),
-                    },
                     EncoderRateMode::VariableBitrate => {
                         let top = self
-                            .ladder_for_limits(name, limits, eff_ch)
+                            .ladder_for_codec(name, eff_ch)
                             .last()
                             .copied()
                             .unwrap_or(0);
@@ -1736,8 +1680,7 @@ impl App {
                     },
                     SelectedPlan::Plan(channels),
                 ) => match rate_mode {
-                    encode_protocol::RateMode::Lossless
-                    | encode_protocol::RateMode::FixedBitrate => {
+                    encode_protocol::RateMode::Lossless => {
                         encode_protocol::EncodeSpec::no_bitrate(name.clone(), channels)
                     }
                     encode_protocol::RateMode::VariableBitrate => {
@@ -1809,8 +1752,8 @@ mod tests {
                     ],
                 ),
             ),
-            // Off the shortlist, as most of ffmpeg's are.
-            Encoder::codec("adpcm_adx", "ADX", false, false, None),
+            // Off the shortlist, as secondary Matroska encoders are.
+            Encoder::codec("wavpack", "WavPack", false, true, None),
         ])
     }
 
@@ -2993,7 +2936,7 @@ mod tests {
             .expect("state")
         };
 
-        // Lossy 5.1 AC-3 (448k): lossy targets (libopus) do NOT warn; lossless (flac) warns.
+        // Lossy 5.1 AC-3 (448k): cross-codec target (libopus) stays uncapped; lossless (flac) warns.
         let mut lossy_app = App::new(state_for("AC-3", "A_AC3", 6));
         lossy_app.learn_encoders(ffmpeg());
         lossy_app.open_encode(five_one());
@@ -3003,11 +2946,8 @@ mod tests {
             s.summary(),
             "AC-3 \u{b7} 448k (75k/ch) \u{b7} 6 ch  \u{2192}  libopus \u{b7} 384k (64k/ch) \u{b7} 6 ch"
         );
-        assert_eq!(s.rungs(), &[192, 288, 384, 448]);
-        assert_eq!(
-            s.bitrate_footnote_lines(),
-            vec!["capped at".to_owned(), "source 448k".to_owned()]
-        );
+        assert_eq!(s.rungs(), &[192, 288, 384, 480, 576, 768]);
+        assert!(s.bitrate_footnote_lines().is_empty());
         assert_eq!(s.alert(), None);
 
         // Switching to FLAC warns about inflating size.
@@ -3137,7 +3077,7 @@ mod tests {
         app.key_in_encode(KeyCode::Down, KeyModifiers::NONE); // stereo
         assert_eq!(app.encoding().expect("box").bitrate(), 256);
 
-        // Stereo 96k -> mono still caps at total source (96k), while stereo 192k -> mono caps at 128k uncapped.
+        // Stereo 96k -> mono caps at total source (96k) when same codec, while stereo 192k -> mono caps at 128k uncapped.
         app.open_encode(Source {
             channels: Some(2),
             layout: Some("stereo".to_owned()),
@@ -3154,6 +3094,7 @@ mod tests {
                 encode_protocol::DownmixTarget::Mono
             ))
         );
+        // Same-codec (`AC-3 -> AC-3`) stereo 96k -> mono caps at total source (96k).
         assert_eq!(mono_96.rungs(), &[32, 48, 64, 80, 96]);
         assert_eq!(
             mono_96.bitrate_footnote_lines(),
@@ -3245,7 +3186,7 @@ mod tests {
                     &[],
                 ),
             ),
-            Encoder::codec("pcm_alaw", "PCM A-law", true, false, None),
+            Encoder::codec("wavpack", "WavPack", true, true, None),
         ]);
         let mut app = App::new(aac_state);
         app.learn_encoders(encoders);
@@ -3290,17 +3231,17 @@ mod tests {
                 .contains(&encode_protocol::ChannelPlan::Keep)
         );
 
-        // `pcm_alaw` omits bitrate picker, uses FixedBitrate in summaries, and sends EncodeSpec::no_bitrate.
+        // `wavpack` omits bitrate picker, uses Lossless in summaries, and sends EncodeSpec::no_bitrate.
         app.click_encode(EncodePanel::Codec, 3);
-        let box_alaw = app.encoding().expect("box");
-        assert!(!box_alaw.takes_bitrate());
-        assert_eq!(box_alaw.target_summary(), "pcm_alaw \u{b7} 4 ch");
+        let box_wv = app.encoding().expect("box");
+        assert!(!box_wv.takes_bitrate());
+        assert_eq!(box_wv.target_summary(), "wavpack \u{b7} lossless \u{b7} 4 ch");
         assert_eq!(
             app.commit_encode(),
             Some(Request::Encode {
                 track: "t0".to_owned(),
                 spec: encode_protocol::EncodeSpec::no_bitrate(
-                    codec("pcm_alaw"),
+                    codec("wavpack"),
                     encode_protocol::ChannelPlan::Keep,
                 ),
             })
@@ -3423,7 +3364,7 @@ mod tests {
             ))
         );
 
-        // T4: Mono source + aptx (stereo-only) is Unavailable, hides Enter start, and blocks commit.
+        // T4: Mono source + stereo-only declared codec is Unavailable, hides Enter start, and blocks commit.
         app.open_encode(Source {
             channels: Some(1),
             bitrate_bps: Some(128_000),
@@ -3435,14 +3376,100 @@ mod tests {
         });
         app.widen_encode();
         app.click_encode(EncodePanel::Codec, 5);
-        let setup = app.encoding().expect("aptx box");
+        let setup = app.encoding().expect("unavailable box");
         assert_eq!(setup.selected_plan(), SelectedPlan::Unavailable);
         assert!(!EncodeAction::Start.available(setup));
         assert!(!setup.takes_bitrate());
-        assert_eq!(setup.target_summary(), "aptx \u{b7} unavailable");
+        assert!(setup.target_summary().ends_with("\u{b7} unavailable"));
         assert_eq!(app.commit_encode(), None);
         assert!(app.encoding().is_some(), "unavailable commit must leave dialog open");
         assert!(app.message().is_some());
+    }
+
+    #[test]
+    fn bitrate_ladders_do_not_cap_lossless_or_cross_codec_and_match_validate_bitrate() {
+        let state_for = |codec_name: &str, codec_id: &str, channels: u64| -> crate::model::State {
+            serde_json::from_value(serde_json::json!({
+                "files": [{ "id": "f0", "fileName": "/tmp/a.mkv", "container": "Matroska" }],
+                "tracks": [{
+                    "id": "t0",
+                    "type": "audio",
+                    "file": "f0",
+                    "trackId": 0,
+                    "codec": codec_name,
+                    "copy": true,
+                    "properties": { "codec_id": codec_id, "audio_channels": channels }
+                }]
+            }))
+            .expect("state")
+        };
+        let list = Encoders::Ready(vec![
+            Encoder::codec("libopus", "Opus", true, false, None),
+            Encoder::codec("ac3", "AC-3", true, false, None),
+            Encoder::codec("aac_at", "AAC (AudioToolbox)", true, false, None),
+        ]);
+
+        // 1. Quiet 5.1 lossless FLAC (439k BPS) keeps full Opus 192..768k and AC-3 192..640k.
+        let mut flac_app = App::new(state_for("FLAC", "A_FLAC", 6));
+        flac_app.learn_encoders(list.clone());
+        flac_app.open_encode(Source {
+            channels: Some(6),
+            layout: Some("5.1".to_owned()),
+            bitrate_bps: Some(439_597),
+            lossless: Some(true),
+            ..Source::default()
+        });
+        assert_eq!(flac_app.encoding().unwrap().rungs(), &[192, 288, 384, 480, 576, 768]);
+        assert!(flac_app.encoding().unwrap().bitrate_footnote_lines().is_empty());
+        flac_app.click_encode(EncodePanel::Codec, 1); // ac3
+        assert_eq!(flac_app.encoding().unwrap().rungs(), &[192, 256, 384, 448, 576, 640]);
+        assert_eq!(
+            flac_app.encoding().unwrap().bitrate_footnote_lines(),
+            vec!["capped at".to_owned(), "codec 640k".to_owned()]
+        );
+
+        // 2. Lossy 192k 5.1 Opus -> AC-3 is not capped at 192k.
+        let mut opus_app = App::new(state_for("Opus", "A_OPUS", 6));
+        opus_app.learn_encoders(list.clone());
+        opus_app.open_encode(Source {
+            channels: Some(6),
+            layout: Some("5.1".to_owned()),
+            bitrate_bps: Some(192_000),
+            lossless: Some(false),
+            ..Source::default()
+        });
+        opus_app.click_encode(EncodePanel::Codec, 1); // ac3
+        assert_eq!(opus_app.encoding().unwrap().rungs(), &[192, 256, 384, 448, 576, 640]);
+
+        // 3. Lossy 1509k 5.1 DTS -> aac_at does not inject 1509k.
+        let mut dts_app = App::new(state_for("DTS", "A_DTS", 6));
+        dts_app.learn_encoders(list.clone());
+        dts_app.open_encode(Source {
+            channels: Some(6),
+            layout: Some("5.1".to_owned()),
+            bitrate_bps: Some(1_509_000),
+            lossless: Some(false),
+            ..Source::default()
+        });
+        dts_app.click_encode(EncodePanel::Codec, 2); // aac_at
+        assert_eq!(dts_app.encoding().unwrap().rungs(), &[192, 288, 384, 480, 576, 768]);
+
+        // 4. Lossy 32k 5.1 AC-3 -> AC-3 never offers < 64k.
+        let mut ac3_app = App::new(state_for("AC-3", "A_AC3", 6));
+        ac3_app.learn_encoders(list);
+        ac3_app.open_encode(Source {
+            channels: Some(6),
+            layout: Some("5.1".to_owned()),
+            bitrate_bps: Some(32_000),
+            lossless: Some(false),
+            ..Source::default()
+        });
+        let rungs = ac3_app.encoding().unwrap().rungs().to_vec();
+        assert!(rungs.iter().all(|&k| k >= 64), "5.1 AC-3 offered <64k: {rungs:?}");
+        for k in rungs {
+            let br = encode_protocol::Bitrate::from_kbps(std::num::NonZeroU32::new(k).unwrap()).unwrap();
+            assert!(encode_protocol::validate_bitrate("ac3", br, Some(6), Some(48_000)).is_ok());
+        }
     }
 
     #[test]

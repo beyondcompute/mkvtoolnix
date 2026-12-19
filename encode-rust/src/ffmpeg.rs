@@ -24,50 +24,37 @@ use std::process::{Child, Command, Stdio};
 /// flag rule alone.
 const LOSSLESS_ONLY_HYBRID_ENCODERS: &[&str] = &["wavpack"];
 
-/// Encoders that appear in `ffmpeg -encoders` but are pseudo/unmuxable formats for Matroska.
-const UNSUPPORTED_AUDIO_ENCODERS: &[&str] = &[
-    "anull",
-    "comfortnoise",
-    "dsd_msbf",
-    "dsd_lsbf",
-    "dsd_msbf_planar",
-    "dsd_lsbf_planar",
-    "pcm_bluray",
-    "pcm_dvd",
-    "pcm_s8",
-    "pcm_s8_planar",
-    // Matroska has no WAV codec tag for these PCM encoders.
-    "pcm_f32be",
-    "pcm_f64be",
-    "pcm_s16be_planar",
-    "pcm_s16le_planar",
-    "pcm_s24daud",
-    "pcm_s24le_planar",
-    "pcm_s32le_planar",
-    "pcm_s64be",
-    "pcm_u16be",
-    "pcm_u16le",
-    "pcm_u24be",
-    "pcm_u24le",
-    "pcm_u32be",
-    "pcm_u32le",
-    "pcm_vidc",
-    // Unmuxable non-PCM encoders in Matroska.
-    "adpcm_adx",
-    "adpcm_argo",
-    "adpcm_ima_alp",
-    "adpcm_ima_amv",
-    "adpcm_ima_apm",
-    "adpcm_ima_qt",
-    "adpcm_ima_ssi",
-    "adpcm_ima_ws",
-    "g726le",
-    "aptx",
-    "aptx_hd",
-    "ilbc_at",
-    "nellymoser",
-    "roq_dpcm",
-    "sbc",
+/// Curated allowlist of FFmpeg audio encoders that write native Matroska `A_*` CodecIDs.
+///
+/// Using an allowlist avoids scraping telephony, WMA/ACM, and pseudo encoders that either
+/// write opaque `A_MS/ACM` tags or crash `mkvmerge` (e.g. `dfpwm`).
+const MATROSKA_AUDIO_ENCODERS: &[&str] = &[
+    // Common shortlist
+    "libopus",
+    "flac",
+    "libfdk_aac",
+    "aac_at",
+    "aac",
+    "libmp3lame",
+    "alac",
+    "ac3",
+    "eac3",
+    "libvorbis",
+    // Secondary native Matroska encoders
+    "wavpack",
+    "alac_at",
+    "ac3_fixed",
+    "mp2",
+    "mp2fixed",
+    "tta",
+    "pcm_s16le",
+    "pcm_s16be",
+    "pcm_s24le",
+    "pcm_s24be",
+    "pcm_s32le",
+    "pcm_s32be",
+    "pcm_f32le",
+    "pcm_f64le",
 ];
 
 pub type EncoderInfo = encode_protocol::EncoderCapabilities;
@@ -382,7 +369,7 @@ fn audio_encoders_in(text: &str) -> Vec<(String, String)> {
 
             let rest = rest.trim_start();
             let (name, description) = rest.split_once(' ').unwrap_or((rest, ""));
-            if UNSUPPORTED_AUDIO_ENCODERS.contains(&name) {
+            if !MATROSKA_AUDIO_ENCODERS.contains(&name) {
                 return None;
             }
 
@@ -1268,6 +1255,26 @@ pub fn resolve_source_by(
         }
     };
 
+    // Matroska's segment Duration reflects the end timestamp, so when `start > 0`
+    // FFmpeg reports `start + actual_duration`. Subtract `start` so progress reaches 100%.
+    let duration_ms = match (input_formats, input_start_us, duration_ms) {
+        (Some(formats), Some(start_us), Some(total_ms))
+            if start_us > 0
+                && formats
+                    .split(',')
+                    .map(str::trim)
+                    .any(|fmt| matches!(fmt, "matroska" | "webm")) =>
+        {
+            let start_ms = (start_us as u64).saturating_add(500) / 1000;
+            if total_ms > start_ms {
+                Some(total_ms - start_ms)
+            } else {
+                Some(total_ms)
+            }
+        }
+        _ => duration_ms,
+    };
+
     let mut found = Source {
         duration_ms,
         kind: kind_in(line),
@@ -1771,8 +1778,8 @@ Input #0, matroska,webm, from 'a.mkv':
         set_target_channels(&mut unknown_src, ChannelPlan::Downmix(DownmixTarget::Stereo));
         assert!(unknown_src.plan().is_err());
 
-        // Lossless/fixed-bitrate codecs with bitrate are rejected by JobMode::transcode.
-        for bad in ["flac", "pcm_alaw", "adpcm_ms", "g722"] {
+        // Lossless codecs with bitrate are rejected by JobMode::transcode.
+        for bad in ["flac", "wavpack", "pcm_s16le"] {
             assert!(
                 JobMode::transcode(
                     encode_protocol::CodecName::parse(bad).unwrap(),
@@ -2479,6 +2486,38 @@ Input #0, mpegts, from 'transport.ts':
             opus.source_layout = Some(folded.to_owned());
             assert!(opus.plan().is_err(), "libopus must refuse {folded}");
         }
+
+        // Shifted-start Matroska subtracts start offset from segment Duration.
+        let probe = "\
+Input #0, matroska,webm, from '/tmp/shifted.mkv':
+  Duration: 01:00:20.00, start: 3600.000000, bitrate: 1536 kb/s
+  Stream #0:0: Audio: flac, 48000 Hz, 5.1, s16
+";
+        let (src, _) = super::resolve_source_by(
+            probe,
+            &encode_protocol::TrackSelector::AudioOrdinal { index: 0 },
+        )
+        .expect("shifted matroska source");
+        assert_eq!(src.duration_ms, Some(20_000));
+        assert_eq!(src.output_ts_offset_us, Some(3_600_000_000));
+
+        // Allowlist excludes telephony, WMA, ACM, and pseudo encoders.
+        let encoders_text = "\
+Encoders:
+ ------
+ A....D libopus              libopus Opus
+ A....D dfpwm                DFPWM1a audio
+ A....D wmav2                Windows Media Audio 2
+ A....D g722                 G.722 ADPCM
+ A....D adpcm_ms             ADPCM Microsoft
+ A....D pcm_s64le            PCM signed 64-bit
+ A....D wavpack              WavPack
+";
+        let names: Vec<String> = super::audio_encoders_in(encoders_text)
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        assert_eq!(names, vec!["libopus", "wavpack"]);
 
         // `aac_at` preserves 5.1 -> 5.1(side), refuses 7.1 cleanly.
         let mut aac_at_71 = job(Some("aac_at"));

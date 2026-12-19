@@ -1938,15 +1938,26 @@ fn sidecar_enforces_encoder_validation_and_capabilities() {
         assert!(layouts.iter().any(|v| v == "5.1"), "{ac3}");
     }
 
-    // `detailed: true` probes capabilities for uncommon encoders too and excludes Matroska-unmuxable ones.
+    // `detailed: true` probes capabilities for uncommon encoders too and uses the Matroska allowlist.
     let detailed = sidecar.call("encode.encoders", json!({ "detailed": true }));
     let detailed_encoders = detailed["result"]["encoders"]
         .as_array()
         .expect("detailed encoders array");
-    for excluded in ["aptx", "pcm_u24le", "sbc", "nellymoser"] {
+    for excluded in [
+        "dfpwm",
+        "wmav2",
+        "g722",
+        "adpcm_ms",
+        "pcm_alaw",
+        "pcm_s64le",
+        "aptx",
+        "pcm_u24le",
+        "sbc",
+        "nellymoser",
+    ] {
         assert!(
             detailed_encoders.iter().all(|e| e["name"] != excluded),
-            "Matroska-unmuxable encoder {excluded} must be excluded"
+            "non-allowlisted encoder {excluded} must be excluded"
         );
     }
     if let Some(mp2) = detailed_encoders.iter().find(|e| e["name"] == "mp2") {
@@ -2059,22 +2070,19 @@ fn sidecar_enforces_encoder_validation_and_capabilities() {
         }
     }
 
-    // E7: fixed-bitrate codecs refuse explicit bitrate.
-    for fixed in ["adpcm_ms", "g722"] {
-        if has_encoder(fixed) {
-            let err = sidecar.call(
-                "encode.run",
-                json!({
-                    "source": stereo,
-                    "selector": { "kind": "audio-ordinal", "index": 0 },
-                    "output": refused,
-                    "codec": fixed,
-                    "bitrate": "128k"
-                }),
-            );
-            assert_eq!(err["error"]["code"], -32602, "expected {fixed} bitrate refusal: {err}");
-            assert!(!refused.exists());
-        }
+    // Unlisted telephony/ACM codecs are rejected with -32602.
+    for unlisted in ["dfpwm", "adpcm_ms", "g722"] {
+        let err = sidecar.call(
+            "encode.run",
+            json!({
+                "source": stereo,
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": refused,
+                "codec": unlisted
+            }),
+        );
+        assert_eq!(err["error"]["code"], -32602, "expected {unlisted} allowlist refusal: {err}");
+        assert!(!refused.exists());
     }
 
     // E1: 7.1(wide) and 6.1(back) refused on libopus (different speaker roles from 7.1 / 6.1).
@@ -2469,4 +2477,23 @@ fn lossy_fltp_to_lossless_alac_side_layouts_and_all_listed_encoders_mux_to_matro
         let fin = sidecar.wait_for("encode.finished");
         assert_eq!(fin["params"]["status"], "ok", "listed encoder {name} failed to mux .mka: {fin}");
     }
+
+    // 5. Shifted-start Matroska reports actual duration, not `start + duration`.
+    let shifted = dir.path().join("shifted_start.mkv");
+    assert!(run_ffmpeg(
+        &[
+            "-f", "lavfi", "-i", "sine=f=440:r=48000:d=1.0",
+            "-ac", "2", "-c:a", "flac", "-output_ts_offset", "3600.0",
+        ],
+        &shifted,
+    ));
+    let about = sidecar.call(
+        "encode.source",
+        json!({ "source": shifted, "selector": { "kind": "audio-ordinal", "index": 0 } }),
+    );
+    let dur = about["result"]["durationMs"].as_u64().expect("durationMs");
+    assert!(
+        (500..=2_000).contains(&dur),
+        "shifted-start Matroska must report ~1000ms duration, got {dur}: {about}"
+    );
 }
