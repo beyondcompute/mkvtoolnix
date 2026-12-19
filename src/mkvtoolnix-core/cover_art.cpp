@@ -39,6 +39,8 @@ imageSuffix(QString const &mime) {
   return {};
 }
 
+} // namespace
+
 std::optional<size_t>
 coverSlot(QString const &name) {
   auto folded = name.toCaseFolded();
@@ -47,6 +49,61 @@ coverSlot(QString const &name) {
       return slot;
   return {};
 }
+
+void
+clearCollidingSmallCoverData(Merge::MuxConfig &config) {
+  QSet<size_t> collidingParents;
+  auto recordSlot = [&](QString const &name, bool copied) {
+    if (!copied)
+      return;
+    auto slot = coverSlot(name);
+    if (slot == 1)
+      collidingParents.insert(0);
+    else if (slot == 3)
+      collidingParents.insert(2);
+  };
+
+  auto scanFile = [&](Merge::SourceFile const &file) {
+    for (auto const &track : file.m_attachedFiles)
+      recordSlot(track->attachmentOutputName(), track->m_muxThis);
+  };
+  for (auto const &file : config.m_files) {
+    scanFile(*file);
+    for (auto const &appended : file->m_appendedFiles)
+      scanFile(*appended);
+  }
+  for (auto const &att : config.m_attachments)
+    recordSlot(att->outputName(), att->m_copy);
+
+  if (collidingParents.isEmpty())
+    return;
+
+  auto isCollidingParent = [&](QString const &name) {
+    auto slot = coverSlot(name);
+    return slot && collidingParents.contains(*slot);
+  };
+  auto clearInFile = [&](Merge::SourceFile const &file) {
+    for (auto const &track : file.m_attachedFiles)
+      if (!track->m_smallCoverData.isEmpty() && isCollidingParent(track->attachmentOutputName()))
+        track->m_smallCoverData.clear();
+  };
+  for (auto const &file : config.m_files) {
+    clearInFile(*file);
+    for (auto const &appended : file->m_appendedFiles)
+      clearInFile(*appended);
+  }
+
+  for (qsizetype i = 0; i < config.m_attachments.size(); ++i) {
+    auto const &att = config.m_attachments.at(i);
+    if (!att->m_smallCoverData.isEmpty() && isCollidingParent(att->outputName())) {
+      auto copy = std::make_shared<Merge::Attachment>(*att);
+      copy->m_smallCoverData.clear();
+      config.m_attachments[i] = copy;
+    }
+  }
+}
+
+namespace {
 
 QList<Image>
 imagesFor(Session const &session) {

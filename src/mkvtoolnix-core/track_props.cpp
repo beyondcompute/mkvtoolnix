@@ -8,6 +8,7 @@
 #include "common/bcp47.h"
 #include "common/qt.h"
 #include "common/strings/parsing.h"
+#include "mkvtoolnix-core/cover_art.h"
 #include "mkvtoolnix-core/track_props.h"
 #include "mkvtoolnix-gui/merge/attachment.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
@@ -15,6 +16,16 @@
 namespace mtx::gui::Core {
 
 using TT = Merge::TrackType;
+
+QString
+skipReasonName(SkipReason reason) {
+  switch (reason) {
+    case SkipReason::Appended:          return Q("appended");
+    case SkipReason::TypeMismatch:      return Q("type-mismatch");
+    case SkipReason::NothingApplicable: return Q("nothing-applicable");
+  }
+  return Q("nothing-applicable");
+}
 
 namespace {
 
@@ -256,53 +267,6 @@ applyOne(Merge::Track *track,
 }
 
 QString
-clearStaleSmallCoverParent(QString const &outputName) {
-  auto folded = outputName.toCaseFolded();
-  if ((folded == Q("small_cover.jpg")) || (folded == Q("small_cover.png")))
-    return Q("cover");
-  if ((folded == Q("small_cover_land.jpg")) || (folded == Q("small_cover_land.png")))
-    return Q("cover_land");
-  return {};
-}
-
-void
-clearStaleSmallCoverData(Merge::MuxConfig &config,
-                         QString const &parentStem,
-                         EditableRow const &renamedRow) {
-  auto matchesParent = [&](QString const &name) {
-    auto folded = name.toCaseFolded();
-    return (folded == parentStem + Q(".jpg")) || (folded == parentStem + Q(".png"));
-  };
-  auto const *renamedTrack = std::get_if<Merge::Track *>(&renamedRow);
-  auto const *renamedIndex = std::get_if<qsizetype>(&renamedRow);
-
-  auto clearInFile = [&](Merge::SourceFile const &file) {
-    for (auto const &track : file.m_attachedFiles) {
-      if (renamedTrack && (track.get() == *renamedTrack))
-        continue;
-      if (!track->m_smallCoverData.isEmpty() && matchesParent(track->attachmentOutputName()))
-        track->m_smallCoverData.clear();
-    }
-  };
-  for (auto const &file : config.m_files) {
-    clearInFile(*file);
-    for (auto const &appended : file->m_appendedFiles)
-      clearInFile(*appended);
-  }
-
-  for (qsizetype i = 0; i < config.m_attachments.size(); ++i) {
-    if (renamedIndex && (i == *renamedIndex))
-      continue;
-    auto const &att = config.m_attachments.at(i);
-    if (!att->m_smallCoverData.isEmpty() && matchesParent(att->outputName())) {
-      auto copy = std::make_shared<Merge::Attachment>(*att);
-      copy->m_smallCoverData.clear();
-      config.m_attachments[i] = copy;
-    }
-  }
-}
-
-QString
 setAttachmentName(Merge::MuxConfig &config,
                   EditableRow const &row,
                   QString const &name) {
@@ -331,10 +295,8 @@ setAttachmentName(Merge::MuxConfig &config,
     effectiveName = attachment->outputName();
   }
 
-  if (changed) {
-    if (auto parentStem = clearStaleSmallCoverParent(effectiveName); !parentStem.isEmpty())
-      clearStaleSmallCoverData(config, parentStem, row);
-  }
+  if (changed)
+    clearCollidingSmallCoverData(config);
   return effectiveName;
 }
 
@@ -407,13 +369,13 @@ setTrackProperties(Merge::MuxConfig &config,
 
       if (!property->appliesToType(type)) {
         typeMismatched = true;
-        outcome.skippedProperties << qMakePair(key, Q("type-mismatch"));
+        outcome.skippedProperties << qMakePair(key, SkipReason::TypeMismatch);
         continue;
       }
 
       if (property->skipWhenAppended && track && !track->isAttachment() && track->isAppended()) {
         wasAppended = true;
-        outcome.skippedProperties << qMakePair(key, Q("appended"));
+        outcome.skippedProperties << qMakePair(key, SkipReason::Appended);
         continue;
       }
 
@@ -435,11 +397,11 @@ setTrackProperties(Merge::MuxConfig &config,
     }
 
     if (outcome.applied.isEmpty())
-      // "appended" first: when both are true it is the more specific reason,
+      // Appended first: when both are true it is the more specific reason,
       // since the property does exist for this track type.
-      outcome.skippedReason = wasAppended    ? Q("appended")
-                            : typeMismatched ? Q("type-mismatch")
-                            :                  Q("nothing-applicable");
+      outcome.skippedReason = wasAppended    ? SkipReason::Appended
+                            : typeMismatched ? SkipReason::TypeMismatch
+                            :                  SkipReason::NothingApplicable;
 
     result.outcomes << outcome;
   }

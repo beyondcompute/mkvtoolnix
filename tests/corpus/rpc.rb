@@ -9803,6 +9803,78 @@ scenario "re-picking an unchecked external image in coverArt re-enables it witho
          "expected reused external attachment renamed to cover.png, got #{atts.first.inspect}")
 end
 
+scenario "adding a literal small_cover.png attachment clears parent generated cover data" do |c, tmp_dir|
+  wav    = write_wav(File.join(tmp_dir, "base.wav"), 4_800)
+  poster = write_png(File.join(tmp_dir, "poster.png"), 200, 300, [ 40, 80, 120 ])
+  small  = write_png(File.join(tmp_dir, "small_cover.png"), 120, 180, [ 180, 60, 20 ])
+
+  c.result("merge.new", "paths" => [ wav ])
+  choices = [ { "path" => poster }, { "generate" => true }, nil, nil ]
+  plan = c.result("merge.previewCoverArt", "choices" => choices)
+  applied = c.result("merge.applyCoverArt", "choices" => choices, "preview" => plan)
+  expect(applied["tracks"].any? { |t| t.dig("properties", "generatedCover") },
+         "precondition failed: expected generated cover row")
+  expect(c.result("merge.coverArt")["slots"][1] == { "generate" => true },
+         "precondition failed: expected slot 1 generate recipe")
+
+  added = c.result("merge.addAttachments", "paths" => [ small ])
+  expect(added["tracks"].none? { |t| t.dig("properties", "generatedCover") },
+         "generated cover row survived adding literal small_cover.png")
+  expect(c.result("merge.coverArt")["slots"][1] != { "generate" => true },
+         "slot 1 still reports generate: true after adding literal small_cover.png")
+
+  out = File.join(tmp_dir, "cover_literal_small.mkv")
+  probed = run_mux_and_verify(c, out)
+  names = probed.fetch("attachments").map { |a| a.fetch("file_name") }.sort
+  expect(names == %w[cover.png small_cover.png],
+         "expected unique cover.png and small_cover.png after mux, got #{names.inspect}")
+end
+
+scenario "renaming an unchecked attachment to small_cover.png preserves generated cover until re-enabled" do |c, tmp_dir|
+  wav    = write_wav(File.join(tmp_dir, "base.wav"), 4_800)
+  poster = write_png(File.join(tmp_dir, "poster.png"), 200, 300, [ 40, 80, 120 ])
+  custom = write_png(File.join(tmp_dir, "custom_thumb.png"), 120, 180, [ 160, 40, 40 ])
+
+  c.result("merge.new", "paths" => [ wav ])
+  added = c.result("merge.addAttachments", "paths" => [ custom ])
+  other = added["tracks"].find { |t| t["type"] == "attachment" && t["name"] == "custom_thumb.png" }
+  expect(other, "expected added external attachment")
+
+  c.result("merge.setCopy", "tracks" => [ other["id"] ], "copy" => false)
+
+  choices = [ { "path" => poster }, { "generate" => true }, nil, nil ]
+  plan = c.result("merge.previewCoverArt", "choices" => choices)
+  applied = c.result("merge.applyCoverArt", "choices" => choices, "preview" => plan)
+  expect(applied["tracks"].any? { |t| t.dig("properties", "generatedCover") },
+         "precondition failed: expected generated cover row")
+
+  renamed = c.result("merge.setTrack", "tracks" => [ other["id"] ], "props" => { "name" => "small_cover.png" })
+  expect(renamed["state"]["tracks"].any? { |t| t.dig("properties", "generatedCover") },
+         "renaming an unchecked attachment must preserve parent generated cover")
+  expect(c.result("merge.coverArt")["slots"][1] == { "generate" => true },
+         "slot 1 should remain generate: true while small_cover.png is unchecked")
+
+  enabled = c.result("merge.setCopy", "tracks" => [ other["id"] ], "copy" => true)
+  expect(enabled["state"]["tracks"].none? { |t| t.dig("properties", "generatedCover") },
+         "generated cover row survived re-enabling small_cover.png")
+  expect(c.result("merge.coverArt")["slots"][1] != { "generate" => true },
+         "slot 1 still reports generate: true after re-enabling small_cover.png")
+
+  undone = c.result("merge.undo")
+  expect(undone["tracks"].any? { |t| t.dig("properties", "generatedCover") },
+         "undo must restore parent generated cover")
+  reverted = undone["tracks"].find { |t| t["id"] == other["id"] }
+  expect(reverted && reverted["copy"] == false,
+         "undo must restore small_cover.png copy: false, got #{reverted.inspect}")
+
+  c.result("merge.redo")
+  out = File.join(tmp_dir, "cover_reenabled_small.mkv")
+  probed = run_mux_and_verify(c, out)
+  names = probed.fetch("attachments").map { |a| a.fetch("file_name") }.sort
+  expect(names == %w[cover.png small_cover.png],
+         "expected unique cover.png and small_cover.png after mux, got #{names.inspect}")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

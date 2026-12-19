@@ -96,11 +96,19 @@ TrackProperty const *findTrackProperty(QString const &key);
 // config index so multiple edits can replace its shared pointer in one batch.
 using EditableRow = std::variant<Merge::Track *, qsizetype>;
 
+enum class SkipReason {
+  Appended,
+  TypeMismatch,
+  NothingApplicable,
+};
+
+QString skipReasonName(SkipReason reason);
+
 struct TrackOutcome {
-  EditableRow                    row;
-  QJsonObject                    applied;           // key -> the value actually set
-  QString                        skippedReason;     // set only when nothing was applied
-  QList<QPair<QString, QString>> skippedProperties; // {key, reason} skipped on this row
+  EditableRow                       row;
+  QJsonObject                       applied;           // key -> the value actually set
+  std::optional<SkipReason>         skippedReason;     // set only when nothing was applied
+  QList<QPair<QString, SkipReason>> skippedProperties; // {key, reason} skipped on this row
 };
 
 struct SetTracksResult {

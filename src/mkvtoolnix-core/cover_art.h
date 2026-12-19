@@ -5,9 +5,19 @@
 #include <QJsonObject>
 #include <QString>
 
+namespace mtx::gui::Merge {
+class MuxConfig;
+}
+
 namespace mtx::gui::Core {
 
 class Session;
+
+std::optional<size_t> coverSlot(QString const &name);
+
+/// Clears generated `m_smallCoverData` on parent cover slots (`cover.*`, `cover_land.*`)
+/// whenever an actively copied attachment already occupies the corresponding `small_*` slot.
+void clearCollidingSmallCoverData(Merge::MuxConfig &config);
 
 QJsonObject coverArtContext(Session const &session);
 

@@ -377,8 +377,8 @@ describeTrack(Session const &session,
   if (!track.m_timestamps.trimmed().isEmpty())
     object[Q("timestamps")] = track.m_timestamps;
 
-  if (auto ext = extractableSubtitleExtension(track); ext)
-    object[Q("extractableExtension")] = *ext;
+  if (auto spec = extractableSubtitleSpec(track); spec)
+    object[Q("extractableExtension")] = spec->defaultExtension;
 
   // For those same three types mkvmerge reports a count rather than a codec, and
   // the GUI shows it where the codec would go (TrackModel::setItemsFromTrack).
@@ -907,14 +907,14 @@ trackEditsReply(Session const &session,
     auto index = std::get_if<qsizetype>(&outcome.row);
     auto id = index ? attachmentId(*session.config->m_attachments.at(*index))
                     : session.idFor(std::get<Merge::Track *>(outcome.row));
-    if (outcome.skippedReason.isEmpty()) {
+    if (!outcome.skippedReason) {
       auto fields = outcome.applied;
       fields[Q("id")] = id;
       applied << fields;
       for (auto const &[key, reason] : outcome.skippedProperties)
-        skipped << QJsonObject{{Q("id"), id}, {Q("key"), key}, {Q("reason"), reason}};
+        skipped << QJsonObject{{Q("id"), id}, {Q("key"), key}, {Q("reason"), skipReasonName(reason)}};
     } else
-      skipped << QJsonObject{{Q("id"), id}, {Q("reason"), outcome.skippedReason}};
+      skipped << QJsonObject{{Q("id"), id}, {Q("reason"), skipReasonName(*outcome.skippedReason)}};
   }
   return committedEdit(session, {{Q("applied"), applied}, {Q("skipped"), skipped}});
 }
@@ -1235,6 +1235,7 @@ Server::dispatch(Rpc::Request const &request) {
 
     if (!identified->isEmpty())
       openFiles(*m_session.config, *identified);
+    clearCollidingSmallCoverData(*m_session.config);
 
     QJsonArray notices;
     if (!prepared->chapterPath.isEmpty())
@@ -1275,6 +1276,7 @@ Server::dispatch(Rpc::Request const &request) {
     m_session.undo.clear();
     m_session.reset();
     m_session.config = loaded;
+    clearCollidingSmallCoverData(*m_session.config);
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session, true));
   }
@@ -1613,6 +1615,7 @@ Server::dispatch(Rpc::Request const &request) {
 
     if (!additions.isEmpty())
       m_session.config->m_attachments << additions;
+    clearCollidingSmallCoverData(*m_session.config);
 
     QJsonArray notices;
     if (!prepared->chapterPath.isEmpty())
@@ -1894,6 +1897,7 @@ Server::dispatch(Rpc::Request const &request) {
       return DispatchResult::error(RpcError::IdentifyFailed, error);
 
     appendFilesTo(*m_session.config, target, *identified);
+    clearCollidingSmallCoverData(*m_session.config);
     applyTitleFromFiles(*m_session.config, *identified);
     applyDestination(*m_session.config,
                      computeDestination(*m_session.config, m_session.config->m_destination, false,
@@ -1987,6 +1991,7 @@ Server::dispatch(Rpc::Request const &request) {
     }
     auto before = Snapshot::of(*m_session.config);
     m_session.config->m_attachments << additions;
+    clearCollidingSmallCoverData(*m_session.config);
     m_session.recordUndo(Q("adding attachments"), before, *m_session.config);
     return DispatchResult::ok(stateObject(m_session));
   }
@@ -2310,6 +2315,7 @@ Server::dispatch(Rpc::Request const &request) {
     auto before = Snapshot::of(*m_session.config);
     for (auto const &row : tracks)
       applyCopy(*m_session.config, row, command->copy);
+    clearCollidingSmallCoverData(*m_session.config);
 
     // The suffix follows what is going in. Dropping the video from a film leaves
     // an audio file, and mkvtoolnix calls that `.mka` -- Tab::onMuxThisChanged
@@ -2456,7 +2462,7 @@ Server::dispatch(Rpc::Request const &request) {
     // Searched rather than listed: there are 8,783 of them, and half a megabyte
     // of JSON at startup to serve the session that opens a picker is not a
     // trade worth making. See languages.h.
-    result[Q("languages")] = languagesMatching(command->query, std::max(1, command->limit));
+    result[Q("languages")] = languagesMatching(command->query, command->limit);
     return DispatchResult::ok(result);
   }
 
@@ -2778,18 +2784,13 @@ Server::dispatch(Rpc::Request const &request) {
     std::optional<ExtractTarget> extractTarget;
     if (track->isSubtitles()) {
       QString reason;
-      auto expectedSubtitleExt = extractableSubtitleExtension(*track, &reason);
-      if (!expectedSubtitleExt)
+      auto expectedSpec = extractableSubtitleSpec(*track, &reason);
+      if (!expectedSpec)
         return DispatchResult::error(RpcError::InvalidParams, reason);
-      bool const allowSsaFamily = track->m_file
-                               && (track->m_file->m_type != mtx::file_type_e::matroska)
-                               && track->m_properties.value(Q("codec_id")).toString().isEmpty()
-                               && (track->m_codec == Q("SubStationAlpha"));
       extractTarget = SubtitleExtractTarget{
         track->m_id,
         track->m_properties.value(Q("uid")).toULongLong(),
-        *expectedSubtitleExt,
-        allowSsaFamily,
+        *expectedSpec,
       };
     } else if (track->isAttachment()) {
       if (!track->m_file)

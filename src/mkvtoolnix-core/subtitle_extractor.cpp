@@ -59,9 +59,9 @@ subtitleExtensionFor(QString const &codec,
   return {};
 }
 
-std::optional<QString>
-extractableSubtitleExtension(Merge::Track const &track,
-                             QString *reason) {
+std::optional<SubtitleExtractSpec>
+extractableSubtitleSpec(Merge::Track const &track,
+                        QString *reason) {
   if (!track.isRegular() || !track.isSubtitles()) {
     if (reason)
       *reason = Q("only regular subtitle tracks can be extracted");
@@ -92,8 +92,13 @@ extractableSubtitleExtension(Merge::Track const &track,
   }
 
   auto const codecId = track.m_properties.value(Q("codec_id")).toString();
-  if (auto ext = subtitleExtensionFor(track.m_codec, codecId); ext)
-    return ext;
+  if (auto ext = subtitleExtensionFor(track.m_codec, codecId); ext) {
+    if ((fileType != mtx::file_type_e::matroska)
+        && codecId.isEmpty()
+        && (track.m_codec == Q("SubStationAlpha")))
+      return SubtitleExtractSpec{*ext, {Q("ass"), Q("ssa")}};
+    return SubtitleExtractSpec{*ext, {*ext}};
+  }
 
   if (reason)
     *reason = Q("subtitle codec '%1' is not extractable as text").arg(track.m_codec);
@@ -346,8 +351,7 @@ bool
 verifyMatroskaSubtitleTrack(QString const &fileName,
                             int64_t trackId,
                             uint64_t expectedUid,
-                            QString const &expectedExtension,
-                            bool allowSsaFamily,
+                            SubtitleExtractSpec const &expectedSpec,
                             QString &error) {
   QString actualCodecId;
   if (!verifyMatroskaTrackBinding(fileName,
@@ -359,16 +363,16 @@ verifyMatroskaSubtitleTrack(QString const &fileName,
                                   &actualCodecId))
     return false;
 
-  if (!expectedExtension.isEmpty()) {
+  if (!expectedSpec.acceptedExtensions.isEmpty()) {
     auto const actualExt = subtitleExtensionFor({}, actualCodecId);
-    auto const matchesExact = actualExt && (actualExt->compare(expectedExtension, Qt::CaseInsensitive) == 0);
-    auto const matchesSsaFamily = allowSsaFamily
-                               && (expectedExtension.compare(Q("ass"), Qt::CaseInsensitive) == 0)
-                               && actualExt
-                               && (actualExt->compare(Q("ssa"), Qt::CaseInsensitive) == 0);
-    if (!matchesExact && !matchesSsaFamily) {
+    auto const matched = actualExt && std::any_of(expectedSpec.acceptedExtensions.cbegin(),
+                                                  expectedSpec.acceptedExtensions.cend(),
+                                                  [&](auto const &ext) {
+                                                    return actualExt->compare(ext, Qt::CaseInsensitive) == 0;
+                                                  });
+    if (!matched) {
       error = Q("Track ID %1 in %2 no longer matches the expected subtitle codec (%3); reopen the file to refresh its tracks.")
-                .arg(trackId).arg(fileName, expectedExtension);
+                .arg(trackId).arg(fileName, expectedSpec.defaultExtension);
       return false;
     }
   }
@@ -457,7 +461,7 @@ runExtraction(ExtractJob const &job,
     if constexpr (std::is_same_v<Target, SubtitleExtractTarget>) {
       if (job.directMatroska) {
         QString verifyError;
-        if (!verifyMatroskaSubtitleTrack(normalizedSources.first(), target.trackId, target.expectedTrackUid, target.expectedSubtitleExtension, target.allowSsaFamily, verifyError)) {
+        if (!verifyMatroskaSubtitleTrack(normalizedSources.first(), target.trackId, target.expectedTrackUid, target.expectedSpec, verifyError)) {
           reportLine(outcome, callbacks, verifyError, 'e');
           return false;
         }
@@ -483,7 +487,7 @@ runExtraction(ExtractJob const &job,
         }
 
         QString verifyError;
-        if (!verifyMatroskaSubtitleTrack(scratchMkv, 0, 0, target.expectedSubtitleExtension, target.allowSsaFamily, verifyError)) {
+        if (!verifyMatroskaSubtitleTrack(scratchMkv, 0, 0, target.expectedSpec, verifyError)) {
           reportLine(outcome, callbacks, verifyError, 'e');
           return false;
         }

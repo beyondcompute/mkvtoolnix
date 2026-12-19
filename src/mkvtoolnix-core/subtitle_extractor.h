@@ -25,16 +25,22 @@ namespace mtx::gui::Core {
 /// subtitle codec, or empty when the track cannot be extracted as text.
 std::optional<QString> subtitleExtensionFor(QString const &codec, QString const &codecId = {});
 
+/// Default suggested file extension and accepted codec-equivalent extensions
+/// for verifying an extractable text subtitle track.
+struct SubtitleExtractSpec {
+  QString     defaultExtension;
+  QStringList acceptedExtensions;
+};
+
 /// Authoritative check for whether a track can be extracted as text subtitles.
 /// Shared by `merge.state` (`extractableExtension`) and `merge.extract`.
 /// When `reason` is non-null and extraction is disallowed, writes the user-facing error.
-std::optional<QString> extractableSubtitleExtension(Merge::Track const &track, QString *reason = nullptr);
+std::optional<SubtitleExtractSpec> extractableSubtitleSpec(Merge::Track const &track, QString *reason = nullptr);
 
 struct SubtitleExtractTarget {
-  int64_t  trackId{};
-  uint64_t expectedTrackUid{};
-  QString  expectedSubtitleExtension;
-  bool     allowSsaFamily{false};
+  int64_t             trackId{};
+  uint64_t            expectedTrackUid{};
+  SubtitleExtractSpec expectedSpec;
 };
 
 struct AttachmentExtractTarget {
