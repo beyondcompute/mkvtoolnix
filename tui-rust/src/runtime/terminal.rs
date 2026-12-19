@@ -64,10 +64,7 @@ impl<B: ratatui::backend::Backend> Host for LiveTerminalHost<'_, B> {
         if self.encoder_startup.is_some()
             && matches!(
                 request,
-                Request::ProbeSource { .. }
-                    | Request::Encode { .. }
-                    | Request::AbortEncode
-                    | Request::LoadAllEncoders
+                Request::ProbeSource { .. } | Request::Encode { .. } | Request::AbortEncode
             )
         {
             wait_encoder_startup(self.encoder, self.encoder_startup, application);

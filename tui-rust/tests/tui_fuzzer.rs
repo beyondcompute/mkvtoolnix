@@ -501,7 +501,6 @@ impl Host for StubHost {
                     ..Source::default()
                 });
             }
-            Request::LoadAllEncoders => {}
             Request::Encode { track, .. } => {
                 let out = self.dir.join(format!("enc_{}.mka", self.next_id));
                 self.next_id += 1;

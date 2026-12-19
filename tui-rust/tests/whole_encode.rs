@@ -392,9 +392,9 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
         harness.app.message()
     );
 
-    // Onto an encoder that has a rate to set. Which one that is depends on the
-    // ffmpeg on this machine, so it is walked to rather than counted to -- the
-    // list's first entry used to be a synthetic "copy" and no longer is.
+    // Onto an encoder that has a rate to set. Jump Home first because a lossless
+    // source preselects a lossless codec at the bottom of the grouped list.
+    harness.key(KeyCode::Home);
     for _ in 0..20 {
         if harness
             .app

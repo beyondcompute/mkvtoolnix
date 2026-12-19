@@ -264,40 +264,6 @@ pub fn apply(
             }
         }
 
-        Request::LoadAllEncoders => match encoder.as_mut() {
-            None => {
-                application.rollback_encode_widen();
-                note = Some(app::Notice::Alert(
-                    application
-                        .no_encoder()
-                        .unwrap_or_else(|| "the encoder sidecar is not running".to_owned()),
-                ));
-                Ok(None)
-            }
-            Some(enc) => match enc.ask(wire::Encoders { detailed: true }) {
-                Ok(listing) => {
-                    let listed = listing
-                        .encoders
-                        .into_iter()
-                        .filter_map(app::Encoder::from_wire)
-                        .collect();
-                    application.refresh_encoder_capabilities(listed);
-                    Ok(None)
-                }
-                Err(error) => {
-                    let reason = error.user_message();
-                    application.rollback_encode_widen();
-                    if encoder.as_mut().is_some_and(Client::is_disconnected) {
-                        retire_dead_encoder(encoder, application, reason.clone());
-                    }
-                    note = Some(app::Notice::Alert(format!(
-                        "could not inspect encoder capabilities: {reason}"
-                    )));
-                    Err(error)
-                }
-            },
-        },
-
         Request::ProbeSource { track } => {
             if let Some(why) = application.no_encoder() {
                 note = Some(app::Notice::Alert(why));

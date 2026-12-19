@@ -310,16 +310,6 @@ mod tests {
             "readline's kill-to-start, which is not a variation of undo. Every shell \
              binds it and nobody reads it as `u` with a modifier",
         ),
-        (
-            "a",
-            "inside the re-encode box only, where it widens the encoder list and \
-             then narrows it again -- so it is the first letter of \"all codecs\" \
-             one way and of nothing at all the other, where the word is \
-             \"shortlist\". A \
-             second letter for the second direction would break R6 instead, and the \
-             box has no `a` verb of its own for this to collide with. See \
-             `app::ENCODE_KEYS`",
-        ),
     ];
 
     fn departure(key: &str) -> bool {

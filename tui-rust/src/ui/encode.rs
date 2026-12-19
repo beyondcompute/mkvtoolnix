@@ -93,11 +93,12 @@ fn said(name: &str, description: &str) -> String {
         "aac" => Some("AAC (FFmpeg native)"),
         "libmp3lame" => Some("MP3 (LAME)"),
         "alac" => Some("ALAC (Apple Lossless)"),
-        "alac_at" => Some("ALAC (AudioToolbox, lossless)"),
         "ac3" => Some("AC-3 (Dolby Digital)"),
-        "ac3_fixed" => Some("AC-3 (Dolby Digital, fixed-point)"),
         "eac3" => Some("E-AC-3 (Dolby Digital Plus)"),
         "libvorbis" => Some("Vorbis"),
+        "wavpack" => Some("WavPack (lossless)"),
+        "pcm_s16le" => Some("PCM 16-bit (lossless)"),
+        "pcm_s24le" => Some("PCM 24-bit (lossless)"),
         _ => None,
     };
     if let Some(label) = curated {
@@ -127,6 +128,24 @@ fn said(name: &str, description: &str) -> String {
     cleaned.to_owned()
 }
 
+fn lossless_start(choices: &[crate::app::Encoder]) -> Option<usize> {
+    let first = choices
+        .iter()
+        .position(|c| c.rate_mode() == EncoderRateMode::Lossless)?;
+    if first > 0
+        && choices[..first]
+            .iter()
+            .any(|c| c.rate_mode() == EncoderRateMode::VariableBitrate)
+        && choices[first..]
+            .iter()
+            .all(|c| c.rate_mode() == EncoderRateMode::Lossless)
+    {
+        Some(first)
+    } else {
+        None
+    }
+}
+
 fn choices(setup: &Encode) -> Vec<(String, String)> {
     setup
         .choices()
@@ -138,21 +157,10 @@ fn choices(setup: &Encode) -> Vec<(String, String)> {
         .collect()
 }
 
-fn all_choices(setup: &Encode) -> Vec<(String, String)> {
-    setup
-        .every()
-        .iter()
-        .map(|choice| match choice.name() {
-            Some(name) => (name.to_owned(), said(name, choice.description())),
-            None => (String::new(), choice.description().to_owned()),
-        })
-        .collect()
-}
-
-fn name_column_in<'a>(list: impl IntoIterator<Item = &'a crate::app::Encoder>) -> usize {
+fn name_column_in(list: &[crate::app::Encoder]) -> usize {
     const GAP: usize = 2;
 
-    list.into_iter()
+    list.iter()
         .filter_map(|choice| choice.name())
         .map(display_width)
         .max()
@@ -163,8 +171,8 @@ fn name_column_in<'a>(list: impl IntoIterator<Item = &'a crate::app::Encoder>) -
 /// Computes outer dialog width across all three columns, warning, and key hints
 /// so the box never resizes while moving between codecs, bitrates, or channels.
 fn wanted_width(setup: &Encode, area: Rect) -> u16 {
-    let names = name_column_in(setup.every());
-    let codec_row_w = all_choices(setup)
+    let names = name_column_in(setup.choices());
+    let codec_row_w = choices(setup)
         .into_iter()
         .map(|(name, description)| match name.is_empty() {
             true => display_width(&description),
@@ -503,6 +511,13 @@ fn render_codec_column(
     if body.height > 0 && body.width > 0 {
         frame.render_widget(Paragraph::new(lines), body);
     }
+    if let Some(first) = lossless_start(setup.choices())
+        && first >= from
+        && first < from + count
+    {
+        let y = body.y + (first - from) as u16;
+        super::stamp(frame, scroll_x, y, "\u{2524}");
+    }
     draw_column_scroll(frame, view, scroll_x, body, from, count, total, focused);
 
     ColumnDrawn {
@@ -791,11 +806,12 @@ mod tests {
             ("aac", "AAC (Advanced Audio Coding)", "AAC (FFmpeg native)"),
             ("libmp3lame", "libmp3lame MP3 (MPEG audio layer 3) (codec mp3)", "MP3 (LAME)"),
             ("alac", "ALAC (Apple Lossless Audio Codec)", "ALAC (Apple Lossless)"),
-            ("alac_at", "alac (AudioToolbox) (codec alac)", "ALAC (AudioToolbox, lossless)"),
             ("ac3", "ATSC A/52A (AC-3)", "AC-3 (Dolby Digital)"),
-            ("ac3_fixed", "ATSC A/52A (AC-3) (codec ac3)", "AC-3 (Dolby Digital, fixed-point)"),
             ("eac3", "ATSC A/52 E-AC-3", "E-AC-3 (Dolby Digital Plus)"),
             ("libvorbis", "Vorbis (codec vorbis)", "Vorbis"),
+            ("wavpack", "WavPack", "WavPack (lossless)"),
+            ("pcm_s16le", "PCM signed 16-bit little-endian", "PCM 16-bit (lossless)"),
+            ("pcm_s24le", "PCM signed 24-bit little-endian", "PCM 24-bit (lossless)"),
         ] {
             assert_eq!(said(name, raw), expected, "{name}");
         }
@@ -961,7 +977,7 @@ mod tests {
     }
 
     #[test]
-    fn shortlist_uses_tight_name_column_drops_lang_and_shows_per_channel_bitrate() {
+    fn codec_column_groups_lossless_uses_tight_name_column_drops_lang_and_shows_per_channel_bitrate() {
         let state: crate::model::State = serde_json::from_value(serde_json::json!({
             "global": {},
             "files": [{"id": "f0", "fileName": "/media/film.mkv"}],
@@ -1031,6 +1047,7 @@ mod tests {
         assert!(!title_line.contains("\u{2192}  "), "{title_line}");
         assert!(!text.contains("ja \u{b7}"), "{text}");
         assert!(text.contains("aac         AAC (FFmpeg native)"), "{text}");
+        assert!(text.contains("pcm_s24le   PCM 24-bit (lossless)"), "{text}");
         assert!(text.contains("192  96k/ch"), "{text}");
         assert!(
             text.contains(
@@ -1254,5 +1271,102 @@ mod tests {
         app.click_encode(EncodePanel::Codec, 3);
         let unknown_text = buf_text(&render_buf(&app, &theme));
         assert!(!unknown_text.contains("k/ch"), "unknown channels must omit k/ch:\n{unknown_text}");
+    }
+
+    #[test]
+    fn codec_right_divider_stamps_tee_on_first_lossless_row_only_when_both_groups_exist() {
+        let state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "global": {},
+            "files": [{"id": "f0", "fileName": "/media/film.mkv"}],
+            "tracks": [
+                {
+                    "id": "t0",
+                    "type": "audio",
+                    "codec": "AC-3",
+                    "file": "f0",
+                    "trackId": 1,
+                    "copy": true,
+                    "properties": { "codec_id": "A_AC3", "audio_channels": 6 }
+                }
+            ]
+        }))
+        .expect("parse state");
+
+        let layout = crate::layout::Layout::default();
+        let theme = crate::theme::Theme::light();
+        let draw = |encoders: Vec<crate::app::Encoder>| {
+            let mut app = crate::app::App::starting_from(state.clone(), Some("/tmp".to_owned()));
+            app.learn_encoders(crate::app::Encoders::Ready(encoders));
+            app.act(crate::app::Action::Encode);
+            app.open_encode(crate::app::Source {
+                channels: Some(6),
+                layout: Some("5.1".to_owned()),
+                bitrate_bps: Some(448_000),
+                ..crate::app::Source::default()
+            });
+            let backend = ratatui::backend::TestBackend::new(100, 24);
+            let mut terminal = ratatui::Terminal::new(backend).expect("terminal");
+            let mut rendered = None;
+            terminal
+                .draw(|frame| {
+                    rendered = render(
+                        frame,
+                        frame.area(),
+                        &crate::ui::View::test_default(
+                            &app.state,
+                            app.facts(),
+                            &layout,
+                            &theme,
+                            app.mode(),
+                        ),
+                    );
+                })
+                .expect("draw");
+            (rendered.expect("rendered"), terminal.backend().buffer().clone())
+        };
+
+        // Grouped lossy + lossless stamps `┤` on the right divider and leaves the left border plain.
+        let (rendered, buf) = draw(vec![
+            crate::app::Encoder::codec("libopus", "Opus", true, false, None),
+            crate::app::Encoder::codec("aac", "AAC", true, false, None),
+            crate::app::Encoder::codec("flac", "FLAC", true, true, None),
+            crate::app::Encoder::codec("alac", "ALAC", true, true, None),
+        ]);
+        let codec = rendered.codec.expect("codec column");
+        let div1_x = codec.area.x + codec.area.width + 1;
+        let tee_y = codec.body.y + 2;
+        for row in 0..codec.count as u16 {
+            let y = codec.body.y + row;
+            assert_eq!(buf[(rendered.area.x, y)].symbol(), "\u{2502}");
+            let right = &buf[(div1_x, y)];
+            if y == tee_y {
+                assert_eq!(right.symbol(), "\u{2524}");
+                assert_eq!(right.style().fg, theme.border(false).fg);
+                assert_eq!(right.style().add_modifier, theme.border(false).add_modifier);
+            } else {
+                assert_eq!(right.symbol(), "\u{2502}");
+            }
+        }
+
+        // Lossy-only and lossless-only lists stamp neither tee.
+        for list in [
+            vec![
+                crate::app::Encoder::codec("libopus", "Opus", true, false, None),
+                crate::app::Encoder::codec("aac", "AAC", true, false, None),
+            ],
+            vec![
+                crate::app::Encoder::codec("flac", "FLAC", true, true, None),
+                crate::app::Encoder::codec("alac", "ALAC", true, true, None),
+            ],
+        ] {
+            let (rendered, buf) = draw(list);
+            let codec = rendered.codec.expect("codec column");
+            let div1_x = codec.area.x + codec.area.width + 1;
+            for row in 0..codec.count as u16 {
+                let y = codec.body.y + row;
+                assert_eq!(buf[(rendered.area.x, y)].symbol(), "\u{2502}");
+                assert_eq!(buf[(div1_x, y)].symbol(), "\u{2502}");
+            }
+        }
     }
 }

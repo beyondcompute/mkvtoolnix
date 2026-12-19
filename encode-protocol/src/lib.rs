@@ -37,9 +37,6 @@ pub const AAC_AT_SAMPLE_RATES: &[u32] = &[
     48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000,
 ];
 
-/// Layouts accepted losslessly by Apple's `alac_at` encoder without silent truncation/zeroing.
-pub const ALAC_AT_LOSSLESS_LAYOUTS: &[&str] = &["mono", "stereo", "3.0", "5.0", "5.1"];
-
 /// Layouts accepted losslessly by FFmpeg's native `alac` encoder.
 pub const ALAC_SUPPORTED_LAYOUTS: &[&str] = &[
     "mono",
@@ -59,16 +56,6 @@ pub const LIBOPUS_NATIVE_LAYOUTS: &[&str] =
 /// Legal AC-3 frame bitrates in kb/s (ATSC A/52 table).
 pub const AC3_VALID_BITRATES_KBPS: &[u32] = &[
     32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640,
-];
-
-/// Legal MPEG-1 Layer II (MP2) bitrates in kb/s (`>= 32 kHz`).
-pub const MP2_MPEG1_BITRATES_KBPS: &[u32] = &[
-    32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384,
-];
-
-/// Legal MPEG-2 Layer II (MP2) bitrates in kb/s (`< 32 kHz`).
-pub const MP2_MPEG2_BITRATES_KBPS: &[u32] = &[
-    8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160,
 ];
 
 // ---------------------------------------------------------------------------
@@ -285,7 +272,6 @@ pub fn is_lossless_stream_codec(codec: &str, stream_detail: &str) -> bool {
 pub fn implicit_encoder_layouts(codec: &str) -> &'static [&'static str] {
     match codec {
         "alac" => ALAC_SUPPORTED_LAYOUTS,
-        "alac_at" => ALAC_AT_LOSSLESS_LAYOUTS,
         _ => &[],
     }
 }
@@ -320,13 +306,10 @@ pub fn classify_rate_mode(codec: &str, listed_lossless: bool) -> RateMode {
             | "libfdk_aac"
             | "libmp3lame"
             | "ac3"
-            | "ac3_fixed"
             | "eac3"
             | "libvorbis"
             | "vorbis"
             | "dca"
-            | "mp2"
-            | "mp2fixed"
     ) {
         RateMode::VariableBitrate
     } else if listed_lossless {
@@ -345,16 +328,6 @@ pub fn snap_ac3_bitrate(kbps: u32) -> u32 {
         .unwrap_or(AC3_VALID_BITRATES_KBPS[0])
 }
 
-/// Largest valid MP2 bitrate `<= kbps` for `sample_rate_hz` (MPEG-1 for `>= 32 kHz`, MPEG-2 below).
-pub fn snap_mp2_bitrate(kbps: u32, sample_rate_hz: Option<u32>) -> u32 {
-    let table = if sample_rate_hz.is_some_and(|sr| sr < 32_000) {
-        MP2_MPEG2_BITRATES_KBPS
-    } else {
-        MP2_MPEG1_BITRATES_KBPS
-    };
-    table.iter().copied().rfind(|&v| v <= kbps).unwrap_or(table[0])
-}
-
 /// Single source of truth for per-encoder maximum bitrate in kb/s (shared by UI ladders and sidecar validation).
 pub fn max_bitrate_kbps(
     codec: &str,
@@ -362,12 +335,7 @@ pub fn max_bitrate_kbps(
     effective_sample_rate_hz: Option<u32>,
 ) -> Option<u32> {
     match codec {
-        "ac3" | "ac3_fixed" => Some(640),
-        "mp2" | "mp2fixed" => Some(if effective_sample_rate_hz.is_some_and(|sr| sr < 32_000) {
-            160
-        } else {
-            384
-        }),
+        "ac3" => Some(640),
         "libopus" => channels.map(|ch| 256u32.saturating_mul(u32::from(ch.max(1)))),
         "libvorbis" | "vorbis" => Some(channels.map_or(500, |ch| {
             500u32.min(250u32.saturating_mul(u32::from(ch.max(1))))
@@ -390,7 +358,7 @@ pub fn validate_bitrate(
 ) -> Result<(), String> {
     let bps = bitrate.bps();
     match codec {
-        "ac3" | "ac3_fixed" => {
+        "ac3" => {
             if !bitrate
                 .kbps_exact()
                 .is_some_and(|kbps| AC3_VALID_BITRATES_KBPS.contains(&kbps))
@@ -409,23 +377,6 @@ pub fn validate_bitrate(
             {
                 return Err(format!(
                     "{codec} bitrate {bitrate} is too low for surround audio; choose at least 64k"
-                ));
-            }
-        }
-        "mp2" | "mp2fixed" => {
-            let table = if effective_sample_rate_hz.is_some_and(|sr| sr < 32_000) {
-                MP2_MPEG2_BITRATES_KBPS
-            } else {
-                MP2_MPEG1_BITRATES_KBPS
-            };
-            if !bitrate.kbps_exact().is_some_and(|kbps| table.contains(&kbps)) {
-                return Err(format!(
-                    "{codec} bitrate {bitrate} is not a valid MP2 bitrate; choose one of {}",
-                    table
-                        .iter()
-                        .map(|k| format!("{k}k"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
                 ));
             }
         }
@@ -548,11 +499,9 @@ pub fn lossless_truncation_reason(
     source_bits: Option<u8>,
 ) -> Option<String> {
     let (max_int_bits, max_float_bits): (u8, u8) = match codec {
-        "alac_at" => (16, 0),
-        "flac" | "alac" | "pcm_s24le" | "pcm_s24be" | "tta" => (24, 0),
+        "pcm_s16le" => (16, 0),
+        "flac" | "alac" | "pcm_s24le" => (24, 0),
         "wavpack" => (32, 32),
-        "pcm_f32le" => (24, 32),
-        "pcm_f64le" => (53, 64),
         _ => {
             if declared_formats.is_empty() {
                 return None;
@@ -583,9 +532,9 @@ pub fn lossless_truncation_reason(
         let src_bits = source_fmt.container_bits();
         if max_float_bits < src_bits {
             let suggestion = if src_bits <= 32 {
-                "choose wavpack or pcm_f32le"
+                "choose wavpack"
             } else {
-                "choose pcm_f64le"
+                "use stream copy or a lossy encoder"
             };
             return Some(format!(
                 "{codec} cannot losslessly preserve {source_fmt} floating-point audio (max float: {max_float_bits}-bit); {suggestion}"
@@ -597,11 +546,11 @@ pub fn lossless_truncation_reason(
     let src_bits = source_fmt.effective_bits(source_bits);
     if src_bits > max_int_bits {
         let suggestion = if max_int_bits < 24 {
-            "choose flac or alac"
+            "choose flac, alac, or pcm_s24le"
         } else if src_bits <= 32 {
-            "choose wavpack or pcm_s32le"
+            "choose wavpack"
         } else {
-            "choose pcm_s64le"
+            "use stream copy or a lossy encoder"
         };
         return Some(format!(
             "{codec} only supports up to {max_int_bits}-bit integer output and would truncate {src_bits}-bit ({source_fmt}) lossless audio; {suggestion}"
@@ -611,197 +560,83 @@ pub fn lossless_truncation_reason(
     None
 }
 
-// FFmpeg `AV_CH_*` speaker bit positions (matching `libavutil/channel_layout.h`).
-pub mod speaker {
-    pub const FL: u64 = 1 << 0;
-    pub const FR: u64 = 1 << 1;
-    pub const FC: u64 = 1 << 2;
-    pub const LFE: u64 = 1 << 3;
-    pub const BL: u64 = 1 << 4;
-    pub const BR: u64 = 1 << 5;
-    pub const FLC: u64 = 1 << 6;
-    pub const FRC: u64 = 1 << 7;
-    pub const BC: u64 = 1 << 8;
-    pub const SL: u64 = 1 << 9;
-    pub const SR: u64 = 1 << 10;
-    pub const TC: u64 = 1 << 11;
-    pub const TFL: u64 = 1 << 12;
-    pub const TFC: u64 = 1 << 13;
-    pub const TFR: u64 = 1 << 14;
-    pub const TBL: u64 = 1 << 15;
-    pub const TBC: u64 = 1 << 16;
-    pub const TBR: u64 = 1 << 17;
-    pub const DL: u64 = 1 << 29;
-    pub const DR: u64 = 1 << 30;
-    pub const WL: u64 = 1 << 31;
-    pub const WR: u64 = 1 << 32;
-    pub const SDL: u64 = 1 << 33;
-    pub const SDR: u64 = 1 << 34;
-    pub const LFE2: u64 = 1 << 35;
-    pub const TSL: u64 = 1 << 36;
-    pub const TSR: u64 = 1 << 37;
-    pub const BFC: u64 = 1 << 38;
-    pub const BFL: u64 = 1 << 39;
-    pub const BFR: u64 = 1 << 40;
-    pub const SSL: u64 = 1 << 41;
-    pub const SSR: u64 = 1 << 42;
-    pub const TTL: u64 = 1 << 43;
-    pub const TTR: u64 = 1 << 44;
-    pub const BIL: u64 = 1 << 45;
-    pub const BIR: u64 = 1 << 46;
+/// Known named FFmpeg channel layouts paired with their channel count.
+const KNOWN_LAYOUTS: &[(&str, u16)] = &[
+    ("mono", 1),
+    ("stereo", 2),
+    ("downmix", 2),
+    ("binaural", 2),
+    ("2.1", 3),
+    ("3.0", 3),
+    ("3.0(back)", 3),
+    ("4.0", 4),
+    ("quad", 4),
+    ("quad(side)", 4),
+    ("3.1", 4),
+    ("5.0", 5),
+    ("5.0(side)", 5),
+    ("4.1", 5),
+    ("5.1", 6),
+    ("5.1(side)", 6),
+    ("6.0", 6),
+    ("6.0(front)", 6),
+    ("3.1.2", 6),
+    ("hexagonal", 6),
+    ("6.1", 7),
+    ("6.1(back)", 7),
+    ("6.1(front)", 7),
+    ("7.0", 7),
+    ("7.0(front)", 7),
+    ("7.1", 8),
+    ("7.1(wide)", 8),
+    ("7.1(wide-side)", 8),
+    ("octagonal", 8),
+    ("cube", 8),
+    ("cube (side)", 8),
+    ("5.1.2", 8),
+    ("5.1.2(back)", 8),
+    ("5.1.4", 10),
+    ("5.1.6", 12),
+    ("7.1.2", 10),
+    ("7.1.4", 12),
+    ("7.1.6", 14),
+    ("7.2.3", 12),
+    ("9.1.4", 14),
+    ("9.1.6", 16),
+    ("hexadecagonal", 16),
+    ("22.2", 24),
+];
+
+fn custom_layout_has_token(raw: &str, wanted: &[&str]) -> bool {
+    raw.trim()
+        .split_once(" channels (")
+        .and_then(|(_, rest)| rest.strip_suffix(')'))
+        .is_some_and(|list| list.split('+').map(str::trim).any(|tok| wanted.contains(&tok)))
 }
 
-fn speaker_bit(token: &str) -> Option<u64> {
-    use speaker::*;
-    match token {
-        "FL" => Some(FL),
-        "FR" => Some(FR),
-        "FC" => Some(FC),
-        "LFE" => Some(LFE),
-        "BL" => Some(BL),
-        "BR" => Some(BR),
-        "FLC" => Some(FLC),
-        "FRC" => Some(FRC),
-        "BC" => Some(BC),
-        "SL" => Some(SL),
-        "SR" => Some(SR),
-        "TC" => Some(TC),
-        "TFL" => Some(TFL),
-        "TFC" => Some(TFC),
-        "TFR" => Some(TFR),
-        "TBL" => Some(TBL),
-        "TBC" => Some(TBC),
-        "TBR" => Some(TBR),
-        "DL" => Some(DL),
-        "DR" => Some(DR),
-        "WL" => Some(WL),
-        "WR" => Some(WR),
-        "SDL" => Some(SDL),
-        "SDR" => Some(SDR),
-        "LFE2" => Some(LFE2),
-        "TSL" => Some(TSL),
-        "TSR" => Some(TSR),
-        "BFC" => Some(BFC),
-        "BFL" => Some(BFL),
-        "BFR" => Some(BFR),
-        "SSL" => Some(SSL),
-        "SSR" => Some(SSR),
-        "TTL" => Some(TTL),
-        "TTR" => Some(TTR),
-        "BIL" => Some(BIL),
-        "BIR" => Some(BIR),
-        _ => None,
-    }
+fn is_binaural_layout(raw: &str) -> bool {
+    raw.trim() == "binaural" || custom_layout_has_token(raw, &["BIL", "BIR"])
 }
 
-fn named_layout_mask(name: &str) -> Option<(u64, u16)> {
-    use speaker::*;
-    let (mask, ch) = match name {
-        "mono" => (FC, 1),
-        "stereo" => (FL | FR, 2),
-        "downmix" => (DL | DR, 2),
-        "binaural" => (BIL | BIR, 2),
-        "2.1" => (FL | FR | LFE, 3),
-        "3.0" => (FL | FR | FC, 3),
-        "3.0(back)" => (FL | FR | BC, 3),
-        "4.0" => (FL | FR | FC | BC, 4),
-        "quad" => (FL | FR | BL | BR, 4),
-        "quad(side)" => (FL | FR | SL | SR, 4),
-        "3.1" => (FL | FR | FC | LFE, 4),
-        "5.0" => (FL | FR | FC | BL | BR, 5),
-        "5.0(side)" => (FL | FR | FC | SL | SR, 5),
-        "4.1" => (FL | FR | FC | LFE | BC, 5),
-        "5.1" => (FL | FR | FC | LFE | BL | BR, 6),
-        "5.1(side)" => (FL | FR | FC | LFE | SL | SR, 6),
-        "6.0" => (FL | FR | FC | BC | SL | SR, 6),
-        "6.0(front)" => (FL | FR | FLC | FRC | SL | SR, 6),
-        "3.1.2" => (FL | FR | FC | LFE | TFL | TFR, 6),
-        "hexagonal" => (FL | FR | FC | BL | BR | BC, 6),
-        "6.1" => (FL | FR | FC | LFE | BC | SL | SR, 7),
-        "6.1(back)" => (FL | FR | FC | LFE | BL | BR | BC, 7),
-        "6.1(front)" => (FL | FR | LFE | FLC | FRC | SL | SR, 7),
-        "7.0" => (FL | FR | FC | BL | BR | SL | SR, 7),
-        "7.0(front)" => (FL | FR | FC | FLC | FRC | SL | SR, 7),
-        "7.1" => (FL | FR | FC | LFE | BL | BR | SL | SR, 8),
-        "7.1(wide)" => (FL | FR | FC | LFE | BL | BR | FLC | FRC, 8),
-        "7.1(wide-side)" => (FL | FR | FC | LFE | FLC | FRC | SL | SR, 8),
-        "octagonal" => (FL | FR | FC | BL | BR | BC | SL | SR, 8),
-        "cube" | "cube (side)" => (FL | FR | BL | BR | TFL | TFR | TBL | TBR, 8),
-        "5.1.2" => (FL | FR | FC | LFE | SL | SR | TFL | TFR, 8),
-        "5.1.2(back)" => (FL | FR | FC | LFE | BL | BR | TFL | TFR, 8),
-        "5.1.4" => (FL | FR | FC | LFE | SL | SR | TFL | TFR | TBL | TBR, 10),
-        "5.1.6" => (
-            FL | FR | FC | LFE | SL | SR | TC | TFL | TFC | TFR | TBL | TBR,
-            12,
-        ),
-        "7.1.2" => (FL | FR | FC | LFE | BL | BR | SL | SR | TFL | TFR, 10),
-        "7.1.4" => (FL | FR | FC | LFE | BL | BR | SL | SR | TFL | TFR | TBL | TBR, 12),
-        "7.1.6" => (
-            FL | FR | FC | LFE | BL | BR | SL | SR | TC | TFL | TFC | TFR | TBL | TBR,
-            14,
-        ),
-        "7.2.3" => (
-            FL | FR | FC | LFE | BL | BR | SL | SR | TFL | TFR | TBC | LFE2,
-            12,
-        ),
-        "9.1.4" => (
-            FL | FR | FC | LFE | BL | BR | FLC | FRC | SL | SR | TFL | TFR | TBL | TBR,
-            14,
-        ),
-        "9.1.6" => (
-            FL | FR | FC | LFE | BL | BR | FLC | FRC | SL | SR | TFL | TFR | TBL | TBR | TSL | TSR,
-            16,
-        ),
-        "hexadecagonal" => (
-            FL | FR | FC | BL | BR | BC | SL | SR | TFL | TFC | TFR | TBL | TBC | TBR | WL | WR,
-            16,
-        ),
-        "22.2" => (
-            FL | FR
-                | FC
-                | LFE
-                | BL
-                | BR
-                | FLC
-                | FRC
-                | BC
-                | SL
-                | SR
-                | TC
-                | TFL
-                | TFC
-                | TFR
-                | TBL
-                | TBC
-                | TBR
-                | LFE2
-                | TSL
-                | TSR
-                | BFC
-                | BFL
-                | BFR,
-            24,
-        ),
-        _ => return None,
-    };
-    Some((mask, ch))
+fn is_downmix_layout(raw: &str) -> bool {
+    raw.trim() == "downmix" || custom_layout_has_token(raw, &["DL", "DR"])
 }
 
-/// Parsed FFmpeg channel layout carrying its exact speaker bitmask when known.
+/// Parsed FFmpeg channel layout carrying its channel count and whether its speaker roles are known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelLayout {
     name: String,
-    mask: Option<u64>,
+    known_speakers: bool,
     channels: Option<u16>,
 }
 
 impl ChannelLayout {
     pub fn parse(raw: &str) -> Self {
         let trimmed = raw.trim();
-        if let Some((mask, ch)) = named_layout_mask(trimmed) {
+        if let Some(&(_, ch)) = KNOWN_LAYOUTS.iter().find(|&&(name, _)| name == trimmed) {
             return Self {
                 name: trimmed.to_owned(),
-                mask: Some(mask),
+                known_speakers: true,
                 channels: Some(ch),
             };
         }
@@ -811,43 +646,38 @@ impl ChannelLayout {
             && let Ok(ch) = count_part.trim().parse::<u16>()
             && ch > 0
         {
-            let mut mask = 0u64;
-            let mut all_known = true;
+            let mut seen = Vec::new();
+            let mut valid = true;
             for tok in speakers_str.split('+').map(str::trim) {
-                if let Some(bit) = speaker_bit(tok) {
-                    mask |= bit;
-                } else {
-                    all_known = false;
+                if tok.is_empty()
+                    || !tok.bytes().all(|b| b.is_ascii_alphanumeric())
+                    || seen.contains(&tok)
+                {
+                    valid = false;
                     break;
                 }
-            }
-            if all_known && mask != 0 && mask.count_ones() as u16 == ch {
-                return Self {
-                    name: trimmed.to_owned(),
-                    mask: Some(mask),
-                    channels: Some(ch),
-                };
+                seen.push(tok);
             }
             return Self {
                 name: trimmed.to_owned(),
-                mask: None,
+                known_speakers: valid && seen.len() == usize::from(ch),
                 channels: Some(ch),
             };
         }
-        // Bare "N channels" or numeric dotted fallback without speaker names.
+        // Bare "N channels" fallback without speaker names.
         if let Some(count_part) = trimmed.strip_suffix(" channels")
             && let Ok(ch) = count_part.trim().parse::<u16>()
             && ch > 0
         {
             return Self {
                 name: trimmed.to_owned(),
-                mask: None,
+                known_speakers: false,
                 channels: Some(ch),
             };
         }
         Self {
             name: trimmed.to_owned(),
-            mask: None,
+            known_speakers: false,
             channels: None,
         }
     }
@@ -856,45 +686,42 @@ impl ChannelLayout {
         &self.name
     }
 
-    pub const fn mask(&self) -> Option<u64> {
-        self.mask
+    pub const fn has_known_speakers(&self) -> bool {
+        self.known_speakers
     }
 
     pub const fn channels(&self) -> Option<u16> {
         self.channels
     }
 
-    /// True when both layouts have identical speaker sets, allowing ONLY clean
-    /// `BL+BR <-> SL+SR` surround-role equivalence for `quad` / `5.0` / `5.1`
-    /// (front L+R, optional FC/LFE, no BC/height/wide/extra speakers).
+    /// True when both layouts have identical names or match one of the three clean
+    /// `BL+BR <-> SL+SR` surround-role pairs (`quad`, `5.0`, `5.1`).
     ///
     /// Strictly refuses lossy or speaker-folding conversions such as
     /// `6.1(back) <-> 6.1`, `7.1(wide) <-> 7.1`, `7.1(wide-side) <-> 7.1`,
     /// `6.0 <-> hexagonal`, `2.1 <-> 3.0`, or `5.1.2 <-> 7.1`.
     pub fn is_speaker_equivalent(&self, other: &Self) -> bool {
-        use speaker::*;
-        let (Some(a), Some(b)) = (self.mask, other.mask) else {
-            return self.name == other.name && self.mask.is_none() && other.mask.is_none();
-        };
-        if a == b {
+        if self.name == other.name {
             return true;
         }
-        // Only allow pure surround-side <-> surround-back rename on quad / 5.0 / 5.1.
-        let surround_pair = BL | BR | SL | SR;
-        let allowed_base = FL | FR | FC | LFE | BL | BR | SL | SR;
-        a.count_ones() == b.count_ones()
-            && (a ^ b) == surround_pair
-            && (a & (FL | FR)) == (FL | FR)
-            && (a & !allowed_base) == 0
-            && (b & !allowed_base) == 0
-            && ((a & (BL | BR)) == (BL | BR) || (a & (SL | SR)) == (SL | SR))
+        matches!(
+            (self.name.as_str(), other.name.as_str()),
+            ("quad", "quad(side)")
+                | ("quad(side)", "quad")
+                | ("5.0", "5.0(side)")
+                | ("5.0(side)", "5.0")
+                | ("5.1", "5.1(side)")
+                | ("5.1(side)", "5.1")
+        )
     }
 }
 
-/// Speaker-preserving target layout name for `libopus`, computed strictly from speaker bitmasks.
+/// Speaker-preserving target layout name for `libopus`.
 pub fn libopus_target_layout(layout: &str) -> Option<&'static str> {
     let source = ChannelLayout::parse(layout);
-    source.mask()?;
+    if !source.has_known_speakers() {
+        return None;
+    }
     LIBOPUS_NATIVE_LAYOUTS
         .iter()
         .copied()
@@ -1042,14 +869,14 @@ pub fn plan_keep_layout(
         if supported.iter().any(|c| c == raw_layout) {
             return Ok(None);
         }
-        if src.mask().is_some()
+        if src.has_known_speakers()
             && let Some(equiv) = supported
                 .iter()
                 .find(|c| src.is_speaker_equivalent(&ChannelLayout::parse(c)))
         {
             return Ok(Some(equiv.clone()));
         }
-        if src.mask().is_none() {
+        if !src.has_known_speakers() {
             return Err(format!(
                 "{codec} cannot verify unnamed channel layout {raw_layout} (supported: {}); choose flac or another encoder",
                 supported.join(", ")
@@ -1077,7 +904,7 @@ pub fn plan_keep_layout(
         if AAC_AT_SAFE_LAYOUTS.contains(&raw_layout) && declared_allows(raw_layout) {
             return Ok(None);
         }
-        if src.mask().is_some()
+        if src.has_known_speakers()
             && let Some(equiv) = AAC_AT_SAFE_LAYOUTS
                 .iter()
                 .copied()
@@ -1114,7 +941,7 @@ pub fn plan_keep_layout(
         if effective_declared.iter().any(|c| c == raw_layout) {
             return Ok(None);
         }
-        if src.mask().is_some()
+        if src.has_known_speakers()
             && let Some(equiv) = effective_declared
                 .iter()
                 .find(|c| src.is_speaker_equivalent(&ChannelLayout::parse(c)))
@@ -1141,9 +968,8 @@ pub fn plan_keep_layout(
                 | "hexadecagonal"
                 | "22.2"
                 | "2 channels (FC+LFE)"
-        ) || parsed
-            .mask()
-            .is_some_and(|m| (m & (speaker::DL | speaker::DR | speaker::BIL | speaker::BIR)) != 0)
+        ) || is_downmix_layout(raw_layout)
+            || is_binaural_layout(raw_layout)
             || parsed.channels().is_some_and(|c| c > 16);
         if unsupported {
             return Err(format!(
@@ -1231,12 +1057,12 @@ pub fn check_channel_plan(
                 );
             };
             let parsed = ChannelLayout::parse(raw_layout);
-            let Some(mask) = parsed.mask() else {
+            if !parsed.has_known_speakers() {
                 return Err(format!(
                     "cannot downmix unnamed channel layout {raw_layout} without risking incorrect speaker mapping"
                 ));
-            };
-            if (mask & (speaker::BIL | speaker::BIR)) != 0 {
+            }
+            if is_binaural_layout(raw_layout) {
                 return Err(
                     "cannot downmix binaural channel layout without specialized binaural processing"
                         .to_owned(),
@@ -1648,7 +1474,7 @@ pub struct Probe {
     pub path: Option<String>,
 }
 
-/// `encode.encoders`: what this ffmpeg can encode to, shortlist first.
+/// `encode.encoders`: what this ffmpeg can encode to, grouped lossy then lossless.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Listing {
     pub encoders: Vec<Encoder>,
@@ -1873,26 +1699,20 @@ mod tests {
             );
         }
 
-        // Custom unnamed layout with explicit speaker mask parses cleanly.
+        // Custom unnamed layout with explicit speaker tokens parses cleanly.
         let fc_lfe = ChannelLayout::parse("2 channels (FC+LFE)");
         assert_eq!(fc_lfe.channels(), Some(2));
-        assert_eq!(fc_lfe.mask(), Some(speaker::FC | speaker::LFE));
+        assert!(fc_lfe.has_known_speakers());
         assert!(!fc_lfe.is_speaker_equivalent(&ChannelLayout::parse("stereo")));
 
         // `quad(side)` maps cleanly to `quad` for libopus; zero channels rejected.
         assert_eq!(libopus_target_layout("quad(side)"), Some("quad"));
         assert_eq!(ChannelLayout::parse("0 channels").channels(), None);
-        assert_eq!(ChannelLayout::parse("0 channels (FC)").mask(), None);
+        assert!(!ChannelLayout::parse("0 channels (FC)").has_known_speakers());
 
-        // `downmix` vs `binaural` masks and 7 high-speaker layouts.
-        assert_eq!(
-            ChannelLayout::parse("downmix").mask(),
-            Some(speaker::DL | speaker::DR)
-        );
-        assert_eq!(
-            ChannelLayout::parse("binaural").mask(),
-            Some(speaker::BIL | speaker::BIR)
-        );
+        // `downmix` vs `binaural` recognition and 7 high-speaker layouts.
+        assert!(is_downmix_layout("downmix"));
+        assert!(is_binaural_layout("binaural"));
         for (name, ch) in [
             ("3.1.2", 6),
             ("5.1.6", 12),
@@ -1904,8 +1724,7 @@ mod tests {
         ] {
             let parsed = ChannelLayout::parse(name);
             assert_eq!(parsed.channels(), Some(ch), "{name} channels");
-            let mask = parsed.mask().unwrap_or_else(|| panic!("{name} missing mask"));
-            assert_eq!(mask.count_ones() as u16, ch, "{name} popcount");
+            assert!(parsed.has_known_speakers(), "{name} should have known speakers");
             assert!(
                 check_channel_plan(
                     "libopus",
@@ -1996,14 +1815,10 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("24-bit"), "expected truncation error, got {err}");
 
-        // ALAC / ALAC_AT accept 5.1(side) and 5.0(side) via speaker equivalence.
+        // ALAC accepts 5.1(side) via speaker equivalence.
         assert_eq!(
             plan_keep_layout("alac", RateMode::Lossless, &[], Some(6), Some("5.1(side)")),
             Ok(Some("5.1".to_owned()))
-        );
-        assert_eq!(
-            plan_keep_layout("alac_at", RateMode::Lossless, &[], Some(5), Some("5.0(side)")),
-            Ok(Some("5.0".to_owned()))
         );
 
         // Implicit limits: flac <= 8ch, aac rejects unsupported layouts.
@@ -2025,13 +1840,10 @@ mod tests {
         assert_eq!(max_bitrate_kbps("libvorbis", Some(1), Some(48_000)), Some(250));
         assert_eq!(max_bitrate_kbps("libvorbis", Some(6), Some(48_000)), Some(500));
         assert_eq!(max_bitrate_kbps("libmp3lame", Some(2), Some(22_050)), Some(160));
-        assert_eq!(max_bitrate_kbps("mp2", Some(2), Some(24_000)), Some(160));
         assert_eq!(max_bitrate_kbps("ac3", Some(6), Some(48_000)), Some(640));
 
         assert!(validate_bitrate("ac3", Bitrate::parse("32k").unwrap(), Some(6), Some(48_000)).is_err());
         assert!(validate_bitrate("ac3", Bitrate::parse("64k").unwrap(), Some(6), Some(48_000)).is_ok());
-        assert!(validate_bitrate("mp2", Bitrate::parse("144k").unwrap(), Some(2), Some(48_000)).is_err());
-        assert!(validate_bitrate("mp2", Bitrate::parse("144k").unwrap(), Some(2), Some(24_000)).is_ok());
         assert!(validate_bitrate("libopus", Bitrate::parse("257k").unwrap(), Some(1), Some(48_000)).is_err());
         assert!(validate_bitrate("libopus", Bitrate::parse("768k").unwrap(), Some(6), Some(48_000)).is_ok());
         assert!(validate_bitrate("libvorbis", Bitrate::parse("251k").unwrap(), Some(1), Some(48_000)).is_err());
@@ -2054,8 +1866,8 @@ mod tests {
         assert!(lossless_truncation_reason("flac", &[], SampleFormat::S32, Some(24)).is_none());
         assert!(lossless_truncation_reason("alac", &[], SampleFormat::S32, None).is_some());
         assert!(lossless_truncation_reason("alac", &[], SampleFormat::Flt, None).is_some());
-        assert!(lossless_truncation_reason("alac_at", &[], SampleFormat::S32, Some(24)).is_some());
-        assert!(lossless_truncation_reason("alac_at", &[], SampleFormat::S16, None).is_none());
+        assert!(lossless_truncation_reason("pcm_s16le", &[], SampleFormat::S32, Some(24)).is_some());
+        assert!(lossless_truncation_reason("pcm_s16le", &[], SampleFormat::S16, None).is_none());
         assert!(lossless_truncation_reason("wavpack", &[], SampleFormat::S32, None).is_none());
         assert!(lossless_truncation_reason("wavpack", &[], SampleFormat::Fltp, None).is_none());
         assert!(lossless_truncation_reason("wavpack", &[], SampleFormat::Dbl, None).is_some());

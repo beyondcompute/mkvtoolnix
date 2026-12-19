@@ -30,7 +30,6 @@ pub(crate) fn pending_label(request: &Request) -> Option<&'static str> {
         Request::Extract { .. } => Some("starting extract\u{2026}"),
         Request::Encode { .. } => Some("starting encode\u{2026}"),
         Request::ProbeSource { .. } => Some("inspecting audio\u{2026}"),
-        Request::LoadAllEncoders => Some("inspecting codecs\u{2026}"),
         Request::AddFiles { .. }
         | Request::AppendFiles { .. }
         | Request::AddAttachments { .. } => Some("opening\u{2026}"),

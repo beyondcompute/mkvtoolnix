@@ -1544,8 +1544,8 @@ fn encoding_app_with(encoders: mkvtui::app::Encoders) -> mkvtui::app::App {
 fn default_encoders() -> mkvtui::app::Encoders {
     mkvtui::app::Encoders::Ready(vec![
         encoder("libopus", "libopus Opus (codec opus)", false, true),
-        encoder("flac", "FLAC (Free Lossless Audio Codec)", true, true),
         encoder("aac", "AAC (Advanced Audio Coding)", false, true),
+        encoder("flac", "FLAC (Free Lossless Audio Codec)", true, true),
     ])
 }
 
@@ -1612,21 +1612,21 @@ fn the_bitrate_ladder_holds_its_columns() {
 fn the_re_encode_box_never_changes_size_under_the_cursor() {
     let long = mkvtui::app::Encoders::Ready(vec![
         encoder("libopus", "libopus Opus (codec opus)", false, true),
-        encoder("flac", "FLAC (Free Lossless Audio Codec)", true, true),
         encoder("aac_at", "aac (AudioToolbox) (codec aac)", false, true),
         encoder("libmp3lame", "libmp3lame MP3 (MPEG audio layer 3)", false, true),
         encoder(
             "libtwolame",
             "libtwolame MP2 (MPEG audio layer 2, as the TwoLAME encoder writes it)",
             false,
-            false,
+            true,
         ),
+        encoder("flac", "FLAC (Free Lossless Audio Codec)", true, true),
     ]);
     let short = mkvtui::app::Encoders::Ready(vec![
         encoder("opus", "Opus", false, true),
-        encoder("flac", "FLAC", true, true),
         encoder("aac", "AAC", false, true),
-        encoder("mp3", "MP3", false, false),
+        encoder("mp3", "MP3", false, true),
+        encoder("flac", "FLAC", true, true),
     ]);
 
     for encoders in [long, short] {
@@ -1668,51 +1668,35 @@ fn check_the_box_holds_still(encoders: mkvtui::app::Encoders) {
     let layout = Layout::default();
 
     for width in [100u16, 80u16] {
-        let mut horizontal: std::collections::BTreeSet<(usize, usize)> = Default::default();
+        let mut seen: std::collections::BTreeSet<(usize, usize, usize, usize)> = Default::default();
+        for step in 0..5 {
+            let mut app = encoding_app_with(encoders.clone());
+            for _ in 0..step {
+                app.step_encode(true);
+            }
 
-        for all in [false, true] {
-            let mut per_all: std::collections::BTreeSet<(usize, usize, usize, usize)> =
-                Default::default();
-            for step in 0..5 {
-                let mut app = encoding_app_with(encoders.clone());
-                if all {
-                    app.widen_encode();
+            let mut preview = Preview::from_app(app).layout(layout.clone());
+            for panel_step in 0..3 {
+                if panel_step > 0 {
+                    preview
+                        .app_mut()
+                        .key_in_encode(KeyCode::Tab, KeyModifiers::NONE);
                 }
-                for _ in 0..step {
-                    app.step_encode(true);
-                }
-
-                let mut preview = Preview::from_app(app).layout(layout.clone());
-                for panel_step in 0..3 {
-                    if panel_step > 0 {
+                for vert in 0..2 {
+                    if vert > 0 {
                         preview
                             .app_mut()
-                            .key_in_encode(KeyCode::Tab, KeyModifiers::NONE);
+                            .key_in_encode(KeyCode::Down, KeyModifiers::NONE);
                     }
-                    for vert in 0..2 {
-                        if vert > 0 {
-                            preview
-                                .app_mut()
-                                .key_in_encode(KeyCode::Down, KeyModifiers::NONE);
-                        }
-                        let text = preview.render(width, 24).text();
-                        let frame = box_frame(&text);
-                        horizontal.insert((frame.0, frame.1));
-                        per_all.insert(frame);
-                    }
+                    let text = preview.render(width, 24).text();
+                    seen.insert(box_frame(&text));
                 }
             }
-            assert_eq!(
-                per_all.len(),
-                1,
-                "the box moved or resized at width={width} all={all}: {per_all:?}"
-            );
         }
-
         assert_eq!(
-            horizontal.len(),
+            seen.len(),
             1,
-            "the box width or left edge changed at width={width} across all/shortlist: {horizontal:?}"
+            "the box moved or resized at width={width}: {seen:?}"
         );
     }
 }
@@ -1782,9 +1766,9 @@ fn re_encode_dialog_renders_downmix_and_lossy_warning_cleanly() {
     );
     assert!(!aac_text.contains('\u{25b2}'), "{aac_text}");
 
-    // Stepping Up to lossless (flac) shows padded size-inflation warning on its own dedicated row
+    // Stepping Down to lossless (flac) shows padded size-inflation warning on its own dedicated row
     // below the `from → to` summary line without moving/resizing the box.
-    lossy.app_mut().step_encode(false);
+    lossy.app_mut().step_encode(true);
     let flac_text = lossy.render(100, 24).text();
     assert_eq!(box_frame(&flac_text), keep_frame);
     assert!(flac_text.contains("lossless"), "{flac_text}");
@@ -1806,7 +1790,8 @@ fn re_encode_dialog_renders_downmix_and_lossy_warning_cleanly() {
         "{flac_text}"
     );
 
-    // Stepping Up to `libopus` shows `384k (64k/ch)` without `\u{25b2}` warning.
+    // Stepping Up twice to `libopus` shows `384k (64k/ch)` without `\u{25b2}` warning.
+    lossy.app_mut().step_encode(false);
     lossy.app_mut().step_encode(false);
     let opus_text = lossy.render(100, 24).text();
     assert_eq!(box_frame(&opus_text), keep_frame);
@@ -1844,6 +1829,7 @@ fn re_encode_dialog_renders_downmix_and_lossy_warning_cleanly() {
 
     // DTS-HD Master Audio (A_DTS) is lossless and shows NO warning even on flac (and omits per-ch on lossless source).
     let mut ma = track_dialog("DTS-HD Master Audio", "A_DTS");
+    ma.app_mut().step_encode(true);
     ma.app_mut().step_encode(true);
     let ma_text = ma.render(100, 24).text();
     assert!(

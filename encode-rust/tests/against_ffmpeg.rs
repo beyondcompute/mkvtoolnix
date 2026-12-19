@@ -766,8 +766,8 @@ fn quad_and_high_rate_audio_encode_cleanly() {
         );
     }
 
-    if has_encoder("alac_at") {
-        // 24-bit FLAC must be refused by 16-bit-only alac_at.
+    if has_encoder("pcm_s16le") {
+        // 24-bit FLAC must be refused by 16-bit-only pcm_s16le.
         let flac24 = directory.path().join("src24.mka");
         assert!(run_ffmpeg(
             &[
@@ -784,21 +784,21 @@ fn quad_and_high_rate_audio_encode_cleanly() {
             ],
             &flac24,
         ));
-        let refused_24 = directory.path().join("out24.alac_at.mka");
+        let refused_24 = directory.path().join("out24.pcm16.mka");
         let err = sidecar.call(
             "encode.run",
             json!({
                 "source": flac24,
                 "selector": { "kind": "audio-ordinal", "index": 0 },
                 "output": refused_24.to_string_lossy(),
-                "codec": "alac_at"
+                "codec": "pcm_s16le"
             }),
         );
-        assert_eq!(err["error"]["code"], -32602, "expected alac_at 24-bit refusal: {err}");
+        assert_eq!(err["error"]["code"], -32602, "expected pcm_s16le 24-bit refusal: {err}");
         let msg = err["error"]["message"].as_str().unwrap_or_default();
         assert!(
             msg.contains("16-bit") && msg.contains("24-bit") && msg.contains("truncate"),
-            "unexpected alac_at 24-bit refusal message: {msg}"
+            "unexpected pcm_s16le 24-bit refusal message: {msg}"
         );
         assert!(!refused_24.exists());
     }
@@ -1024,33 +1024,25 @@ fn lossless_preserves_speaker_pulses_and_refuses_incompatible_remixes() {
         assert_pulse_preservation(&out, 8);
     }
 
-    // 2. Incompatible lossless pairings (7.1 -> alac / alac_at) refuse cleanly with no output published.
-    for lossless in ["alac", "alac_at"] {
-        if has(lossless) {
-            let out = dir.path().join(format!("out71.{lossless}.mka"));
-            let refused = sidecar.call(
-                "encode.run",
-                json!({
-                    "source": src71,
-                    "selector": { "kind": "audio-ordinal", "index": 0 },
-                    "output": out.to_string_lossy(),
-                    "codec": lossless
-                }),
-            );
-            assert_eq!(refused["error"]["code"], -32602, "{lossless} on 7.1 must be refused: {refused}");
-            assert!(
-                refused["error"]["message"].as_str().is_some_and(|m| {
-                    if lossless == "alac_at" {
-                        m.contains("16-bit") && m.contains("truncate")
-                    } else {
-                        m.contains("7.1")
-                    }
-                }),
-                "{lossless} refusal should explain layout/truncation mismatch: {refused}"
-            );
-            assert!(!out.exists(), "{lossless} created output on refusal");
-            assert_eq!(sidecar.call("encode.state", json!({}))["result"]["encoding"], false);
-        }
+    // 2. Incompatible lossless pairing (7.1 -> alac) refuses cleanly with no output published.
+    if has("alac") {
+        let out = dir.path().join("out71.alac.mka");
+        let refused = sidecar.call(
+            "encode.run",
+            json!({
+                "source": src71,
+                "selector": { "kind": "audio-ordinal", "index": 0 },
+                "output": out.to_string_lossy(),
+                "codec": "alac"
+            }),
+        );
+        assert_eq!(refused["error"]["code"], -32602, "alac on 7.1 must be refused: {refused}");
+        assert!(
+            refused["error"]["message"].as_str().is_some_and(|m| m.contains("7.1")),
+            "alac refusal should explain layout mismatch: {refused}"
+        );
+        assert!(!out.exists(), "alac created output on refusal");
+        assert_eq!(sidecar.call("encode.state", json!({}))["result"]["encoding"], false);
     }
 
     // 3. Incompatible lossy 7.1 on aac_at refuses cleanly rather than remixing/dropping surrounds.
@@ -1938,7 +1930,7 @@ fn sidecar_enforces_encoder_validation_and_capabilities() {
         assert!(layouts.iter().any(|v| v == "5.1"), "{ac3}");
     }
 
-    // `detailed: true` probes capabilities for uncommon encoders too and uses the Matroska allowlist.
+    // Default listing attaches capabilities on all curated encoders and excludes trimmed/non-Matroska ones.
     let detailed = sidecar.call("encode.encoders", json!({ "detailed": true }));
     let detailed_encoders = detailed["result"]["encoders"]
         .as_array()
@@ -1954,19 +1946,30 @@ fn sidecar_enforces_encoder_validation_and_capabilities() {
         "pcm_u24le",
         "sbc",
         "nellymoser",
+        "mp2",
+        "mp2fixed",
+        "ac3_fixed",
+        "alac_at",
+        "tta",
+        "pcm_s16be",
+        "pcm_s24be",
+        "pcm_s32le",
+        "pcm_s32be",
+        "pcm_f32le",
+        "pcm_f64le",
     ] {
         assert!(
             detailed_encoders.iter().all(|e| e["name"] != excluded),
             "non-allowlisted encoder {excluded} must be excluded"
         );
     }
-    if let Some(mp2) = detailed_encoders.iter().find(|e| e["name"] == "mp2") {
-        assert!(
-            mp2["capabilities"]["layouts"]
-                .as_array()
-                .is_some_and(|l| l.iter().any(|v| v == "stereo")),
-            "{mp2}"
-        );
+    for secondary in ["wavpack", "pcm_s16le", "pcm_s24le"] {
+        if let Some(enc) = find_encoder(secondary) {
+            assert!(
+                enc["capabilities"].is_object(),
+                "expected capabilities on default encode.encoders for {secondary}: {enc}"
+            );
+        }
     }
 
     let dir = ScratchDir::new("validation-hardening");
@@ -2070,8 +2073,8 @@ fn sidecar_enforces_encoder_validation_and_capabilities() {
         }
     }
 
-    // Unlisted telephony/ACM codecs are rejected with -32602.
-    for unlisted in ["dfpwm", "adpcm_ms", "g722"] {
+    // Unlisted telephony/ACM/trimmed codecs are rejected with -32602.
+    for unlisted in ["dfpwm", "adpcm_ms", "g722", "mp2", "alac_at", "ac3_fixed", "tta", "pcm_s16be", "pcm_f32le", "pcm_f64le"] {
         let err = sidecar.call(
             "encode.run",
             json!({
@@ -2304,7 +2307,7 @@ fn lossy_fltp_to_lossless_alac_side_layouts_and_all_listed_encoders_mux_to_matro
         assert_eq!(fin["params"]["status"], "ok", "{fin}");
     }
 
-    // 2. Real `5.1(side)` 16-bit and 24-bit FLAC transcode cleanly to ALAC (and 16-bit to alac_at).
+    // 2. Real `5.1(side)` 16-bit and 24-bit FLAC transcode cleanly to ALAC.
     if find_enc("alac").is_some() {
         for (bits, sample_fmt) in [(16, "s16"), (24, "s32")] {
             let src = dir.path().join(format!("src_51side_{bits}.mka"));
@@ -2329,21 +2332,6 @@ fn lossy_fltp_to_lossless_alac_side_layouts_and_all_listed_encoders_mux_to_matro
             assert!(started["result"]["started"].as_bool().unwrap_or(false), "{started}");
             let fin = sidecar.wait_for("encode.finished");
             assert_eq!(fin["params"]["status"], "ok", "alac {bits}b: {fin}");
-            if bits == 16 && find_enc("alac_at").is_some() {
-                let out_at = dir.path().join("src_51side_16_alac_at.mka");
-                let started = sidecar.call(
-                    "encode.run",
-                    json!({
-                        "source": src,
-                        "selector": { "kind": "audio-ordinal", "index": 0 },
-                        "output": out_at,
-                        "codec": "alac_at"
-                    }),
-                );
-                assert!(started["result"]["started"].as_bool().unwrap_or(false), "{started}");
-                let fin = sidecar.wait_for("encode.finished");
-                assert_eq!(fin["params"]["status"], "ok", "alac_at 16b: {fin}");
-            }
         }
     }
 

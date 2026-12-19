@@ -221,8 +221,8 @@ fn encoder_audio_codec(name: &str) -> Option<crate::model::AudioCodec> {
         "flac" => Some(AudioCodec::Flac),
         "aac" | "aac_at" | "libfdk_aac" => Some(AudioCodec::Aac),
         "libmp3lame" | "mp3" => Some(AudioCodec::Mp3),
-        "alac" | "alac_at" => Some(AudioCodec::Alac),
-        "ac3" | "ac3_fixed" => Some(AudioCodec::Ac3),
+        "alac" => Some(AudioCodec::Alac),
+        "ac3" => Some(AudioCodec::Ac3),
         "eac3" => Some(AudioCodec::Eac3),
         "libvorbis" | "vorbis" => Some(AudioCodec::Vorbis),
         "dca" => Some(AudioCodec::Dts),
@@ -366,7 +366,6 @@ pub struct Encode {
     pub(super) track: String,
     pub(super) subject: String,
     pub(super) every: Vec<Encoder>,
-    pub(super) all: bool,
     pub(super) at: usize,
     pub(super) panel: EncodePanel,
     pub(super) source: Source,
@@ -417,25 +416,8 @@ impl Encode {
         &self.subject
     }
 
-    pub fn choices(&self) -> Vec<&Encoder> {
-        self.every
-            .iter()
-            .filter(|choice| self.all || choice.is_common())
-            .collect()
-    }
-
-    pub fn has_more(&self) -> bool {
-        self.every.iter().any(|choice| !choice.is_common())
-    }
-
-    pub fn showing_all(&self) -> bool {
-        self.all
-    }
-
-    pub fn needs_detailed_capabilities(&self) -> bool {
-        self.every
-            .iter()
-            .any(|choice| matches!(choice, Encoder::Codec { capabilities: None, .. }))
+    pub fn choices(&self) -> &[Encoder] {
+        &self.every
     }
 
     fn effective_sample_rate_for(&self, name: &str) -> Option<u32> {
@@ -523,7 +505,7 @@ impl Encode {
 
     /// Channel options valid for the currently selected encoder, or empty for stream copy / unavailable.
     pub fn active_channel_options(&self) -> Vec<encode_protocol::ChannelPlan> {
-        let Some(choice) = self.choices().get(self.at).copied() else {
+        let Some(choice) = self.choices().get(self.at) else {
             return Vec::new();
         };
         self.feasible_plans_for(choice)
@@ -597,7 +579,7 @@ impl Encode {
 
     /// Channel plan resolution for the currently selected encoder.
     pub fn selected_plan(&self) -> SelectedPlan {
-        let Some(choice) = self.choices().get(self.at).copied() else {
+        let Some(choice) = self.choices().get(self.at) else {
             return SelectedPlan::Unavailable;
         };
         if choice.is_copy() {
@@ -669,8 +651,7 @@ impl Encode {
     }
 
     fn ladder_for_codec(&self, codec: &str, channels: Option<u16>) -> Vec<u32> {
-        let is_ac3 = matches!(codec, "ac3" | "ac3_fixed");
-        let is_mp2 = matches!(codec, "mp2" | "mp2fixed");
+        let is_ac3 = codec == "ac3";
         let eff_sr = self.effective_sample_rate_for(codec);
         let cap_to_source = self.caps_to_source(codec);
         let codec_cap = encode_protocol::max_bitrate_kbps(codec, channels, eff_sr);
@@ -685,10 +666,6 @@ impl Encode {
                 && self.source.ladder_for(None, channels, false).last().is_some_and(|&raw_top| raw_top > cap)
             {
                 values.push(encode_protocol::snap_ac3_bitrate(cap));
-            }
-        } else if is_mp2 {
-            for value in &mut values {
-                *value = encode_protocol::snap_mp2_bitrate(*value, eff_sr);
             }
         }
         if let Some(cap) = codec_cap {
@@ -806,33 +783,6 @@ impl Encode {
         self.bitrates = next;
     }
 
-    /// Toggles between the common shortlist and all encoders, preserving the selected codec by name.
-    fn widen(&mut self) -> bool {
-        if !self.all && !self.has_more() {
-            return false;
-        }
-        if self.all && !self.every.iter().any(Encoder::is_common) {
-            return false;
-        }
-
-        let was = self
-            .choices()
-            .get(self.at)
-            .and_then(|choice| choice.name().map(str::to_owned));
-        self.all = !self.all;
-
-        self.at = was
-            .and_then(|name| {
-                self.choices()
-                    .iter()
-                    .position(|choice| choice.name() == Some(name.as_str()))
-            })
-            .unwrap_or(0);
-        self.refresh_ladder();
-        self.clamp_panel();
-        self.all && self.needs_detailed_capabilities()
-    }
-
     pub fn at(&self) -> usize {
         self.at
     }
@@ -900,7 +850,7 @@ impl Encode {
     }
 
     pub fn alert(&self) -> Option<EncodeAlert> {
-        let choice = *self.choices().get(self.at)?;
+        let choice = self.choices().get(self.at)?;
         self.alert_for(choice)
     }
 
@@ -927,7 +877,7 @@ impl Encode {
     }
 
     pub fn target_summary(&self) -> String {
-        let Some(choice) = self.choices().get(self.at).copied() else {
+        let Some(choice) = self.choices().get(self.at) else {
             return "copy".to_owned();
         };
         let Some(name) = choice.name() else {
@@ -1028,10 +978,6 @@ impl Encode {
 
     pub fn rung_at(&self) -> usize {
         self.bitrate_at
-    }
-
-    pub fn every(&self) -> &[Encoder] {
-        &self.every
     }
 
     pub fn takes_bitrate(&self) -> bool {
@@ -1184,7 +1130,6 @@ pub enum EncodeAction {
     Page(bool),
     Cross(bool),
     CyclePanel(bool),
-    Widen,
     Start,
     Cancel,
 }
@@ -1193,9 +1138,6 @@ impl EncodeAction {
     fn available(self, setup: &Encode) -> bool {
         match self {
             Self::Cross(_) | Self::CyclePanel(_) => setup.enabled_panels().len() > 1,
-            Self::Widen => {
-                setup.has_more() && setup.every.iter().any(Encoder::is_common)
-            }
             Self::Start => setup.selected_plan() != SelectedPlan::Unavailable,
             _ => true,
         }
@@ -1228,11 +1170,6 @@ pub const ENCODE_KEYS: &[EncodeBinding] = &[
     surface_plain(crossterm::event::KeyCode::PageUp, EncodeAction::Page(false), None),
     surface_plain(crossterm::event::KeyCode::PageDown, EncodeAction::Page(true), None),
     surface_plain(
-        crossterm::event::KeyCode::Char('a'),
-        EncodeAction::Widen,
-        Some("a"),
-    ),
-    surface_plain(
         crossterm::event::KeyCode::Enter,
         EncodeAction::Start,
         Some("enter"),
@@ -1244,14 +1181,10 @@ pub const ENCODE_KEYS: &[EncodeBinding] = &[
     ),
 ];
 
-const WIDEN_BACK: &str = "shortlist";
-
-fn encode_label(action: EncodeAction, showing_all: bool) -> Option<&'static str> {
+fn encode_label(action: EncodeAction) -> Option<&'static str> {
     Some(match action {
         EncodeAction::Move(false) => "move",
         EncodeAction::CyclePanel(true) => "panel",
-        EncodeAction::Widen if showing_all => WIDEN_BACK,
-        EncodeAction::Widen => "all codecs",
         EncodeAction::Start => "start",
         EncodeAction::Cancel => "cancel",
         EncodeAction::Move(true)
@@ -1269,17 +1202,16 @@ pub fn encode_keys_row(setup: &Encode) -> String {
 /// Renders the re-encode footer hints within `max_width` cells by shedding
 /// optional hints before ever clipping `enter start` / `esc cancel`.
 pub fn encode_keys_row_within(setup: &Encode, max_width: usize) -> String {
-    for tier in 0..=4u8 {
+    for tier in 0..=3u8 {
         let row = surface_keys_row(ENCODE_KEYS, |action| {
             let keep = match tier {
                 0 => true,
-                1 => !matches!(action, EncodeAction::Widen),
-                2 => !matches!(action, EncodeAction::Widen | EncodeAction::CyclePanel(_)),
-                3 => matches!(action, EncodeAction::Start | EncodeAction::Cancel),
+                1 => !matches!(action, EncodeAction::CyclePanel(_)),
+                2 => matches!(action, EncodeAction::Start | EncodeAction::Cancel),
                 _ => matches!(action, EncodeAction::Cancel),
             };
             (keep && action.available(setup))
-                .then(|| encode_label(action, setup.showing_all()))
+                .then(|| encode_label(action))
                 .flatten()
         });
         if crate::layout::display_width(&row) <= max_width {
@@ -1290,71 +1222,12 @@ pub fn encode_keys_row_within(setup: &Encode, max_width: usize) -> String {
 }
 
 pub fn widest_encode_keys_row() -> String {
-    surface_keys_row(ENCODE_KEYS, |action| {
-        let normal = encode_label(action, false)?;
-        let all = encode_label(action, true).unwrap_or(normal);
-        Some(if all.len() > normal.len() { all } else { normal })
-    })
+    surface_keys_row(ENCODE_KEYS, encode_label)
 }
 
 impl App {
     pub fn learn_encoders(&mut self, encoders: Encoders) {
         self.encoders = encoders;
-    }
-
-    pub fn refresh_encoder_capabilities(&mut self, listed: Vec<Encoder>) {
-        if listed.is_empty() {
-            self.encoders = Encoders::Ready(Vec::new());
-            if matches!(self.mode, Mode::Encoding(_)) {
-                self.mode = Mode::Browsing;
-            }
-            return;
-        }
-        self.encoders = Encoders::Ready(listed.clone());
-        if let Mode::Encoding(setup) = &mut self.mode {
-            let was = setup
-                .choices()
-                .get(setup.at)
-                .and_then(|choice| choice.name().map(str::to_owned));
-            setup.every = listed;
-            if !setup.every.iter().any(Encoder::is_common) {
-                setup.all = true;
-            }
-            setup.at = was
-                .and_then(|name| {
-                    setup
-                        .choices()
-                        .iter()
-                        .position(|choice| choice.name() == Some(name.as_str()))
-                })
-                .unwrap_or(0);
-            setup.refresh_ladder();
-            setup.clamp_panel();
-        }
-    }
-
-    /// Reverts an optimistic `a` widen back to the common shortlist after `LoadAllEncoders` fails.
-    pub fn rollback_encode_widen(&mut self) {
-        if let Mode::Encoding(setup) = &mut self.mode
-            && setup.all
-            && setup.every.iter().any(Encoder::is_common)
-        {
-            let was = setup
-                .choices()
-                .get(setup.at)
-                .and_then(|choice| choice.name().map(str::to_owned));
-            setup.all = false;
-            setup.at = was
-                .and_then(|name| {
-                    setup
-                        .choices()
-                        .iter()
-                        .position(|choice| choice.name() == Some(name.as_str()))
-                })
-                .unwrap_or(0);
-            setup.refresh_ladder();
-            setup.clamp_panel();
-        }
     }
 
     pub fn encoding(&self) -> Option<&Encode> {
@@ -1505,13 +1378,11 @@ impl App {
         };
 
         let every = self.encoders.ready().unwrap_or_default().to_vec();
-        let all = !every.iter().any(Encoder::is_common);
 
         let mut encode = Encode {
             track: track.id.clone(),
             subject,
             every,
-            all,
             at: 0,
             panel: EncodePanel::Codec,
             source_codec,
@@ -1593,11 +1464,6 @@ impl App {
                     setup.cycle_panel(forward);
                 }
             }
-            EncodeAction::Widen => {
-                if self.widen_encode() {
-                    return Some(Request::LoadAllEncoders);
-                }
-            }
             EncodeAction::Cancel => self.stop_encoding(),
             EncodeAction::Start => return self.commit_encode(),
         }
@@ -1612,13 +1478,6 @@ impl App {
             true
         } else {
             false
-        }
-    }
-
-    pub fn widen_encode(&mut self) -> bool {
-        match &mut self.mode {
-            Mode::Encoding(setup) => setup.widen(),
-            _ => false,
         }
     }
 
@@ -1663,7 +1522,7 @@ impl App {
             let Mode::Encoding(setup) = &self.mode else {
                 return None;
             };
-            let choice = *setup.choices().get(setup.at)?;
+            let choice = setup.choices().get(setup.at)?;
             let plan = setup.selected_plan();
             if plan == SelectedPlan::Unavailable {
                 let reason = setup
@@ -1740,7 +1599,6 @@ mod tests {
                 false,
                 caps(&[], &[48_000, 24_000, 16_000, 12_000, 8_000]),
             ),
-            Encoder::codec("flac", "FLAC", true, true, None),
             Encoder::codec(
                 "aac",
                 "AAC",
@@ -1754,8 +1612,8 @@ mod tests {
                     ],
                 ),
             ),
-            // Off the shortlist, as secondary Matroska encoders are.
-            Encoder::codec("wavpack", "WavPack", false, true, None),
+            Encoder::codec("flac", "FLAC", true, true, None),
+            Encoder::codec("wavpack", "WavPack", true, true, None),
         ])
     }
 
@@ -1960,8 +1818,8 @@ mod tests {
         let setup = app.encoding().expect("the box");
         assert_eq!(
             setup.choices().len(),
-            3,
-            "the sidecar's shortlist, and nothing put in front of it -- \"copy\" \
+            4,
+            "all curated encoders are shown directly, and nothing put in front of them -- \"copy\" \
              is what esc means, not a row at the top of every list"
         );
         assert!(
@@ -2049,6 +1907,7 @@ mod tests {
         // ffmpeg ignores `-b:a` for FLAC, so the field was a control that did nothing -- and the tell was that nobody had asked what the field meant, only whether there was a codec.
         let mut app = at_audio(ffmpeg());
         app.open_encode(five_one());
+        app.step_encode(true);
         app.step_encode(true);
 
         let setup = app.encoding().expect("the box");
@@ -2162,7 +2021,7 @@ mod tests {
         }
         assert_eq!(
             app.encoding().expect("the box").at(),
-            2,
+            3,
             "the list does not wrap or run past its end"
         );
 
@@ -2174,31 +2033,26 @@ mod tests {
 
     #[test]
     fn a_control_combination_in_the_box_is_not_the_bare_letter() {
-        // The box was handed `key.code` and nothing else, so the half of the keystroke saying "ctrl was held" never arrived: ctrl+a widened the encoder list, exactly as ctrl+u once typed a `u` into the path field.
+        // The box was handed `key.code` and nothing else, so the half of the keystroke saying "ctrl was held" never arrived.
         use crossterm::event::{KeyCode, KeyModifiers};
 
         let mut app = at_audio(ffmpeg());
         app.open_encode(five_one());
+        assert_eq!(app.encoding().expect("the box is open").at(), 0);
 
-        let narrow = app.encoding().expect("the box is open").choices().len();
-        assert!(
-            app.encoding().is_some_and(|setup| setup.has_more()),
-            "this fixture has nothing held back to widen to"
-        );
-
-        app.key_in_encode(KeyCode::Char('a'), KeyModifiers::CONTROL);
+        app.key_in_encode(KeyCode::Down, KeyModifiers::CONTROL);
         assert_eq!(
-            app.encoding().map(|setup| setup.choices().len()),
-            Some(narrow),
-            "ctrl+a was taken as `a`"
+            app.encoding().map(|setup| setup.at()),
+            Some(0),
+            "ctrl+down was taken as plain `down`"
         );
 
-        // And the bare key still does its job, or the fix would be to break it.
-        app.key_in_encode(KeyCode::Char('a'), KeyModifiers::NONE);
-        assert!(
-            app.encoding()
-                .is_some_and(|setup| setup.choices().len() > narrow),
-            "`a` stopped widening the list"
+        // And the plain key still does its job, or the fix would be to break it.
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(
+            app.encoding().map(|setup| setup.at()),
+            Some(1),
+            "plain `down` stopped moving the selection"
         );
     }
 
@@ -2439,12 +2293,6 @@ mod tests {
         let mut app = at_audio(uncommon_only);
         app.open_encode(zero);
         let setup = app.encoding().expect("encode dialog");
-        assert!(
-            !EncodeAction::Widen.available(setup),
-            "Widen must not be advertised when no common/copy shortlist exists"
-        );
-        let setup = app.encoding().expect("encode box open");
-        assert!(setup.showing_all(), "empty shortlist must auto-widen");
         assert_eq!(setup.choices().len(), 1);
     }
 
@@ -2554,7 +2402,6 @@ mod tests {
             track: "t0".into(),
             subject: "aud".into(),
             every: vec![Encoder::codec("libopus", "Opus", true, false, None)],
-            all: false,
             at: 0,
             panel: EncodePanel::Codec,
             source_codec: None,
@@ -2732,7 +2579,6 @@ mod tests {
             ..Source::default()
         });
         app.step_encode(true);
-        app.step_encode(true);
         assert_eq!(
             app.encoding().expect("box").choices()[app.encoding().expect("box").at()].name(),
             Some("aac")
@@ -2749,6 +2595,7 @@ mod tests {
 
         // Lossless FLAC skips Bitrate (`Right` goes Codec <-> Channels).
         app.open_encode(five_one());
+        app.step_encode(true);
         app.step_encode(true);
         assert_eq!(
             app.encoding().expect("box").enabled_panels(),
@@ -3013,6 +2860,7 @@ mod tests {
 
         // Switching to FLAC warns about inflating size.
         lossy_app.step_encode(true);
+        lossy_app.step_encode(true);
         let flac_s = lossy_app.encoding().expect("box");
         assert_eq!(
             flac_s.summary(),
@@ -3266,12 +3114,12 @@ mod tests {
         assert_eq!(box_71.at(), 1, "expected native aac preselected for 7.1");
         assert!(
             !box_71
-                .feasible_plans_for(&box_71.every()[0])
+                .feasible_plans_for(&box_71.choices()[0])
                 .contains(&encode_protocol::ChannelPlan::Keep)
         );
         assert!(
             !box_71
-                .feasible_plans_for(&box_71.every()[2])
+                .feasible_plans_for(&box_71.choices()[2])
                 .contains(&encode_protocol::ChannelPlan::Keep)
         );
 
@@ -3288,7 +3136,7 @@ mod tests {
         let box_quad = app.encoding().expect("box");
         assert!(
             !box_quad
-                .feasible_plans_for(&box_quad.every()[0])
+                .feasible_plans_for(&box_quad.choices()[0])
                 .contains(&encode_protocol::ChannelPlan::Keep)
         );
 
@@ -3435,7 +3283,6 @@ mod tests {
             sample_rate_hz: Some(48_000),
             lossless: None,
         });
-        app.widen_encode();
         app.click_encode(EncodePanel::Codec, 5);
         let setup = app.encoding().expect("unavailable box");
         assert_eq!(setup.selected_plan(), SelectedPlan::Unavailable);
@@ -3611,12 +3458,6 @@ mod tests {
         app.step_encode(false);
         assert!(app.message().is_none());
 
-        // Rollback widen reverts optimistic `all = true`; empty refresh closes modal.
-        assert!(app.widen_encode());
-        assert!(app.encoding().unwrap().showing_all());
-        app.rollback_encode_widen();
-        assert!(!app.encoding().unwrap().showing_all());
-
         // 7.1 s32 lossless + alac reports 24-bit truncation rather than layout error.
         app.open_encode(Source {
             channels: Some(8),
@@ -3630,9 +3471,6 @@ mod tests {
         app.click_encode(EncodePanel::Codec, 4); // alac
         let alert = app.encoding().unwrap().alert().expect("alert").text().to_owned();
         assert!(alert.contains("24-bit"), "expected truncation error, got {alert}");
-
-        app.refresh_encoder_capabilities(Vec::new());
-        assert!(app.encoding().is_none(), "empty refresh must close encode dialog");
     }
 }
 

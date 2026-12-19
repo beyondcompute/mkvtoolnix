@@ -495,7 +495,9 @@ fn dispatch_with_gate(
         // written. The same discipline as the core's language vocabulary: the
         // answer depends on something this side cannot see.
         wire::method::ENCODERS => {
-            let req: wire::EncodersRequest = asked(params)?;
+            // `detailed` is still accepted for protocol v2 compatibility; every
+            // curated allowlisted encoder is always probed upfront.
+            let _req: wire::EncodersRequest = asked(params)?;
             let Some(found) = state.ffmpeg() else {
                 return Err(RpcError::FfmpegUnavailable("no ffmpeg".to_owned()));
             };
@@ -506,22 +508,22 @@ fn dispatch_with_gate(
                 .audio_encoders(&found)?
                 .into_iter()
                 .map(|(name, description)| {
-                    let rank = Ffmpeg::COMMON.iter().position(|common| *common == name);
+                    let rank = ffmpeg::MATROSKA_AUDIO_ENCODERS
+                        .iter()
+                        .position(|listed| *listed == name);
                     (rank, name, description)
                 })
                 .collect::<Vec<_>>();
 
-            // The shortlist in its own order, then everything else in ffmpeg's.
+            // Follow the curated lossy-then-lossless order rather than ffmpeg's
+            // alphabetical listing.
             //
             // Not `sort_by_key(rank)`: Rust orders `None` *before* `Some`, so
-            // that put the ADPCM variants in front and the shortlist at the
-            // bottom -- the exact complaint this is fixing, upside down. Stable,
-            // so the rest keep ffmpeg's alphabetical listing.
+            // any unexpected entry stays after the curated list.
             encoders.sort_by_key(|(rank, _, _)| rank.unwrap_or(usize::MAX));
 
             let to_probe: Vec<String> = encoders
                 .iter()
-                .filter(|(rank, _, _)| req.detailed || rank.is_some())
                 .map(|(_, name, _)| name.clone())
                 .collect();
 
@@ -529,8 +531,10 @@ fn dispatch_with_gate(
 
             let encoders = encoders
                 .into_iter()
-                .map(|(rank, name, description)| wire::Encoder {
-                    common: rank.is_some(),
+                .map(|(_, name, description)| wire::Encoder {
+                    // Kept true for protocol v2 compatibility; every allowlisted
+                    // encoder is shown directly without a shortlist toggle.
+                    common: true,
                     // Consistent with `classify_rate_mode` so fixed-bitrate codecs
                     // are never mislabelled as lossless.
                     lossless: wire::classify_rate_mode(&name, lossless.contains(&name))

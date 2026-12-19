@@ -32,7 +32,7 @@ fn a_source(at: &Path) -> Option<PathBuf> {
 }
 
 #[test]
-fn sidecar_discovery_shortlist_and_progress_without_duration_hint() {
+fn sidecar_discovery_ordering_and_progress_without_duration_hint() {
     if common::encode_binary().is_none() {
         return;
     }
@@ -61,27 +61,24 @@ fn sidecar_discovery_shortlist_and_progress_without_duration_hint() {
         .iter()
         .filter_map(|encoder| encoder.name())
         .collect();
-    let shortlist: Vec<&str> = offered
-        .iter()
-        .filter(|encoder| encoder.is_common())
-        .filter_map(|encoder| encoder.name())
-        .collect();
 
-    assert!(shortlist.contains(&"flac"), "flac missing from shortlist: {shortlist:?}");
+    assert!(named.contains(&"libopus"), "libopus missing: {named:?}");
+    assert!(named.contains(&"flac"), "flac missing: {named:?}");
     assert!(!named.contains(&"="), "ffmpeg's legend came through as an encoder");
     assert!(!named.contains(&"opus"), "experimental opus offered instead of libopus");
 
-    let first_uncommon = offered
+    let last_lossy = offered
         .iter()
-        .position(|encoder| !encoder.is_common())
-        .unwrap_or(offered.len());
-    let last_common = offered
+        .rposition(|encoder| encoder.rate_mode() == mkvtui::app::EncoderRateMode::VariableBitrate);
+    let first_lossless = offered
         .iter()
-        .rposition(|encoder| encoder.is_common())
-        .unwrap_or(0);
-    assert!(last_common < first_uncommon, "shortlist is not first: {shortlist:?}");
-    assert!((3..=12).contains(&shortlist.len()), "unexpected shortlist size: {shortlist:?}");
-    assert!(named.len() > shortlist.len(), "nothing held back from full list");
+        .position(|encoder| encoder.rate_mode() == mkvtui::app::EncoderRateMode::Lossless);
+    if let (Some(lossy), Some(lossless)) = (last_lossy, first_lossless) {
+        assert!(
+            lossy < lossless,
+            "lossy encoders must precede lossless encoders: {named:?}"
+        );
+    }
 
     let Some(source) = a_source(dir.path()) else {
         common::skip_or_fail("ffmpeg would not make a source file");

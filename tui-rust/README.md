@@ -41,8 +41,8 @@ Mouse clicks, row drags and scrollbars work throughout.
   selects; preselects the matching codec and exact source bitrate when keeping
   source channels, caps downmix bitrates at total source bitrate and encoder
   limits on the standard ladder, and preserves a chosen bitrate across panel
-  changes; `channels` downmixes `5.1` / `stereo` / `mono`; `a` toggles
-  shortlist/all; `Enter` starts; `Esc` cancels; shows a `from → to` summary
+  changes; `channels` downmixes `5.1` / `stereo` / `mono`; codecs are grouped
+  into lossy and lossless; `Enter` starts; `Esc` cancels; shows a `from → to` summary
   with a dedicated `lossy → lossless` warning line below) and swaps the encoded
   track in as one undo step
   ([mtx-encode](../encode-rust/README.md),

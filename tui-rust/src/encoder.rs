@@ -130,7 +130,7 @@ fn start_with_binary_cancellable(
         return (None, crate::app::Encoders::NoFfmpeg);
     }
 
-    let mut listing = match encoder.ask_with_cancel(crate::wire::Encoders::default(), cancel) {
+    let listing = match encoder.ask_with_cancel(crate::wire::Encoders::default(), cancel) {
         Ok(listing) => listing,
         Err(error) => {
             if cancel.load(Ordering::Acquire) {
@@ -141,14 +141,6 @@ fn start_with_binary_cancellable(
             return (None, crate::app::Encoders::Unstartable(error.to_string()));
         }
     };
-
-    if !listing.encoders.is_empty()
-        && !listing.encoders.iter().any(|enc| enc.common)
-        && let Ok(detailed) =
-            encoder.ask_with_cancel(crate::wire::Encoders { detailed: true }, cancel)
-    {
-        listing = detailed;
-    }
 
     if cancel.load(Ordering::Acquire) {
         encoder.shutdown_fast(FAST_SHUTDOWN_TIMEOUT);

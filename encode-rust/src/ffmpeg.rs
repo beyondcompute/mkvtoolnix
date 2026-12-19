@@ -24,37 +24,27 @@ use std::process::{Child, Command, Stdio};
 /// flag rule alone.
 const LOSSLESS_ONLY_HYBRID_ENCODERS: &[&str] = &["wavpack"];
 
-/// Curated allowlist of FFmpeg audio encoders that write native Matroska `A_*` CodecIDs.
+/// Curated allowlist of FFmpeg audio encoders that write native Matroska `A_*` CodecIDs,
+/// ordered lossy first then lossless.
 ///
 /// Using an allowlist avoids scraping telephony, WMA/ACM, and pseudo encoders that either
 /// write opaque `A_MS/ACM` tags or crash `mkvmerge` (e.g. `dfpwm`).
-const MATROSKA_AUDIO_ENCODERS: &[&str] = &[
-    // Common shortlist
+pub const MATROSKA_AUDIO_ENCODERS: &[&str] = &[
+    // Lossy
     "libopus",
-    "flac",
     "libfdk_aac",
     "aac_at",
     "aac",
     "libmp3lame",
-    "alac",
     "ac3",
     "eac3",
     "libvorbis",
-    // Secondary native Matroska encoders
+    // Lossless
+    "flac",
+    "alac",
     "wavpack",
-    "alac_at",
-    "ac3_fixed",
-    "mp2",
-    "mp2fixed",
-    "tta",
     "pcm_s16le",
-    "pcm_s16be",
     "pcm_s24le",
-    "pcm_s24be",
-    "pcm_s32le",
-    "pcm_s32be",
-    "pcm_f32le",
-    "pcm_f64le",
 ];
 
 pub type EncoderInfo = encode_protocol::EncoderCapabilities;
@@ -272,43 +262,6 @@ impl Ffmpeg {
         // open a box.
         resolve_source_by(&String::from_utf8_lossy(&output.stderr), selector)
     }
-
-    /// The encoders worth putting in front of someone, best first.
-    ///
-    /// ffmpeg lists eighty-one audio encoders on an ordinary macOS build, in
-    /// alphabetical order, most of them formats nobody is choosing on purpose
-    /// -- ADPCM variants, G.72x telephony codecs, sixteen flavours of raw PCM.
-    /// FLAC sits about twenty entries down, which in a list showing six at a
-    /// time is the same as absent, and was reported as absent.
-    ///
-    /// So there is an order, and it is a judgement: what someone re-encoding a
-    /// Matroska audio track actually wants. Opus first because it is the best
-    /// lossy encoder at any bitrate and the reason this feature exists; FLAC
-    /// next because lossless-without-the-size is the other half of the job. The
-    /// rest are there for compatibility with something -- a receiver, a phone,
-    /// a car -- rather than for quality.
-    ///
-    /// Preferred spellings, where ffmpeg has several: `libopus` over the native
-    /// `opus`, `libfdk_aac` and `aac_at` over the native `aac`. The native ones
-    /// are still reported, just not promoted.
-    ///
-    /// Nothing is hidden by this. Every encoder ffmpeg has is still in the
-    /// reply, marked `common: false` and sorted after; deciding what a machine
-    /// can do is ffmpeg's job, and deciding what to show first is a front-end
-    /// question this only answers once so that every front-end answers it the
-    /// same way.
-    pub const COMMON: &'static [&'static str] = &[
-        "libopus",
-        "flac",
-        "libfdk_aac",
-        "aac_at",
-        "aac",
-        "libmp3lame",
-        "alac",
-        "ac3",
-        "eac3",
-        "libvorbis",
-    ];
 
     /// The audio encoders this build has, as `(name, description)`.
     ///
@@ -1732,11 +1685,11 @@ Input #0, matroska,webm, from 'a.mkv':
         assert_eq!(staged.output(), Path::new("/tmp/staged.mka"));
         assert_eq!(staged.arguments().last().map(OsString::as_os_str), Some(OsStr::new("/tmp/staged.mka")));
 
-        let mut alac_51 = job(Some("alac_at"));
+        let mut alac_51 = job(Some("alac"));
         alac_51.source_channels = Some(8);
         alac_51.source_layout = Some("7.1".into());
         set_target_channels(&mut alac_51, ChannelPlan::Downmix(DownmixTarget::Surround51));
-        let args = alac_51.plan().expect("alac_at 7.1->5.1").arguments();
+        let args = alac_51.plan().expect("alac 7.1->5.1").arguments();
         assert_eq!(
             value_of(&args, "-af").and_then(|s| s.to_str()),
             Some("aresample=ochl=5.1:rematrix_maxval=1.0")
@@ -1871,23 +1824,23 @@ Input #0, matroska,webm, from 'a.mkv':
         assert!(encode_protocol::plan_downmix_layout("weird", DownmixTarget::Stereo, &["binaural".to_owned()]).is_err());
         assert!(encode_protocol::plan_downmix_layout("aac_at", DownmixTarget::Surround51, &["mono".to_owned()]).is_err());
 
-        // alac_at refuses 24-bit/32-bit/float lossless audio, allows s16.
-        let mut alac_at_24 = job(Some("alac_at"));
-        alac_at_24.source_channels = Some(2);
-        alac_at_24.source_layout = Some("stereo".into());
-        alac_at_24.source_sample_format = Some(SampleFormat::S32);
-        alac_at_24.source_bits_per_sample = Some(24);
-        assert!(alac_at_24.plan().is_err());
+        // pcm_s16le refuses 24-bit/32-bit/float lossless audio, allows s16.
+        let mut pcm16_24 = job(Some("pcm_s16le"));
+        pcm16_24.source_channels = Some(2);
+        pcm16_24.source_layout = Some("stereo".into());
+        pcm16_24.source_sample_format = Some(SampleFormat::S32);
+        pcm16_24.source_bits_per_sample = Some(24);
+        assert!(pcm16_24.plan().is_err());
 
-        let mut alac_at_flt = alac_at_24.clone();
-        alac_at_flt.source_sample_format = Some(SampleFormat::Fltp);
-        alac_at_flt.source_bits_per_sample = None;
-        assert!(alac_at_flt.plan().is_err());
+        let mut pcm16_flt = pcm16_24.clone();
+        pcm16_flt.source_sample_format = Some(SampleFormat::Fltp);
+        pcm16_flt.source_bits_per_sample = None;
+        assert!(pcm16_flt.plan().is_err());
 
-        let mut alac_at_16 = alac_at_24;
-        alac_at_16.source_sample_format = Some(SampleFormat::S16);
-        alac_at_16.source_bits_per_sample = None;
-        assert!(alac_at_16.plan().is_ok());
+        let mut pcm16_16 = pcm16_24;
+        pcm16_16.source_sample_format = Some(SampleFormat::S16);
+        pcm16_16.source_bits_per_sample = None;
+        assert!(pcm16_16.plan().is_ok());
 
         // flac/alac refuse true 32-bit s32, allow 24-bit s32 (24 bit).
         for codec in ["flac", "alac"] {
@@ -2324,7 +2277,6 @@ Codecs:
 
         assert!(lossless.contains("flac"));
         assert!(lossless.contains("alac"));
-        assert!(lossless.contains("alac_at"));
         assert!(lossless.contains("truehd"));
         assert!(
             lossless.contains("wavpack"),
@@ -2573,12 +2525,6 @@ Encoders:
         let mut alac_71w = alac_71.clone();
         alac_71w.source_layout = Some("7.1(wide)".to_owned());
         assert_eq!(value_of(&alac_71w.arguments(), "-af"), None);
-
-        // `alac_at` declares no layouts yet silently corrupts >5.1 surround layouts.
-        let mut alac_at_71 = job(Some("alac_at"));
-        alac_at_71.source_channels = Some(8);
-        alac_at_71.source_layout = Some("7.1".to_owned());
-        assert!(alac_at_71.plan().is_err());
 
         // If the source layout is already accepted natively by alac, skip channel_layouts filter.
         let mut alac_51 = alac_71;
@@ -2835,8 +2781,8 @@ Input #0, mpegts, from 'multi.ts':
     }
 
     #[test]
-    fn tta_is_lossless_and_drain_handles_multibyte_tail() {
-        assert!(super::is_lossless_codec("tta"));
+    fn wavpack_is_lossless_and_drain_handles_multibyte_tail() {
+        assert!(super::is_lossless_codec("wavpack"));
         let mut opus = job(Some("libopus"));
         opus.source_channels = Some(6);
         opus.source_layout = Some("5.1(side)".to_owned());
@@ -2846,8 +2792,8 @@ Input #0, mpegts, from 'multi.ts':
             .expect("libopus should normalize 5.1(side) to 5.1");
         assert_eq!(af, "aformat=channel_layouts=5.1");
         assert!(
-            value_of(&job(Some("tta")).arguments(), "-af").is_none(),
-            "lossless tta should not inject channel-layout normalization"
+            value_of(&job(Some("wavpack")).arguments(), "-af").is_none(),
+            "lossless wavpack should not inject channel-layout normalization"
         );
 
         let multi = "xééééé";
@@ -3133,7 +3079,7 @@ mod proptests {
                 Just(Some("aac")),
                 Just(Some("flac")),
                 Just(Some("alac")),
-                Just(Some("tta")),
+                Just(Some("wavpack")),
                 Just(None),
             ],
             layout in prop_oneof![
@@ -3240,7 +3186,7 @@ mod proptests {
                 Just("aac"),
                 Just("flac"),
                 Just("alac"),
-                Just("alac_at"),
+                Just("wavpack"),
             ],
             declared_layouts in prop_oneof![
                 Just(vec![]),

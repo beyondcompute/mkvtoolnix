@@ -1615,9 +1615,9 @@ fn pty_reencode_second_audio_track_with_real_sidecar() {
         plain.contains("re-encode") && plain.contains("libopus")
     });
 
-    // Move Up from preselected `flac` to `libopus` and start encode (`Enter`), then wait for installation.
+    // Jump Home from preselected `flac` to `libopus` and start encode (`Enter`), then wait for installation.
     let mark = session.raw_len();
-    session.write_bytes(b"\x1b[A\r");
+    session.write_bytes(b"\x1b[H\r");
     session.wait_for_plain_since(
         mark,
         "re-encoded — the new track is in place, the original is unselected",

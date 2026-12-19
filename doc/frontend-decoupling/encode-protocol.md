@@ -24,15 +24,14 @@ editing and muxing remain available. Baseline capabilities are `encode`,
 | method | answers |
 |---|---|
 | `encode.probe` | `{available}`, plus `version` and `path` when ffmpeg is available |
-| `encode.encoders {detailed?}` | `{encoders}` containing entries with `name`, `description`, `common`, `lossless`, and optional `capabilities` (`layouts`, `sampleRates`, `sampleFormats`). Capabilities are probed for `common` encoders by default and for all encoders when `detailed` is `true`. |
+| `encode.encoders {detailed?}` | `{encoders}` containing entries with `name`, `description`, `common`, `lossless`, and optional `capabilities` (`layouts`, `sampleRates`, `sampleFormats`). `detailed` is accepted for compatibility; all curated allowlisted encoders always return `capabilities`, and `common` is kept `true` for protocol v2 compatibility. |
 | `encode.source {source, selector}` | `{channels, bitrate, durationMs, layout?, sampleFormat?, bitsPerSample?, sampleRate?, lossless?}`. Unknown values can be null or omitted. Bitrate is in bits per second; sample rate is in Hz. |
 
 The encoder list is filtered against a curated Matroska allowlist of encoders
-that write native `A_*` CodecIDs (`libopus`, `flac`, `libfdk_aac`, `aac_at`,
-`aac`, `libmp3lame`, `alac`, `ac3`, `eac3`, `libvorbis`, `wavpack`, `alac_at`,
-`ac3_fixed`, `mp2`, `mp2fixed`, `tta`, `pcm_s16le/be`, `pcm_s24le/be`,
-`pcm_s32le/be`, `pcm_f32le`, `pcm_f64le`), excludes experimental encoders, and
-places common encoders first. For Matroska/WebM inputs with a positive start
+that write native `A_*` CodecIDs, ordered lossy first (`libopus`, `libfdk_aac`,
+`aac_at`, `aac`, `libmp3lame`, `ac3`, `eac3`, `libvorbis`) then lossless
+(`flac`, `alac`, `wavpack`, `pcm_s16le`, `pcm_s24le`), and excludes
+experimental encoders. For Matroska/WebM inputs with a positive start
 timestamp (`start > 0`), `encode.source` subtracts `start` from FFmpeg's
 segment `Duration` so `durationMs` reflects actual track length for progress
 reporting. An unavailable `ffmpeg` is a valid `encode.probe` result.
@@ -54,12 +53,11 @@ unsupported channel targets, downmixing without a known named source layout
 (and `binaural`, which `swresample` cannot downmix directly),
 same-channel or upmix requests (`target >= source`), unknown/unlisted/untrimmed
 encoder names, malformed or non-positive `bitrate` values, non-table AC-3
-bitrates (`ac3`/`ac3_fixed`, minimum `64k` for surround) and MP2 bitrates
-(`mp2`/`mp2fixed`, MPEG-1/MPEG-2 tables), out-of-range `libopus` (`500` bps to
+bitrates (`ac3`, minimum `64k` for surround), out-of-range `libopus` (`500` bps to
 `256k/ch`), `libvorbis` (`<= 500k` / `250k/ch`), and `libmp3lame`
 (`64k`/`160k`/`320k` by sample rate) bitrates, lossless encodes that would
 truncate a **lossless** source's bit depth or floating-point precision (e.g.
-lossless `s32` / `fltp` into `flac` or `alac`, or 24-bit into `alac_at`; lossy
+lossless `s32` / `fltp` into `flac` or `alac`, or 24-bit into `pcm_s16le`; lossy
 decoders emitting `fltp` are allowed), `durationMs: 0`, and `bitrate` on stream
 copy or lossless encoders.
 
