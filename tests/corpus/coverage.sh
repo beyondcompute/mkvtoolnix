@@ -43,6 +43,10 @@ MEASURED=(
   src/mkvtoolnix-gui/merge/source_file.cpp
   src/mkvtoolnix-gui/merge/attachment.cpp
   src/mkvtoolnix-core/rpc.cpp
+  src/mkvtoolnix-core/rpc_tracks.cpp
+  src/mkvtoolnix-core/rpc_metadata.cpp
+  src/mkvtoolnix-core/rpc_run.cpp
+  src/mkvtoolnix-core/tool_process.cpp
   src/mkvtoolnix-core/session.cpp
 )
 

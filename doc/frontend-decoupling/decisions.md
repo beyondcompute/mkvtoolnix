@@ -198,7 +198,7 @@ Matroska/WebM, relative `stream_start - input_start` on MPEG-TS/MPEG-PS (so
 large broadcast clock origins are not copied verbatim), and positive initial
 granulepos offsets on Ogg/Opus (leaving MP4 edit-list priming untouched). When
 installing the replacement track, `mkvtoolnix-core`
-(`composeDelayWithResidualOffset` in [`rpc.cpp`](../../src/mkvtoolnix-core/rpc.cpp))
+(`composeDelayWithResidualOffset` in [`rpc_tracks.cpp`](../../src/mkvtoolnix-core/rpc_tracks.cpp))
 folds any residual start-time delta (> 1 ms) into the track's `delay`. Tracks
 with a custom `timestamps` file cannot be re-encoded in place because per-packet
 timestamps do not survive re-encoding; both `mkvtui` and

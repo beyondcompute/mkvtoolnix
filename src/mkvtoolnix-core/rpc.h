@@ -93,6 +93,61 @@ private:
 
   DispatchResult dispatch(Rpc::Request const &request);
   void pauseScanForTest(QByteArray const &point, QString const &id);
+
+  // Lifecycle, project, schema, and query handlers (rpc.cpp)
+  DispatchResult handleCommand(Rpc::Hello const &command);
+  DispatchResult handleCommand(Rpc::Shutdown const &command);
+  DispatchResult handleCommand(Rpc::New const &command);
+  DispatchResult handleCommand(Rpc::Open const &command);
+  DispatchResult handleCommand(Rpc::Save const &command);
+  DispatchResult handleCommand(Rpc::State const &command);
+  DispatchResult handleCommand(Rpc::Measure const &command);
+  DispatchResult handleCommand(Rpc::BuildOptions const &command);
+  DispatchResult handleCommand(Rpc::Validate const &command);
+  DispatchResult handleCommand(Rpc::VerifyTrack const &command);
+  DispatchResult handleCommand(Rpc::GlobalSchema const &command);
+  DispatchResult handleCommand(Rpc::TrackSchema const &command);
+  DispatchResult handleCommand(Rpc::FileTypes const &command);
+  DispatchResult handleCommand(Rpc::Languages const &command);
+
+  // File and track mutation handlers (rpc_tracks.cpp)
+  DispatchResult handleCommand(Rpc::Identify const &command);
+  DispatchResult handleCommand(Rpc::AddFiles const &command);
+  DispatchResult handleCommand(Rpc::InstallEncodedTrack const &command);
+  DispatchResult handleCommand(Rpc::AppendFiles const &command);
+  DispatchResult handleCommand(Rpc::UnappendFiles const &command);
+  DispatchResult handleCommand(Rpc::RemoveFiles const &command);
+  DispatchResult handleCommand(Rpc::MoveFiles const &command);
+  DispatchResult handleCommand(Rpc::MoveTracks const &command);
+  DispatchResult handleCommand(Rpc::CanDrop const &command);
+  DispatchResult handleCommand(Rpc::SetCopy const &command);
+  DispatchResult handleCommand(Rpc::SetTrack const &command);
+  DispatchResult handleCommand(Rpc::EditTracks const &command);
+  DispatchResult handleCommand(Rpc::SetGlobal const &command);
+  DispatchResult handleCommand(Rpc::Undo const &command);
+  DispatchResult handleCommand(Rpc::Redo const &command);
+  DispatchResult applyUndoRedo(bool undo);
+
+  // Metadata, chapters, attachments, and cover art handlers (rpc_metadata.cpp)
+  DispatchResult handleCommand(Rpc::ChaptersOf const &command);
+  DispatchResult handleCommand(Rpc::EditTags const &command);
+  DispatchResult handleCommand(Rpc::ReplaceMetadata const &command);
+  DispatchResult handleCommand(Rpc::CoverArtContext const &command);
+  DispatchResult handleCommand(Rpc::AddAttachments const &command);
+  DispatchResult handleCommand(Rpc::RemoveAttachments const &command);
+  DispatchResult handleCommand(Rpc::PreviewCoverArt const &command);
+  DispatchResult handleCommand(Rpc::ApplyCoverArt const &command);
+  DispatchResult handleCommand(Rpc::ViewAttachment const &command);
+
+  // Execution and job queue handlers (rpc_run.cpp)
+  DispatchResult handleCommand(Rpc::Run const &command);
+  DispatchResult handleCommand(Rpc::Abort const &command);
+  DispatchResult handleCommand(Rpc::Extract const &command);
+  DispatchResult handleCommand(Rpc::AbortExtract const &command);
+  DispatchResult handleCommand(Rpc::ListJobs const &command);
+  DispatchResult handleCommand(Rpc::AddJob const &command);
+  DispatchResult handleCommand(Rpc::RemoveJob const &command);
+  DispatchResult handleCommand(Rpc::RunPending const &command);
 };
 
 }

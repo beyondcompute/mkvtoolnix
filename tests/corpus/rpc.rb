@@ -1771,7 +1771,7 @@ scenario "the documented protocol is the one that answers" do |c, _tmp_dir|
   # and merge.canMove, none of which were built, and omitted fifteen methods that
   # were. So this reads both and refuses to let them drift.
   doc    = File.read(File.join(CORPUS_DIR, "..", "..", "doc", "frontend-decoupling", "protocol.md"))
-  source = File.read(File.join(CORPUS_DIR, "..", "..", "src", "mkvtoolnix-core", "rpc.cpp"))
+  source = Dir.glob(File.join(ROOT_DIR, "src", "mkvtoolnix-core", "rpc*.cpp")).sort.map { |f| File.read(f) }.join("\n")
 
   decoder = File.read(File.join(ROOT_DIR, "src", "mkvtoolnix-core", "rpc_request.cpp"))
   dispatched = decoder.scan(/method == Q\("([a-zA-Z.]+)"\)/).flatten.uniq.sort
@@ -1792,7 +1792,7 @@ scenario "the documented protocol is the one that answers" do |c, _tmp_dir|
 
   undocumented_notes = notifications.reject { |n| n.start_with?("test.") } - documented
   expect(undocumented_notes.empty?,
-         "these notifications are emitted by rpc.cpp but missing from protocol.md: #{undocumented_notes.inspect}")
+         "these notifications are emitted by rpc*.cpp but missing from protocol.md: #{undocumented_notes.inspect}")
 
   # And the capabilities it announces are the ones the handshake sends.
   announced = c.result("core.hello", {})["capabilities"].sort

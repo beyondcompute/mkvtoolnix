@@ -1,15 +1,7 @@
 #include "common/common_pch.h"
 
 #include <QDir>
-#include <QFileInfo>
-#include <QProcess>
-
-#if !defined(SYS_WINDOWS)
-# include <csignal>
-# include <sys/types.h>
-#endif
 #include <QTemporaryFile>
-#include <QRegularExpression>
 
 #include "common/qt.h"
 #include "mkvtoolnix-core/chapters_xml.h"
@@ -17,6 +9,7 @@
 #include "mkvtoolnix-core/file_extent.h"
 #include "mkvtoolnix-core/mux_runner.h"
 #include "mkvtoolnix-core/tab_policy.h"
+#include "mkvtoolnix-core/tool_process.h"
 #include "mkvtoolnix-core/track_binding.h"
 #include "mkvtoolnix-gui/merge/mux_output.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
@@ -80,59 +73,6 @@ describeIncompleteInput(IncompleteInput const &input) {
   return Core::describeIncompleteInput(input.path, input.extent);
 }
 
-// Mirrors MuxJob::processLine(). The #GUI# markers are mkvmerge's contract with
-// its front-ends, emitted only under --gui-mode.
-void
-processLine(QString const &rawLine,
-            MuxOutcome &outcome,
-            MuxCallbacks const &callbacks) {
-  auto line = rawLine;
-  line.replace(QRegularExpression{Q("[\r\n]+")}, Q(""));
-
-  if (line.isEmpty())
-    return;
-
-  auto report = [&outcome, &callbacks](QString const &text, char kind) {
-    outcome.output << text;
-
-    if (callbacks.line)
-      callbacks.line(text, kind);
-  };
-
-  if (line.startsWith(Q("#GUI#warning "))) {
-    line.replace(QRegularExpression{Q("^#GUI#warning *")}, Q(""));
-    ++outcome.warnings;
-    outcome.warningLines << line;
-    report(line, 'w');
-    return;
-  }
-
-  if (line.startsWith(Q("#GUI#error "))) {
-    line.replace(QRegularExpression{Q("^#GUI#error *")}, Q(""));
-    ++outcome.errors;
-    outcome.errorLines << line;
-    report(line, 'e');
-    return;
-  }
-
-  // Playlist scanning is a front-end notification with no textual payload; the
-  // GUI shows a dialog, so there is nothing for a report to carry.
-  if (line.startsWith(Q("#GUI#begin_scanning_playlists")) || line.startsWith(Q("#GUI#end_scanning_playlists")))
-    return;
-
-  auto match = QRegularExpression{Q("^#GUI#progress\\s+(\\d+)%")}.match(line);
-
-  if (match.hasMatch()) {
-    if (callbacks.progress)
-      callbacks.progress(match.captured(1).toUInt());
-
-    return;
-  }
-
-  report(line, 'i');
-}
-
-
 }
 
 MuxInputCheck
@@ -168,22 +108,12 @@ runMux(Merge::MuxConfig const &config,
        QString const &workingDirectory,
        QList<TrackedMatroskaSource> const *preVerifiedSources) {
   MuxOutcome outcome;
+  outcome.status = MuxOutcome::Status::DoneOk;
 
   auto options = config.buildMkvmergeOptions().effectiveOptions(Util::EscapeJSON);
   Merge::MuxOutput output;
   auto report = [&outcome, &callbacks](QString const &message, bool warning) {
-    outcome.output << message;
-    if (warning) {
-      ++outcome.warnings;
-      outcome.warningLines << message;
-      outcome.status = MuxOutcome::Status::DoneWarnings;
-    } else {
-      ++outcome.errors;
-      outcome.errorLines << message;
-      outcome.status = MuxOutcome::Status::Failed;
-    }
-    if (callbacks.line)
-      callbacks.line(message, warning ? 'w' : 'e');
+    reportToolLine(outcome, callbacks, message, warning ? 'w' : 'e', true);
   };
 
   if (auto readinessError = checkReadyToMux(config); readinessError) {
@@ -245,144 +175,28 @@ runMux(Merge::MuxConfig const &config,
     return outcome;
   }
 
-  QProcess process;
-  auto mkvmergeExe = Util::Settings::get().actualMkvmergeExe();
-  if ((mkvmergeExe.contains(QLatin1Char{'/'}) || mkvmergeExe.contains(QLatin1Char{'\\'})) && QFileInfo{mkvmergeExe}.isRelative())
-    mkvmergeExe = QFileInfo{mkvmergeExe}.absoluteFilePath();
-
+  QString effectiveWorkingDir;
   if (!workingDirectory.isEmpty()) {
     if (QDir{workingDirectory}.exists())
-      process.setWorkingDirectory(workingDirectory);
+      effectiveWorkingDir = workingDirectory;
     else if (!Merge::activeAdditionalOptionTokens(config).isEmpty()) {
       report(QY("The job's working directory does not exist: %1").arg(workingDirectory), false);
       return outcome;
     }
   }
 
-  process.start(mkvmergeExe,
-                QStringList{} << Q("--gui-mode") << Q("@%1").arg(optionsFile->fileName()),
-                QIODevice::ReadOnly);
+  ToolProcessOptions processOptions;
+  processOptions.toolName               = Q("mkvmerge");
+  processOptions.executable             = Util::Settings::get().actualMkvmergeExe();
+  processOptions.arguments              = {Q("--gui-mode"), Q("@%1").arg(optionsFile->fileName())};
+  processOptions.workingDirectory       = effectiveWorkingDir;
+  processOptions.progressBase           = 0;
+  processOptions.progressSpan           = 100;
+  processOptions.parsePlainWarningError = false;
+  processOptions.errorLineFailsOutcome  = false;
 
-  if (!process.waitForStarted(-1)) {
-    report(QY("The mkvmerge executable was not found."), false);
+  if (runToolProcess(processOptions, outcome, callbacks) == MuxOutcome::Status::Aborted)
     return outcome;
-  }
-
-  if (callbacks.progress)
-    callbacks.progress(0);
-
-  // mkvmerge emits progress as it goes, so the output is consumed while the
-  // process runs rather than collected at the end.
-  QByteArray pending;
-  QByteArray stderrData;
-  constexpr qsizetype kMaxStderrBytes = 16 * 1024;
-  auto appendStderr = [&](QByteArray const &chunk) {
-    if (chunk.isEmpty() || (stderrData.size() >= kMaxStderrBytes))
-      return;
-    stderrData.append(chunk.left(kMaxStderrBytes - stderrData.size()));
-  };
-
-  auto drain = [&](bool flush) {
-    appendStderr(process.readAllStandardError());
-    pending += process.readAllStandardOutput();
-
-    while (true) {
-      auto idx = pending.indexOf('\n');
-
-      if (idx < 0)
-        break;
-
-      processLine(QString::fromUtf8(pending.left(idx)), outcome, callbacks);
-      pending.remove(0, idx + 1);
-    }
-
-    if (flush && !pending.isEmpty()) {
-      processLine(QString::fromUtf8(pending), outcome, callbacks);
-      pending.clear();
-    }
-  };
-
-  QObject::connect(&process, &QProcess::readyReadStandardError, &process, [&process, &appendStderr]() {
-    appendStderr(process.readAllStandardError());
-  });
-
-  // Woken periodically rather than waiting for output, so that a request to
-  // stop is noticed while mkvmerge is quiet -- which it is for most of a large
-  // mux, since progress arrives in whole percents.
-  auto aborted = false;
-
-  while (true) {
-    if (callbacks.stopping && callbacks.stopping()) {
-      // SIGINT, not kill. Give mkvmerge a chance to exit cleanly and release file
-      // handles (escalating to SIGKILL after 10 s if it hangs). Either way, runMux
-      // returns Aborted and discards the staging directory without publishing to
-      // the destination.
-      aborted = true;
-
-#if defined(SYS_WINDOWS)
-      process.kill();
-#else
-      auto pid = process.processId();
-      if (pid > 0) {
-        ::kill(static_cast<pid_t>(pid), SIGINT);
-
-        if (!process.waitForFinished(10'000))
-          process.kill();
-      }
-#endif
-
-      break;
-    }
-
-    if (!process.waitForReadyRead(200)) {
-      drain(false);
-      if (QProcess::NotRunning == process.state())
-        break;
-      continue;
-    }
-
-    drain(false);
-  }
-
-  process.waitForFinished(-1);
-  drain(true);
-
-  if (aborted) {
-    outcome.status = MuxOutcome::Status::Aborted;
-    return outcome;
-  }
-
-  outcome.exitCode = process.exitCode();
-
-  // Mirrors MuxJob::processFinished(): mkvmerge exits 0 for success, 1 when it
-  // produced warnings, anything else is a failure.
-  auto exit_status = process.exitStatus();
-
-  outcome.status = QProcess::NormalExit != exit_status ? MuxOutcome::Status::Failed
-                 : 0 == outcome.exitCode                        ? MuxOutcome::Status::DoneOk
-                 : 1 == outcome.exitCode                        ? MuxOutcome::Status::DoneWarnings
-                 :                                                MuxOutcome::Status::Failed;
-  if ((MuxOutcome::Status::DoneOk == outcome.status) && outcome.warnings)
-    outcome.status = MuxOutcome::Status::DoneWarnings;
-
-  if ((MuxOutcome::Status::Failed == outcome.status) && (0 == outcome.errors)) {
-    QStringList stderrLines;
-    for (auto const &raw : QString::fromUtf8(stderrData).split(QLatin1Char{'\n'})) {
-      auto trimmed = raw.trimmed();
-      if (!trimmed.isEmpty())
-        stderrLines << trimmed;
-    }
-    if (QProcess::NormalExit != exit_status) {
-      report(QY("mkvmerge terminated unexpectedly (crashed or killed by signal)."), false);
-      for (auto const &line : stderrLines)
-        report(line, false);
-    } else if (!stderrLines.isEmpty()) {
-      for (auto const &line : stderrLines)
-        report(line, false);
-    } else {
-      report(QY("mkvmerge exited with code %1.").arg(outcome.exitCode), false);
-    }
-  }
 
   // Into place, and only now. Everything mkvmerge produced is here: one file,
   // or the several that splitting names for itself. They move together, keeping
