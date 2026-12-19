@@ -8,6 +8,7 @@ use super::{App, Mode, Row};
 pub enum Encoders {
     #[default]
     Unasked,
+    Starting,
     Missing(Vec<String>),
     Unstartable(String),
     Incompatible(String),
@@ -30,6 +31,7 @@ impl Encoders {
             Self::Ready(encoders) if !encoders.is_empty() => None,
             Self::Ready(_) => Some("ffmpeg reports no audio encoders".to_owned()),
             Self::Unasked => Some("the encoder has not been asked yet".to_owned()),
+            Self::Starting => Some("starting the encoder sidecar\u{2026}".to_owned()),
             Self::NoFfmpeg => {
                 Some("no ffmpeg on this machine — install it to re-encode".to_owned())
             }
@@ -1837,10 +1839,69 @@ mod tests {
     }
 
     #[test]
+    fn starting_encoder_allows_probe_only_on_encodable_audio_tracks() {
+        let app = at_audio(Encoders::Starting);
+        assert!(matches!(
+            app.plan(Action::Encode),
+            Some(crate::app::Transition::Ask(Request::ProbeSource { .. }))
+        ));
+
+        // Non-audio track stays dark (`None`).
+        let video_state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "files": [{ "id": "f0", "fileName": "/tmp/v.mkv", "container": "Matroska" }],
+            "tracks": [{ "id": "t0", "type": "video", "file": "f0", "trackId": 0, "codec": "HEVC", "copy": true }]
+        }))
+        .expect("video state");
+        let mut video_app = App::new(video_state);
+        video_app.learn_encoders(Encoders::Starting);
+        assert_eq!(video_app.plan(Action::Encode), None);
+
+        // Incomplete audio returns refusal message instead of probing.
+        let incomplete_state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "files": [{
+                "id": "f0",
+                "fileName": "/tmp/a.mkv",
+                "container": "Matroska",
+                "completeness": "short"
+            }],
+            "tracks": [{ "id": "t0", "type": "audio", "file": "f0", "trackId": 0, "codec": "AAC", "copy": true }]
+        }))
+        .expect("incomplete state");
+        let mut inc_app = App::new(incomplete_state);
+        inc_app.learn_encoders(Encoders::Starting);
+        assert!(matches!(
+            inc_app.plan(Action::Encode),
+            Some(crate::app::Transition::Message(_))
+        ));
+
+        // Custom timestamps audio returns refusal message instead of probing.
+        let ts_state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "files": [{ "id": "f0", "fileName": "/tmp/a.mkv", "container": "Matroska" }],
+            "tracks": [{
+                "id": "t0",
+                "type": "audio",
+                "file": "f0",
+                "trackId": 0,
+                "codec": "AAC",
+                "copy": true,
+                "timestamps": "/tmp/ts.txt"
+            }]
+        }))
+        .expect("timestamps state");
+        let mut ts_app = App::new(ts_state);
+        ts_app.learn_encoders(Encoders::Starting);
+        assert!(matches!(
+            ts_app.plan(Action::Encode),
+            Some(crate::app::Transition::Message(_))
+        ));
+    }
+
+    #[test]
     fn each_way_of_having_no_encoder_says_a_different_thing() {
         // The fault this type exists for.
         let reasons: Vec<String> = [
             Encoders::Unasked,
+            Encoders::Starting,
             Encoders::Missing(vec!["/nowhere/mtx-encode".to_owned()]),
             Encoders::Unstartable("broken pipe".to_owned()),
             Encoders::Incompatible(

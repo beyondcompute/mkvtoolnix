@@ -17,7 +17,41 @@ struct LiveTerminalHost<'a, B: ratatui::backend::Backend> {
     terminal: &'a mut ratatui::Terminal<B>,
     client: &'a mut Client,
     encoder: &'a mut Option<Client>,
+    encoder_startup: &'a mut Option<crate::encoder::BackgroundStart>,
     scratch: &'a Path,
+}
+
+fn poll_encoder_startup(
+    encoder: &mut Option<Client>,
+    startup: &mut Option<crate::encoder::BackgroundStart>,
+    application: &mut app::App,
+) -> bool {
+    let Some((client, encoders)) = startup
+        .as_mut()
+        .and_then(crate::encoder::BackgroundStart::try_take)
+    else {
+        return false;
+    };
+    *startup = None;
+    *encoder = client;
+    application.learn_encoders(encoders);
+    true
+}
+
+fn wait_encoder_startup(
+    encoder: &mut Option<Client>,
+    startup: &mut Option<crate::encoder::BackgroundStart>,
+    application: &mut app::App,
+) {
+    let Some((client, encoders)) = startup
+        .as_mut()
+        .and_then(crate::encoder::BackgroundStart::wait_take)
+    else {
+        return;
+    };
+    *startup = None;
+    *encoder = client;
+    application.learn_encoders(encoders);
 }
 
 impl<B: ratatui::backend::Backend> Host for LiveTerminalHost<'_, B> {
@@ -27,6 +61,17 @@ impl<B: ratatui::backend::Backend> Host for LiveTerminalHost<'_, B> {
         request: Request,
         reordering: &mut Option<wire::MoveCheckpoint>,
     ) {
+        if self.encoder_startup.is_some()
+            && matches!(
+                request,
+                Request::ProbeSource { .. }
+                    | Request::Encode { .. }
+                    | Request::AbortEncode
+                    | Request::LoadAllEncoders
+            )
+        {
+            wait_encoder_startup(self.encoder, self.encoder_startup, application);
+        }
         apply(self.client, self.encoder, application, request, reordering);
     }
 
@@ -43,6 +88,7 @@ impl<B: ratatui::backend::Backend> Host for LiveTerminalHost<'_, B> {
     }
 
     fn drain(&mut self, application: &mut app::App) -> bool {
+        poll_encoder_startup(self.encoder, self.encoder_startup, application);
         drain_encoder(self.client, self.encoder, application);
         drain_notifications(self.client, application)
     }
@@ -207,8 +253,7 @@ pub fn report_keys() -> Result<(), String> {
 #[allow(clippy::too_many_arguments)]
 pub fn interactive(
     mut client: Client,
-    mut encoder: Option<Client>,
-    encoders: app::Encoders,
+    encoder_startup: crate::encoder::BackgroundStart,
     state: State,
     opening_directory: Option<String>,
     project_path: Option<String>,
@@ -274,7 +319,9 @@ pub fn interactive(
         application.remember_project_path(project_path);
     }
 
-    application.learn_encoders(encoders);
+    let mut encoder: Option<Client> = None;
+    let mut encoder_startup = Some(encoder_startup);
+    application.learn_encoders(app::Encoders::Starting);
     application.learn_desktop(crate::viewer::desktop());
     if !signals::requested() {
         application.knows_media(session::media_extensions(&mut client));
@@ -299,10 +346,14 @@ pub fn interactive(
     const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
     let mut watched_at = std::time::Instant::now();
 
+    poll_encoder_startup(&mut encoder, &mut encoder_startup, &mut stage.app);
+
     let outcome = loop {
         if signals::requested() {
             break Ok(());
         }
+
+        poll_encoder_startup(&mut encoder, &mut encoder_startup, &mut stage.app);
 
         stage.elapsed_ms = started_at.elapsed().as_millis();
         stage.now_ms = app::Message::now();
@@ -311,7 +362,9 @@ pub fn interactive(
             break Err(error);
         }
 
-        let wait = if stage.app.activity().is_busy() || !stage.app.spinning().is_empty() {
+        let wait = if encoder_startup.is_some() {
+            std::time::Duration::from_millis(50)
+        } else if stage.app.activity().is_busy() || !stage.app.spinning().is_empty() {
             std::time::Duration::from_millis(80)
         } else {
             std::time::Duration::from_millis(120)
@@ -322,6 +375,7 @@ pub fn interactive(
                     terminal: &mut terminal,
                     client: &mut client,
                     encoder: &mut encoder,
+                    encoder_startup: &mut encoder_startup,
                     scratch,
                 };
                 if stage.step_tick(&mut host) {
@@ -388,6 +442,7 @@ pub fn interactive(
             terminal: &mut terminal,
             client: &mut client,
             encoder: &mut encoder,
+            encoder_startup: &mut encoder_startup,
             scratch,
         };
         stage.step_event(event, &mut host);
@@ -412,6 +467,9 @@ pub fn interactive(
         (Some(e), _) | (None, Some(e)) => Err(e),
     };
 
+    if let Some(mut startup) = encoder_startup.take() {
+        startup.shutdown();
+    }
     if let Some(encoder) = encoder.as_mut() {
         encoder.shutdown();
     }

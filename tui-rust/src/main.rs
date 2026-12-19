@@ -187,6 +187,8 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
 
     let workspace = Scratch::made()?;
     let scratch = workspace.path();
+    let encoder_startup =
+        is_interactive.then(|| mkvtui::encoder::start_in_background(scratch.to_path_buf()));
 
     let owned_env = core_env(options.isolated || !is_interactive, scratch)?;
     let env: Vec<(&str, &str)> = owned_env
@@ -276,13 +278,9 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         return Ok(Some(frame));
     }
 
-    // Best-effort sidecar start; machines without an encoder keep `e` dimmed/informative.
-    let (encoder, encoders) = mkvtui::encoder::start(scratch);
-
     let outcome = runtime::interactive(
         client,
-        encoder,
-        encoders,
+        encoder_startup.expect("interactive mode starts encoder in background"),
         state,
         opening_directory,
         project_path,

@@ -366,8 +366,11 @@ Tokio.
   `merge.applyCoverArt`), freezing spinners and ignoring `Ctrl+C` while in
   flight:
   - *Startup waterfall* ([`main.rs`](../../tui-rust/src/main.rs),
-    [`encoder.rs`](../../tui-rust/src/encoder.rs)): sequential core and
-    encoder handshakes (`mkvmerge -J` + `ffmpeg -encoders`) run before frame 1.
+    [`encoder.rs`](../../tui-rust/src/encoder.rs)): `mkvtoolnix-core` startup
+    and identification run before frame 1, while `mtx-encode`
+    (`encoder::start_in_background`) starts on a background thread overlapped
+    with the core handshake and frame 1 (joined only if `r` is pressed before
+    startup finishes).
   - *In-session subprocess/disk RPCs and UI probes:* identification, metadata
     extraction, attachment/cover-art work, source probing, encoded-track
     installation, inline `merge.languages` queries, and the 60 s `WATCH_EVERY`
@@ -392,12 +395,10 @@ interactive cancellation of slow probes/extractions is needed, offload slow
 paths with `std::thread` + `std::sync::mpsc` while keeping `App` and `Stage`
 synchronous:
 
-1. Move `encoder::start` onto a background thread at startup
-   (`App::learn_encoders` already supports late registration after frame 1).
-2. Route input, backend messages, and active-only animation ticks through one
+1. Route input, backend messages, and active-only animation ticks through one
    `UiEvent` channel with a pauseable stdin reader parked before `$EDITOR`,
    tagging read-only probes with generation numbers so stale replies drop.
-3. Move blocking mutations behind `Backend::execute(Command) -> Outcome` in
+2. Move blocking mutations behind `Backend::execute(Command) -> Outcome` in
    [`ARCHITECTURE.md`](../../tui-rust/ARCHITECTURE.md#extraction-seam-when-a-second-frontend-starts)
    with an explicit in-flight busy/queue policy.
 

@@ -298,15 +298,11 @@ pub fn apply(
             },
         },
 
-        Request::ProbeSource { track } => match encoder.as_mut() {
-            None => {
-                let text = application
-                    .no_encoder()
-                    .unwrap_or_else(|| "the encoder sidecar is not running".to_owned());
-                note = Some(app::Notice::Alert(text));
+        Request::ProbeSource { track } => {
+            if let Some(why) = application.no_encoder() {
+                note = Some(app::Notice::Alert(why));
                 Ok(None)
-            }
-            Some(enc) => {
+            } else if let Some(enc) = encoder.as_mut() {
                 if let Ok(state) = client.ask(wire::WholeState {}) {
                     application.adopt(state);
                 }
@@ -357,6 +353,11 @@ pub fn apply(
                     },
                 },
             }
+            } else {
+                note = Some(app::Notice::Alert(
+                    "the encoder sidecar is not running".to_owned(),
+                ));
+                Ok(None)
             }
         },
 

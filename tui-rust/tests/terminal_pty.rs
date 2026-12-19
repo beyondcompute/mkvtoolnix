@@ -1659,3 +1659,90 @@ fn pty_reencode_second_audio_track_with_real_sidecar() {
         "pty reencode Pair.mka",
     );
 }
+
+#[test]
+fn pty_slow_encoder_does_not_block_first_frame_and_r_waits_cleanly() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let Some(core) = common::core_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let wav = dir.path().join("Solo.wav");
+    common::write_wav(&wav, 2_400);
+
+    let ready_flag = dir.path().join("encoder.ready");
+    let release_flag = dir.path().join("encoder.release");
+    let enc_script = dir.path().join("slow-mtx-encode");
+    let script = format!(
+        r#"#!/usr/bin/env python3
+import os, sys, json, time
+
+def send(obj):
+    body = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {{len(body)}}\r\n\r\n".encode("ascii") + body)
+    sys.stdout.buffer.flush()
+
+while True:
+    line = sys.stdin.readline()
+    if not line:
+        break
+    if line.startswith("Content-Length:"):
+        length = int(line.split(":")[1].strip())
+        sys.stdin.readline()
+        body = json.loads(sys.stdin.read(length))
+        id = body.get("id")
+        method = body.get("method")
+        if method == "core.hello":
+            send({{"jsonrpc": "2.0", "id": id, "result": {{"protocol": 2, "version": "0.1.0", "capabilities": ["encode", "passthrough", "notifications", "stream-identity"]}}}})
+        elif method == "encode.probe":
+            send({{"jsonrpc": "2.0", "id": id, "result": {{"available": True}}}})
+        elif method == "encode.encoders":
+            deadline = time.monotonic() + 10.0
+            while not os.path.exists({release_flag:?}) and time.monotonic() < deadline:
+                time.sleep(0.02)
+            open({ready_flag:?}, "w").write("ready")
+            send({{"jsonrpc": "2.0", "id": id, "result": {{"encoders": [{{"name": "libopus", "description": "Opus", "common": True, "lossless": False}}]}}}})
+        elif method == "encode.source":
+            send({{"jsonrpc": "2.0", "id": id, "result": {{"channels": 2, "layout": "stereo", "bitrate": 1536000, "sampleRate": 48000, "sampleFormat": "s16", "bitsPerSample": 16, "lossless": True}}}})
+        elif method == "core.shutdown":
+            send({{"jsonrpc": "2.0", "id": id, "result": {{"stopping": True}}}})
+            break
+"#,
+        ready_flag = ready_flag.to_string_lossy(),
+        release_flag = release_flag.to_string_lossy()
+    );
+    std::fs::write(&enc_script, script).expect("write slow encoder");
+    std::fs::set_permissions(&enc_script, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod slow encoder");
+
+    let mut session = PtySession::spawn_tui(
+        dir.path(),
+        &core,
+        &[wav.to_str().unwrap()],
+        &[("MTX_ENCODE", enc_script.to_str().unwrap())],
+    );
+
+    session.wait_for_plain("Solo.wav", Duration::from_secs(10));
+    assert!(
+        !ready_flag.exists(),
+        "frame 1 waited for slow encoder startup before rendering"
+    );
+
+    let mark = session.raw_len();
+    session.write_bytes(b"r");
+    session.wait_for_plain_since(mark, "inspecting audio", Duration::from_secs(5));
+    std::fs::write(&release_flag, b"go").expect("write release flag");
+    session.wait_until("re-encode dialog after background start", Duration::from_secs(5), |s| {
+        s.plain_since(mark).contains("libopus")
+    });
+    assert!(ready_flag.exists(), "encoder ready flag missing after opening dialog");
+
+    let close_mark = session.raw_len();
+    session.write_bytes(b"\x1b");
+    session.wait_for_plain_since(close_mark, "ctrl+u clear", Duration::from_secs(5));
+    session.write_bytes(b"q");
+    let status = session.wait_exit(Duration::from_secs(5));
+    assert!(status.success(), "expected clean exit, got {status:?}");
+    assert!(session.term_is_cooked());
+}

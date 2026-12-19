@@ -820,9 +820,12 @@ impl App {
                             .map(|why| Transition::Message(why.to_owned()));
                     };
                     let id = track.id.clone();
-                    Some(match self.encoders.why() {
-                        None => Transition::Ask(Request::ProbeSource { track: id }),
-                        Some(why) => Transition::Message(why),
+                    Some(match &self.encoders {
+                        Encoders::Starting => Transition::Ask(Request::ProbeSource { track: id }),
+                        encoders => match encoders.why() {
+                            None => Transition::Ask(Request::ProbeSource { track: id }),
+                            Some(why) => Transition::Message(why),
+                        },
                     })
                 }
             },

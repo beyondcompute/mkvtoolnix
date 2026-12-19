@@ -226,6 +226,77 @@ impl Client {
         })
     }
 
+    /// Sends a typed request and decodes its typed reply, aborting early if `cancel` turns true.
+    pub fn ask_with_cancel<M: crate::wire::Method>(
+        &mut self,
+        request: M,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<M::Reply, CallError> {
+        let params = serde_json::to_value(&request).map_err(crate::wire::misshapen)?;
+        let reply = self.call_before_cancel(
+            M::NAME,
+            params,
+            Instant::now() + REQUEST_TIMEOUT,
+            cancel,
+        )?;
+        M::decode_reply(reply)
+    }
+
+    fn call_before_cancel(
+        &mut self,
+        method: &str,
+        params: Value,
+        deadline: Instant,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Value, CallError> {
+        if cancel.load(std::sync::atomic::Ordering::Acquire) {
+            self.outgoing.take();
+            return Err(CallError::Disconnected("cancelled".to_owned()));
+        }
+
+        self.next_id += 1;
+        let id = self.next_id;
+
+        let request = Envelope {
+            jsonrpc: "2.0",
+            id: Some(id),
+            method,
+            params,
+        };
+        self.send(request)?;
+
+        let error = loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match self
+                .replies
+                .recv_timeout(remaining.min(Duration::from_millis(50)))
+            {
+                Ok(Reply::Answer { id: got, outcome }) if got == id => {
+                    return outcome.map_err(CallError::Rpc);
+                }
+                Ok(Reply::Answer { id: got, .. }) => {
+                    break CallError::Protocol(format!(
+                        "expected reply {id} to {method}, received {got}"
+                    ));
+                }
+                Ok(Reply::Gone(why)) => break CallError::Disconnected(why),
+                Err(RecvTimeoutError::Timeout) => {
+                    if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                        break CallError::Disconnected("cancelled".to_owned());
+                    }
+                    if Instant::now() >= deadline {
+                        break CallError::Timeout(method.into());
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    break CallError::Disconnected("the reader thread stopped".into());
+                }
+            }
+        };
+        self.outgoing.take();
+        Err(error)
+    }
+
     /// Sends a typed request and decodes its typed reply.
     pub fn ask<M: crate::wire::Method>(&mut self, request: M) -> Result<M::Reply, CallError> {
         self.ask_with_timeout(request, REQUEST_TIMEOUT)
@@ -353,6 +424,24 @@ impl Client {
     /// Requests graceful shutdown, killing the child if it does not exit before `SHUTDOWN_TIMEOUT`.
     pub fn shutdown(&mut self) {
         self.shutdown_before(Instant::now() + SHUTDOWN_TIMEOUT);
+    }
+
+    /// Closes stdin immediately and kills the process group if it does not exit before `timeout`.
+    pub fn shutdown_fast(&mut self, timeout: Duration) {
+        drop(self.outgoing.take());
+        let deadline = Instant::now() + timeout;
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                _ => {
+                    self.force_kill_group();
+                    break;
+                }
+            }
+        }
     }
 
     fn shutdown_before(&mut self, deadline: Instant) {

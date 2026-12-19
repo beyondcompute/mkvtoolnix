@@ -1,8 +1,14 @@
 //! Finding and starting the encoder sidecar (`mtx-encode`).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::Duration;
 
 use crate::core::client::Client;
+
+const FAST_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(300);
 
 const ENCODER_BIN: &str = if cfg!(windows) {
     "mtx-encode.exe"
@@ -53,6 +59,19 @@ pub fn start_with_binary(
     binary: &Path,
     scratch: &Path,
 ) -> (Option<Client>, crate::app::Encoders) {
+    let cancel = AtomicBool::new(false);
+    start_with_binary_cancellable(binary, scratch, &cancel)
+}
+
+fn start_with_binary_cancellable(
+    binary: &Path,
+    scratch: &Path,
+    cancel: &AtomicBool,
+) -> (Option<Client>, crate::app::Encoders) {
+    if cancel.load(Ordering::Acquire) {
+        return (None, crate::app::Encoders::Unasked);
+    }
+
     // Resolve before the child changes into its scratch working directory.
     let binary = match executable_path(binary) {
         Ok(binary) => binary,
@@ -64,11 +83,18 @@ pub fn start_with_binary(
         Err(error) => return (None, crate::app::Encoders::Unstartable(error.to_string())),
     };
 
-    let greeting = match encoder.ask(crate::wire::Hello {
-        check_mkvmerge: false,
-    }) {
+    let greeting = match encoder.ask_with_cancel(
+        crate::wire::Hello {
+            check_mkvmerge: false,
+        },
+        cancel,
+    ) {
         Ok(greeting) => greeting,
         Err(error) => {
+            if cancel.load(Ordering::Acquire) {
+                encoder.shutdown_fast(FAST_SHUTDOWN_TIMEOUT);
+                return (None, crate::app::Encoders::Unasked);
+            }
             encoder.shutdown();
             return (None, crate::app::Encoders::Unstartable(error.to_string()));
         }
@@ -87,9 +113,13 @@ pub fn start_with_binary(
         );
     }
 
-    let probe = match encoder.ask(crate::wire::Probe {}) {
+    let probe = match encoder.ask_with_cancel(crate::wire::Probe {}, cancel) {
         Ok(probe) => probe,
         Err(error) => {
+            if cancel.load(Ordering::Acquire) {
+                encoder.shutdown_fast(FAST_SHUTDOWN_TIMEOUT);
+                return (None, crate::app::Encoders::Unasked);
+            }
             encoder.shutdown();
             return (None, crate::app::Encoders::Unstartable(error.to_string()));
         }
@@ -100,9 +130,13 @@ pub fn start_with_binary(
         return (None, crate::app::Encoders::NoFfmpeg);
     }
 
-    let mut listing = match encoder.ask(crate::wire::Encoders::default()) {
+    let mut listing = match encoder.ask_with_cancel(crate::wire::Encoders::default(), cancel) {
         Ok(listing) => listing,
         Err(error) => {
+            if cancel.load(Ordering::Acquire) {
+                encoder.shutdown_fast(FAST_SHUTDOWN_TIMEOUT);
+                return (None, crate::app::Encoders::Unasked);
+            }
             encoder.shutdown();
             return (None, crate::app::Encoders::Unstartable(error.to_string()));
         }
@@ -110,9 +144,15 @@ pub fn start_with_binary(
 
     if !listing.encoders.is_empty()
         && !listing.encoders.iter().any(|enc| enc.common)
-        && let Ok(detailed) = encoder.ask(crate::wire::Encoders { detailed: true })
+        && let Ok(detailed) =
+            encoder.ask_with_cancel(crate::wire::Encoders { detailed: true }, cancel)
     {
         listing = detailed;
+    }
+
+    if cancel.load(Ordering::Acquire) {
+        encoder.shutdown_fast(FAST_SHUTDOWN_TIMEOUT);
+        return (None, crate::app::Encoders::Unasked);
     }
 
     let listed = listing
@@ -122,6 +162,149 @@ pub fn start_with_binary(
         .collect();
 
     (Some(encoder), crate::app::Encoders::Ready(listed))
+}
+
+/// Handle to a background `mtx-encode` startup handshake.
+///
+/// Dropping or calling [`Self::shutdown`] cancels any in-flight RPC wait, closes the
+/// child pipe promptly, and joins the worker thread before returning.
+pub struct BackgroundStart {
+    receiver: Option<mpsc::Receiver<(Option<Client>, crate::app::Encoders)>>,
+    cancel: Arc<AtomicBool>,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+impl BackgroundStart {
+    fn spawn_job(binary: Option<PathBuf>, scratch: PathBuf) -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let worker_binary = binary.clone();
+        let worker_scratch = scratch.clone();
+        let (tx, rx) = mpsc::channel();
+        let spawned = thread::Builder::new()
+            .name("mtx-encode-start".to_owned())
+            .spawn(move || {
+                let result =
+                    run_start(worker_binary.as_deref(), &worker_scratch, &worker_cancel);
+                if let Err(mpsc::SendError((Some(mut client), _))) = tx.send(result) {
+                    client.shutdown_fast(FAST_SHUTDOWN_TIMEOUT);
+                }
+            });
+        match spawned {
+            Ok(handle) => Self {
+                receiver: Some(rx),
+                cancel,
+                handle: Some(handle),
+            },
+            Err(_) => {
+                // Fall back synchronously if thread creation fails.
+                let (tx, rx) = mpsc::channel();
+                let _ = tx.send(run_start(binary.as_deref(), &scratch, &cancel));
+                Self {
+                    receiver: Some(rx),
+                    cancel,
+                    handle: None,
+                }
+            }
+        }
+    }
+
+    /// Returns whether startup has not yet been collected.
+    pub fn is_pending(&self) -> bool {
+        self.receiver.is_some()
+    }
+
+    /// Non-blocking poll for the completed sidecar client and encoder listing.
+    pub fn try_take(&mut self) -> Option<(Option<Client>, crate::app::Encoders)> {
+        let rx = self.receiver.as_ref()?;
+        match rx.try_recv() {
+            Ok(result) => {
+                self.receiver = None;
+                if let Some(handle) = self.handle.take() {
+                    let _ = handle.join();
+                }
+                Some(result)
+            }
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.receiver = None;
+                if let Some(handle) = self.handle.take() {
+                    let _ = handle.join();
+                }
+                Some((
+                    None,
+                    crate::app::Encoders::Unstartable(
+                        "encoder startup thread terminated unexpectedly".to_owned(),
+                    ),
+                ))
+            }
+        }
+    }
+
+    /// Blocks until the background startup finishes and returns its result.
+    pub fn wait_take(&mut self) -> Option<(Option<Client>, crate::app::Encoders)> {
+        let rx = self.receiver.take()?;
+        let result = rx.recv().unwrap_or_else(|_| {
+            (
+                None,
+                crate::app::Encoders::Unstartable(
+                    "encoder startup thread terminated unexpectedly".to_owned(),
+                ),
+            )
+        });
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+        Some(result)
+    }
+
+    /// Signals cancellation, drops the receiver, and joins the startup thread.
+    pub fn shutdown(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+        drop(self.receiver.take());
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for BackgroundStart {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn run_start(
+    binary: Option<&Path>,
+    scratch: &Path,
+    cancel: &AtomicBool,
+) -> (Option<Client>, crate::app::Encoders) {
+    if let Some(binary) = binary {
+        return start_with_binary_cancellable(binary, scratch, cancel);
+    }
+    let candidates = candidates();
+    let Some(binary) = candidates.iter().find(|path| is_executable_file(path)) else {
+        return (
+            None,
+            crate::app::Encoders::Missing(
+                candidates
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect(),
+            ),
+        );
+    };
+    start_with_binary_cancellable(binary, scratch, cancel)
+}
+
+/// Discovers and starts `mtx-encode` on a background thread.
+pub fn start_in_background(scratch: PathBuf) -> BackgroundStart {
+    BackgroundStart::spawn_job(None, scratch)
+}
+
+/// Starts an explicit `mtx-encode` binary on a background thread.
+pub fn start_with_binary_in_background(binary: PathBuf, scratch: PathBuf) -> BackgroundStart {
+    BackgroundStart::spawn_job(Some(binary), scratch)
 }
 
 /// Candidate paths for the encoder sidecar, ordered by preference (`MTX_ENCODE`,
@@ -514,6 +697,124 @@ while True:
         assert!(encoders.ready().is_some(), "expected Ready, got {encoders:?}");
         if let Some(mut c) = client.take() {
             c.shutdown();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn background_start_returns_immediately_and_cancels_slow_sidecar() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::Instant;
+
+        let dir = tempfile::tempdir().unwrap();
+        let slow = dir.path().join("slow-sidecar");
+        let slow_script = r#"#!/usr/bin/env python3
+import sys, json, time
+
+def send(obj):
+    body = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
+    sys.stdout.buffer.flush()
+
+while True:
+    line = sys.stdin.readline()
+    if not line:
+        break
+    if line.startswith("Content-Length:"):
+        length = int(line.split(":")[1].strip())
+        sys.stdin.readline()
+        body = json.loads(sys.stdin.read(length))
+        id = body.get("id")
+        method = body.get("method")
+        if method == "core.hello":
+            send({"jsonrpc": "2.0", "id": id, "result": {"protocol": 2, "version": "0.1.0", "capabilities": ["encode", "passthrough", "notifications"]}})
+        elif method == "encode.probe":
+            send({"jsonrpc": "2.0", "id": id, "result": {"available": True}})
+        elif method == "encode.encoders":
+            time.sleep(0.25)
+            send({"jsonrpc": "2.0", "id": id, "result": {"encoders": [{"name": "libopus", "description": "Opus", "common": True, "lossless": False}]}})
+        elif method == "core.shutdown":
+            send({"jsonrpc": "2.0", "id": id, "result": {"stopping": True}})
+            break
+"#;
+        std::fs::write(&slow, slow_script).unwrap();
+        std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut bg = start_with_binary_in_background(slow, dir.path().to_path_buf());
+        assert!(bg.is_pending());
+        assert!(bg.try_take().is_none(), "background start should not block immediately");
+        let (mut client, encoders) = bg.wait_take().expect("result");
+        assert!(encoders.ready().is_some(), "expected Ready, got {encoders:?}");
+        if let Some(mut c) = client.take() {
+            c.shutdown();
+        }
+
+        // Cancellation test: sidecar sleeps 30s on encode.encoders; shutdown must reap promptly.
+        let pid_file = dir.path().join("hung.pid");
+        let hung = dir.path().join("hung-sidecar");
+        let hung_script = format!(
+            r#"#!/usr/bin/env python3
+import os, sys, json, time
+
+open({pid_file:?}, "w").write(str(os.getpid()))
+
+def send(obj):
+    body = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {{len(body)}}\r\n\r\n".encode("ascii") + body)
+    sys.stdout.buffer.flush()
+
+while True:
+    line = sys.stdin.readline()
+    if not line:
+        break
+    if line.startswith("Content-Length:"):
+        length = int(line.split(":")[1].strip())
+        sys.stdin.readline()
+        body = json.loads(sys.stdin.read(length))
+        id = body.get("id")
+        method = body.get("method")
+        if method == "core.hello":
+            send({{"jsonrpc": "2.0", "id": id, "result": {{"protocol": 2, "version": "0.1.0", "capabilities": ["encode", "passthrough", "notifications"]}}}})
+        elif method == "encode.probe":
+            send({{"jsonrpc": "2.0", "id": id, "result": {{"available": True}}}})
+        elif method == "encode.encoders":
+            time.sleep(30)
+            send({{"jsonrpc": "2.0", "id": id, "result": {{"encoders": []}}}})
+"#,
+            pid_file = pid_file.to_string_lossy()
+        );
+        std::fs::write(&hung, hung_script).unwrap();
+        std::fs::set_permissions(&hung, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut bg = start_with_binary_in_background(hung, dir.path().to_path_buf());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let pid: i32 = loop {
+            if let Ok(text) = std::fs::read_to_string(&pid_file)
+                && let Ok(parsed) = text.trim().parse::<i32>()
+            {
+                break parsed;
+            }
+            assert!(Instant::now() < deadline, "hung sidecar did not write pid file");
+            thread::sleep(Duration::from_millis(10));
+        };
+
+        let cancel_started = Instant::now();
+        bg.shutdown();
+        assert!(
+            cancel_started.elapsed() < Duration::from_secs(2),
+            "background cancel took too long: {:?}",
+            cancel_started.elapsed()
+        );
+
+        let reap_deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            // SAFETY: signal 0 only checks process existence.
+            let alive = unsafe { libc::kill(pid, 0) } == 0;
+            if !alive {
+                break;
+            }
+            assert!(Instant::now() < reap_deadline, "cancelled sidecar pid {pid} still alive");
+            thread::sleep(Duration::from_millis(10));
         }
     }
 }
