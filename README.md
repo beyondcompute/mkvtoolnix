@@ -5,6 +5,8 @@
 >
 > Early-stage release, not curated by a C++ specialist. Be careful and keep a backup of irreplaceable data.
 
+![screenshot](doc/frontend-decoupling/screenshot.webp)
+
 Extracted muxing, merge configuration, defaults and undo functionality
 from the Qt GUI codebase into a C++ JSON-RPC core (`mkvtoolnix-core`).
 Did not rewrite the core, seeking to maintain the ability to stay up to date with upstream.
