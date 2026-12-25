@@ -25,6 +25,23 @@ managing cover art, plus chapter/tag editing in `$EDITOR`.
 
 [TUI manual here](tui-rust/README.md).
 
+## Installation
+
+**Homebrew** (macOS & Linux):
+
+```sh
+brew install beyondcompute/tap/mkvtui
+```
+
+**Linux prebuilt tarball** (`x86_64` and `arm64`, from [Releases](https://github.com/beyondcompute/mkvtoolnix/releases)):
+
+```sh
+mkdir -p ~/.local
+tar -xzf mkvtui-*-linux-<arch>.tar.gz -C ~/.local --strip-components=1
+```
+
+Keep the extracted `bin/` and `libexec/mkvtui/` layout together (`~/.local/bin/mkvtui` symlinks into `libexec/mkvtui/`). Install `ffmpeg` separately if you want audio re-encoding inside `mkvtui`.
+
 <details>
 <summary><strong>Fun code stats</strong></summary>
 
