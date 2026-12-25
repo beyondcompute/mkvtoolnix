@@ -892,6 +892,59 @@ mod tests {
     }
 
     #[test]
+    fn tags_header_row_pairs_space_enter_and_labels_clear() {
+        let keymap = crate::keys::default_keymap();
+        let arranged_for = |copy: bool| -> Vec<Hint> {
+            let state: crate::model::State = serde_json::from_str(&format!(
+                r#"{{"files":[{{"id":"f0","fileName":"/tmp/a.mkv"}}],
+                    "tracks":[{{"id":"t0","type":"audio","file":"f0","codec":"AC-3","copy":true}},
+                              {{"id":"t1","type":"tags","file":"f0","for":"t0","copy":{copy}}}]}}"#
+            ))
+            .expect("a state");
+            let mut app = crate::app::App::new(state);
+            app.set_viewport(10, 10, 10, 10);
+            let captions = app
+                .rows()
+                .iter()
+                .position(|row| matches!(row, crate::app::Row::TagsCaptions))
+                .expect("captions row must exist");
+            app.tracks.move_to(captions, 10, 10);
+
+            let hints = crate::hints::bar_hints(&app, &keymap);
+            arranged(&hints).into_iter().cloned().collect()
+        };
+
+        let checked = arranged_for(true);
+        let pair = checked
+            .iter()
+            .find(|hint| hint.key == "space/enter")
+            .expect("space/enter hint must be present on tags header");
+        assert_eq!(pair.label, "all tags");
+        assert_eq!(pair.action, Some(crate::app::Action::ToggleCopy));
+        assert!(
+            !checked.iter().any(|hint| matches!(hint.key, "space" | "enter")),
+            "space and enter must not appear separately: {checked:?}"
+        );
+        let clear = checked
+            .iter()
+            .find(|hint| hint.key == "ctrl+u")
+            .expect("ctrl+u hint must be present when tags are checked");
+        assert_eq!(clear.label, "clear");
+
+        let unchecked = arranged_for(false);
+        assert!(
+            unchecked
+                .iter()
+                .any(|hint| hint.key == "space/enter" && hint.label == "all tags"),
+            "space/enter all tags must remain when tags are unchecked: {unchecked:?}"
+        );
+        assert!(
+            !unchecked.iter().any(|hint| hint.key == "ctrl+u"),
+            "ctrl+u must hide when no tags are checked: {unchecked:?}"
+        );
+    }
+
+    #[test]
     fn the_keys_that_hand_the_row_elsewhere_are_the_emphasised_ones() {
         let theme = crate::theme::Theme::dark();
         let layout = crate::layout::Layout::default();

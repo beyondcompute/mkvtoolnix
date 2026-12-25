@@ -649,7 +649,11 @@ impl App {
 
     /// Contextual status-bar label and availability for `action`.
     pub fn reads_as(&self, action: Action) -> (&'static str, bool) {
-        let doing = self.delegation_of(action).unwrap_or(action);
+        let doing = match (action, self.delegation_of(action)) {
+            (Action::ClearCell, Some(Action::ToggleAllTags)) => Action::ClearCell,
+            (_, Some(delegated)) => delegated,
+            (_, None) => action,
+        };
 
         (self.names(doing), self.is_available(action))
     }

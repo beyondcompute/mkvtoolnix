@@ -4,14 +4,36 @@ use crate::{app, keys, ui};
 
 /// Builds status-bar hints from `keymap` for the active keyboard mode.
 pub fn bar_hints(application: &app::App, keymap: &[keys::Binding]) -> Vec<ui::Hint> {
-    keys::hints(keymap)
+    let grouped = keys::hints(keymap);
+    let pair_all_tags = !application.mode().owns_the_keyboard()
+        && application.delegation_of(app::Action::ToggleCopy) == Some(app::Action::ToggleAllTags)
+        && application.delegation_of(app::Action::Edit) == Some(app::Action::ToggleAllTags)
+        && grouped
+            .iter()
+            .any(|(key, actions)| *key == "space" && actions.as_slice() == [app::Action::ToggleCopy])
+        && grouped
+            .iter()
+            .any(|(key, actions)| *key == "enter" && actions.as_slice() == [app::Action::Edit]);
+
+    grouped
         .into_iter()
         .filter_map(|(hint, actions)| {
             if hint == "f/t/p/d" && application.cell_takes_text() {
                 return None;
             }
+            if pair_all_tags && hint == "enter" && actions.as_slice() == [app::Action::Edit] {
+                return None;
+            }
 
             let (label, available) = hint_state(application, keymap, hint, &actions);
+            let key = if pair_all_tags
+                && hint == "space"
+                && actions.as_slice() == [app::Action::ToggleCopy]
+            {
+                "space/enter"
+            } else {
+                hint
+            };
 
             let scope = actions
                 .first()
@@ -30,7 +52,7 @@ pub fn bar_hints(application: &app::App, keymap: &[keys::Binding]) -> Vec<ui::Hi
                         && application.activity() == app::Activity::Extracting));
 
             Some(ui::Hint {
-                key: hint,
+                key,
                 label,
                 available,
                 scope,
