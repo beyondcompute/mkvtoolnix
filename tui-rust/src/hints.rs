@@ -308,7 +308,8 @@ mod tests {
             serde_json::from_str(
                 r#"{"files":[{"id":"f0","fileName":"/tmp/a.mkv"}],
                     "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AC-3","name":"x","language":"en"},
-                              {"id":"t1","type":"chapters","file":"f0"}]}"#,
+                              {"id":"t1","type":"chapters","file":"f0"},
+                              {"id":"t2","type":"attachment","name":"poster.jpg","file":"f0"}]}"#,
             )
             .expect("a state"),
         );
@@ -328,6 +329,22 @@ mod tests {
             hint_state(&application, &keymap, edit, editing).0,
             "edit chapters",
             "x opens the chapters on a chapters row and should say so"
+        );
+
+        let attachment_row = application
+            .rows()
+            .iter()
+            .position(|row| {
+                row.track()
+                    .and_then(|idx| application.state.track(idx))
+                    .is_some_and(|track| track.id == "t2")
+            })
+            .expect("attachment row");
+        application.tracks.move_to(attachment_row, 10, 10);
+        assert_eq!(
+            hint_state(&application, &keymap, edit, editing).0,
+            "edit track",
+            "x uses the generic edit track label on attachments"
         );
     }
 

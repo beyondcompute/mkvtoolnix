@@ -688,7 +688,6 @@ impl App {
             Action::EditRow => match self.current_track() {
                 Some(track) if track.is_chapters() => "edit chapters",
                 Some(track) if track.is_tags_row() => "edit tags",
-                Some(track) if track.is_attachment() => "edit attachment",
                 _ => "edit track",
             },
 
