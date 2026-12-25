@@ -659,7 +659,7 @@ impl App {
             Action::ToggleAppended => {
                 match self.file_under_cursor().is_some_and(|file| file.appended) {
                     true => "un-append",
-                    false => "append",
+                    false => "append up",
                 }
             }
 

@@ -215,7 +215,6 @@ impl Action {
             | Self::Open
             | Self::OpenAttachments
             | Self::Save
-            | Self::Append
             | Self::CoverArt
             | Self::Undo
             | Self::Redo => Rank::Standing,
@@ -225,6 +224,7 @@ impl Action {
             | Self::Edit
             | Self::ClearCell
             | Self::Reorder(_)
+            | Self::Append
             | Self::ToggleAppended
             | Self::CloseFile
             | Self::RemoveAttachment

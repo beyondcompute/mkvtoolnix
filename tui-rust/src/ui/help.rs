@@ -78,7 +78,7 @@ fn sections_for() -> (Section, Section, Section, Section) {
     let mut files = Vec::new();
     for (action, label) in [
         (Action::Append, None),
-        (Action::ToggleAppended, Some("append / un-append")),
+        (Action::ToggleAppended, Some("append up / un-append")),
         (Action::ClearCell, Some(Action::CloseFile.label())),
         (Action::Reorder(Direction::Up), None),
     ] {

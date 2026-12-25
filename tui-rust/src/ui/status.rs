@@ -795,6 +795,58 @@ mod tests {
     }
 
     #[test]
+    fn append_and_toggle_appended_stay_adjacent_after_reorder_on_files() {
+        let pairs_for = |appended: bool| -> Vec<(&'static str, &'static str)> {
+            let state: crate::model::State = serde_json::from_str(&format!(
+                r#"{{"files":[{{"id":"f0","fileName":"/tmp/part1.mkv"}},{{"id":"f1","fileName":"/tmp/part2.mkv","appended":{appended}}}],
+                    "tracks":[{{"id":"t0","type":"video","file":"f0","copy":true}},{{"id":"t1","type":"video","file":"f1","copy":true}}]}}"#
+            ))
+            .expect("a state");
+            let mut app = crate::app::App::new(state);
+            app.set_viewport(10, 10, 10, 10);
+            app.act(crate::app::Action::Focus(crate::app::Pane::Files));
+            app.act(crate::app::Action::MoveCursor(crate::app::Direction::Down));
+
+            let keymap = crate::keys::default_keymap();
+            let hints = crate::hints::bar_hints(&app, &keymap);
+            arranged(&hints)
+                .iter()
+                .map(|hint| (hint.key, hint.label))
+                .collect()
+        };
+
+        let unappended = pairs_for(false);
+        let reorder_at = unappended
+            .iter()
+            .position(|(key, _)| *key == "< >")
+            .expect("reorder hint must be present on second file");
+        let a_at = unappended
+            .iter()
+            .position(|(key, _)| *key == "a")
+            .expect("append hint must be present on Files");
+        assert!(
+            reorder_at < a_at,
+            "reorder must precede append rather than splitting a and ctrl+a: {unappended:?}"
+        );
+        assert_eq!(
+            &unappended[a_at..a_at + 2],
+            &[("a", "append"), ("ctrl+a", "append up")],
+            "a and ctrl+a must stay adjacent with distinct labels: {unappended:?}"
+        );
+
+        let appended = pairs_for(true);
+        let a_at = appended
+            .iter()
+            .position(|(key, _)| *key == "a")
+            .expect("append hint must be present on appended file");
+        assert_eq!(
+            &appended[a_at..a_at + 2],
+            &[("a", "append"), ("ctrl+a", "un-append")],
+            "appended file must label ctrl+a as un-append right after a: {appended:?}"
+        );
+    }
+
+    #[test]
     fn the_keys_that_hand_the_row_elsewhere_are_the_emphasised_ones() {
         let theme = crate::theme::Theme::dark();
         let layout = crate::layout::Layout::default();
