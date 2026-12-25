@@ -92,7 +92,7 @@ impl App {
         Some(self.editable[next])
     }
 
-    pub(super) fn look_at(&mut self, focus: Focus) {
+    fn set_focus(&mut self, focus: Focus) {
         if self.focus_has_content(focus) {
             if focus == Focus::Properties && self.focus != Focus::Properties {
                 let still_a_field = self
@@ -111,6 +111,19 @@ impl App {
                 Focus::Properties => self.column = Side::Right,
                 Focus::Files | Focus::Destination => {}
             }
+        }
+    }
+
+    fn should_follow_source_after_focus(&self, was: Focus) -> bool {
+        was != self.focus
+            && (was == Focus::Files || matches!(self.focus, Focus::Tracks | Focus::Properties))
+    }
+
+    pub(super) fn look_at(&mut self, focus: Focus) {
+        let was = self.focus;
+        self.set_focus(focus);
+        if self.should_follow_source_after_focus(was) {
+            self.follow_source_file();
         }
     }
 
@@ -553,8 +566,9 @@ impl App {
                 index,
                 take_focus,
             } => {
+                let was_focus = self.focus;
                 if take_focus {
-                    self.look_at(focus);
+                    self.set_focus(focus);
                 }
                 let track_moved = focus == Focus::Tracks && index != self.tracks.cursor();
                 if track_moved {
@@ -571,7 +585,7 @@ impl App {
                 }
 
                 self.settle_focus();
-                if track_moved {
+                if track_moved || self.should_follow_source_after_focus(was_focus) {
                     self.follow_source_file();
                 }
             }
@@ -661,6 +675,7 @@ impl App {
             return;
         };
         let len = self.state.files.len();
+        self.files.follow(len, rows);
         let offset = self.files.offset();
         if index < offset {
             self.files.scroll_to(index, len, rows);

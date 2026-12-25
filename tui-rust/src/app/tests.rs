@@ -5116,3 +5116,90 @@ use unicode_segmentation::UnicodeSegmentation;
         app.set_viewport(10, 3, 10, 0);
         assert_eq!(app.files.offset(), 3);
     }
+
+    #[test]
+    fn leaving_files_or_returning_from_properties_restores_source_file_in_files_pane() {
+        let make_app = || {
+            let files: Vec<serde_json::Value> = (0..6)
+                .map(|i| {
+                    serde_json::json!({"id": format!("f{i}"), "fileName": format!("/dir/file_{i}.mkv")})
+                })
+                .collect();
+            let tracks: Vec<serde_json::Value> = (0..6)
+                .map(|i| {
+                    serde_json::json!({"id": format!("t{i}"), "type": "video", "copy": true, "file": format!("f{i}")})
+                })
+                .collect();
+            let state = serde_json::from_value(serde_json::json!({
+                "global": {"destination": "/tmp/out.mkv"},
+                "files": files,
+                "tracks": tracks,
+            }))
+            .expect("fixture");
+
+            let mut app = App::new(state);
+            app.set_pane_visibility(true, true);
+            app.set_viewport(10, 3, 10, 1);
+            app.set_property_lines(vec![Some("name".to_owned())]);
+            app.set_editable_columns(vec![crate::layout::Column::Copy]);
+            app
+        };
+
+        // 1. Properties -> Up into Files -> Down back to Properties -> Left to Tracks.
+        let mut app = make_app();
+        app.act(Action::Focus(Pane::Properties));
+        app.act(Action::MoveCursor(Direction::Up));
+        app.set_viewport(10, 3, 10, 1);
+        assert_eq!((app.focus(), app.files.offset()), (Focus::Files, 3));
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!((app.focus(), app.files.offset()), (Focus::Properties, 0));
+        app.act(Action::CrossPane(Side::Left));
+        app.set_viewport(10, 3, 10, 1);
+        assert_eq!((app.focus(), app.files.offset()), (Focus::Tracks, 0));
+
+        // 2. Same-track bounce: Up into Files, frame renders, Down back to Track 0.
+        let mut app = make_app();
+        app.act(Action::MoveCursor(Direction::Up));
+        app.set_viewport(10, 3, 10, 1);
+        assert_eq!((app.focus(), app.files.offset()), (Focus::Files, 3));
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!(
+            (app.focus(), app.tracks.cursor(), app.files.offset()),
+            (Focus::Tracks, 0, 0)
+        );
+        app.set_viewport(10, 3, 10, 1);
+        assert_eq!(app.files.offset(), 0);
+
+        // 3. Same-frame bounce: Up then Down on Track 0 before any intermediate viewport update.
+        let mut app = make_app();
+        app.act(Action::MoveCursor(Direction::Up));
+        app.act(Action::MoveCursor(Direction::Down));
+        app.set_viewport(10, 3, 10, 1);
+        assert_eq!(
+            (app.focus(), app.tracks.cursor(), app.files.offset()),
+            (Focus::Tracks, 0, 0)
+        );
+
+        // 4. Leaving Files via `t` (`Focus(Tracks)`) and clicking a cell on Track 0.
+        let mut app = make_app();
+        app.act(Action::MoveCursor(Direction::Up));
+        app.set_viewport(10, 3, 10, 1);
+        assert_eq!(app.files.offset(), 3);
+        app.act(Action::Focus(Pane::Tracks));
+        assert_eq!((app.focus(), app.files.offset()), (Focus::Tracks, 0));
+
+        let mut app = make_app();
+        app.act(Action::MoveCursor(Direction::Up));
+        app.set_viewport(10, 3, 10, 1);
+        assert_eq!(app.files.offset(), 3);
+        app.act(Action::PointCell(0, crate::layout::Column::Copy));
+        assert_eq!((app.focus(), app.files.offset()), (Focus::Tracks, 0));
+
+        // 5. Returning from Properties via Left after manual scroll in Files restores `▸`.
+        let mut app = make_app();
+        app.act(Action::Focus(Pane::Properties));
+        app.act(Action::ScrollTo(Pane::Files, 3));
+        assert_eq!(app.files.offset(), 3);
+        app.act(Action::CrossPane(Side::Left));
+        assert_eq!((app.focus(), app.files.offset()), (Focus::Tracks, 0));
+    }
