@@ -5,7 +5,7 @@
 >
 > Early-stage release, not curated by a C++ specialist. Be careful and keep a backup of irreplaceable data.
 
-![screenshot](doc/frontend-decoupling/screenshot.webp)
+<img src="doc/frontend-decoupling/screenshot.webp" alt="mkvtui screenshot" width="840">
 
 Extracted muxing, merge configuration, defaults and undo functionality
 from the Qt GUI codebase into a C++ JSON-RPC core (`mkvtoolnix-core`).
@@ -109,6 +109,9 @@ third-party license notices remain in
 ## Documentation
 
 - [TUI user guide](tui-rust/README.md) — running and using `mkvtui`
+- [TUI theme gallery (html)](https://beyondcompute.github.io/mkvtoolnix/theme-gallery/) —
+  interactive Dark, Light and Plain theme previews (or generate locally with
+  `just tui-gallery --open`)
 - [Frontend decoupling and engineering docs](doc/frontend-decoupling/README.md) —
   architecture, TUI boundaries, RPC contracts, design decisions, encoder sidecar,
   testing strategy and learnings
