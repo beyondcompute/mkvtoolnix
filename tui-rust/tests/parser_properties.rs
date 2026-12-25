@@ -182,6 +182,19 @@ proptest! {
     }
 
     #[test]
+    fn vt_input_never_panics_on_arbitrary_chunked_bytes(
+        chunks in prop::collection::vec(prop::collection::vec(any::<u8>(), 0..=32), 0..=16),
+    ) {
+        let mut parser = mkvtui::runtime::vt_input::VtParser::new();
+        for chunk in chunks {
+            parser.feed(&chunk);
+            while parser.next_event().is_some() {}
+        }
+        parser.flush_escape();
+        while parser.next_event().is_some() {}
+    }
+
+    #[test]
     fn rpc_framing_chunking_eintr_and_bad_headers(
         bodies in prop::collection::vec(prop::collection::vec(any::<u8>(), 0..=2048), 1..=5),
         splits in prop::collection::vec(1usize..=7, 1..=8),

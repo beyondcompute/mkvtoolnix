@@ -1903,3 +1903,38 @@ fn pty_eof_without_sighup_exits_cleanly_and_reaps_children() {
     wait_pid_dead(core_pid, "core after PTY EOF", Duration::from_secs(5));
     wait_pid_dead(enc_pid, "encoder after PTY EOF", Duration::from_secs(5));
 }
+
+#[test]
+fn pty_zero_coord_sgr_mouse_and_filtered_sequences_never_crash_or_exit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut session = PtySession::spawn(&["--keys"], [("TERM", "xterm-256color")], dir.path(), true);
+    session.wait_for_plain("Press keys;", Duration::from_secs(5));
+
+    // macOS Terminal.app emits 0-based SGR coordinates at top/left edges;
+    // crossterm 0.28.1 panicked with `0u16 - 1` underflow on these.
+    for seq in [
+        b"\x1b[<35;0;0M".as_slice(),
+        b"\x1b[<35;123;0M".as_slice(),
+        b"\x1b[<32;0;27M".as_slice(),
+    ] {
+        session.write_bytes(seq);
+    }
+    // Rapid filtered private CSI sequences previously triggered empty-poll exits or hung.
+    for _ in 0..20 {
+        session.write_bytes(b"\x1b[?62;c");
+    }
+    for _ in 0..20 {
+        session.write_bytes(b"\x1b[?0u");
+    }
+    for _ in 0..20 {
+        session.write_bytes(b"\x1b[?999;1R");
+    }
+
+    let mark = session.raw_len();
+    session.write_bytes(b"a");
+    session.wait_for_plain_since(mark, "Char('a')", Duration::from_secs(5));
+    session.write_bytes(b"q");
+    let status = session.wait_exit(Duration::from_secs(5));
+    assert!(status.success(), "expected clean exit, got {status:?}");
+    assert!(session.term_is_cooked(), "terminal must return to cooked mode");
+}

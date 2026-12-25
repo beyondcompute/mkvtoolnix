@@ -10,27 +10,22 @@ use std::path::{Path, PathBuf};
 /// If `LeaveAlternateScreen` succeeds but `disable_raw_mode` fails, it restores
 /// the alternate screen to avoid leaving the terminal in a broken state.
 pub fn release() -> Result<(), String> {
-    use crossterm::event::{DisableBracketedPaste, DisableMouseCapture};
+    use crossterm::event::DisableBracketedPaste;
     use crossterm::terminal::{disable_raw_mode, LeaveAlternateScreen};
 
     crate::keys::pop_keyboard_enhancement();
-    let screen_left = crossterm::execute!(
-        std::io::stdout(),
-        DisableBracketedPaste,
-        DisableMouseCapture,
-        LeaveAlternateScreen
-    );
+    let mut out = std::io::stdout();
+    let _ = crossterm::execute!(out, DisableBracketedPaste);
+    let _ = crate::keys::disable_mouse_capture(&mut out);
+    let screen_left = crossterm::execute!(out, LeaveAlternateScreen);
     if let Err(e) = screen_left {
         return Err(e.to_string());
     }
 
     if let Err(e) = disable_raw_mode() {
-        let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen);
-        let _ = crossterm::execute!(
-            std::io::stdout(),
-            crossterm::event::EnableMouseCapture,
-            crossterm::event::EnableBracketedPaste
-        );
+        let _ = crossterm::execute!(out, crossterm::terminal::EnterAlternateScreen);
+        let _ = crate::keys::enable_mouse_capture(&mut out);
+        let _ = crossterm::execute!(out, crossterm::event::EnableBracketedPaste);
         let _ = crate::keys::push_keyboard_enhancement();
         return Err(e.to_string());
     }
@@ -39,13 +34,15 @@ pub fn release() -> Result<(), String> {
 }
 
 pub fn reclaim() -> Result<(), String> {
-    use crossterm::event::{EnableBracketedPaste, EnableMouseCapture};
+    use crossterm::event::EnableBracketedPaste;
     use crossterm::terminal::{enable_raw_mode, EnterAlternateScreen};
 
     enable_raw_mode().map_err(|e| e.to_string())?;
-    crossterm::execute!(std::io::stdout(), EnterAlternateScreen).map_err(|e| e.to_string())?;
+    let mut out = std::io::stdout();
+    crossterm::execute!(out, EnterAlternateScreen).map_err(|e| e.to_string())?;
 
-    let _ = crossterm::execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste);
+    let _ = crate::keys::enable_mouse_capture(&mut out);
+    let _ = crossterm::execute!(out, EnableBracketedPaste);
     let _ = crate::keys::push_keyboard_enhancement();
     Ok(())
 }

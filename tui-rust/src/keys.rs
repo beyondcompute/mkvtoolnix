@@ -198,6 +198,35 @@ pub fn pop_keyboard_enhancement() {
     }
 }
 
+/// Enables mouse clicks, wheel, and button-held drag reporting with SGR coordinates.
+///
+/// Deliberately omits `?1003h` (all-motion hover tracking), which `mkvtui` never
+/// handles and which floods stdin with `35;col;rowM` reports on pointer movement.
+pub fn enable_mouse_capture<W: std::io::Write>(out: &mut W) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        out.write_all(b"\x1b[?1000h\x1b[?1002h\x1b[?1006h")?;
+        out.flush()
+    }
+    #[cfg(not(unix))]
+    {
+        crossterm::execute!(out, crossterm::event::EnableMouseCapture)
+    }
+}
+
+/// Disables all mouse tracking modes (`?1006`, `?1015`, `?1003`, `?1002`, `?1000`).
+pub fn disable_mouse_capture<W: std::io::Write>(out: &mut W) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        out.write_all(b"\x1b[?1006l\x1b[?1015l\x1b[?1003l\x1b[?1002l\x1b[?1000l")?;
+        out.flush()
+    }
+    #[cfg(not(unix))]
+    {
+        crossterm::execute!(out, crossterm::event::DisableMouseCapture)
+    }
+}
+
 /// Returns whether `(code, modifiers)` matches `(binding_code, binding_modifiers)`.
 ///
 /// Ignores `SHIFT` only on non-control, non-space, non-lowercase `KeyCode::Char(_)`
@@ -780,5 +809,30 @@ mod tests {
             action_for(&keymap, KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)),
             Some(Action::CyclePane(Direction::Up))
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mouse_capture_enables_button_drag_sgr_without_hover_and_disables_all_modes() {
+        let mut enabled = Vec::new();
+        enable_mouse_capture(&mut enabled).expect("enable mouse capture");
+        let enabled_str = String::from_utf8(enabled).expect("utf-8");
+        assert!(enabled_str.contains("\x1b[?1000h"), "{enabled_str:?}");
+        assert!(enabled_str.contains("\x1b[?1002h"), "{enabled_str:?}");
+        assert!(enabled_str.contains("\x1b[?1006h"), "{enabled_str:?}");
+        assert!(
+            !enabled_str.contains("\x1b[?1003h"),
+            "all-motion hover tracking must stay disabled: {enabled_str:?}"
+        );
+
+        let mut disabled = Vec::new();
+        disable_mouse_capture(&mut disabled).expect("disable mouse capture");
+        let disabled_str = String::from_utf8(disabled).expect("utf-8");
+        for code in ["?1006l", "?1015l", "?1003l", "?1002l", "?1000l"] {
+            assert!(
+                disabled_str.contains(code),
+                "disable_mouse_capture must reset {code}: {disabled_str:?}"
+            );
+        }
     }
 }

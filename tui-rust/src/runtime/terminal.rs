@@ -288,17 +288,10 @@ fn wait_stdin(remaining: std::time::Duration) -> std::io::Result<StdinWait> {
         };
     }
     if (pfd.revents & (libc::POLLHUP | libc::POLLERR)) != 0 {
-        // Never enter crossterm after POLLHUP: draining to EOF traps mio.rs at 100% CPU.
         return Ok(StdinWait::Hangup);
     }
     if (pfd.revents & libc::POLLIN) == 0 {
         return Ok(StdinWait::Timeout);
-    }
-    let mut available: libc::c_int = 0;
-    if unsafe { libc::ioctl(libc::STDIN_FILENO, libc::FIONREAD, &mut available) } == 0
-        && available == 0
-    {
-        return Ok(StdinWait::Hangup);
     }
     Ok(StdinWait::Ready)
 }
@@ -308,7 +301,30 @@ fn stdin_pty_hung_up() -> bool {
     if unsafe { libc::isatty(libc::STDIN_FILENO) } == 0 {
         return false;
     }
-    matches!(wait_stdin(std::time::Duration::ZERO), Ok(StdinWait::Hangup))
+    let mut pfd = libc::pollfd {
+        fd: libc::STDIN_FILENO,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let ready = unsafe { libc::poll(&mut pfd, 1, 0) };
+    if ready <= 0 {
+        return false;
+    }
+    if (pfd.revents & libc::POLLNVAL) != 0 {
+        return unsafe { libc::fcntl(libc::STDIN_FILENO, libc::F_GETFD) } < 0;
+    }
+    if (pfd.revents & (libc::POLLHUP | libc::POLLERR)) != 0 {
+        return true;
+    }
+    if (pfd.revents & libc::POLLIN) != 0 {
+        let mut available: libc::c_int = 0;
+        if unsafe { libc::ioctl(libc::STDIN_FILENO, libc::FIONREAD, &mut available) } == 0
+            && available == 0
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(unix)]
@@ -362,12 +378,17 @@ fn stdin_pty_hung_up() -> bool {
     false
 }
 
-/// Polls crossterm events while exiting cleanly on signals, PTY hangup, or tight EOF spins.
+#[cfg(unix)]
+const ESC_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(25);
+
+/// Polls terminal events while exiting cleanly on signals, PTY hangup, or tight EOF spins.
 #[derive(Debug)]
 pub struct TerminalPoller {
     fast_empty_streak: u32,
     #[cfg(unix)]
-    maybe_buffered: bool,
+    parser: super::vt_input::VtParser,
+    #[cfg(unix)]
+    esc_since: Option<std::time::Instant>,
     #[cfg(unix)]
     last_size: Option<(u16, u16)>,
 }
@@ -383,10 +404,10 @@ impl TerminalPoller {
     pub fn new() -> Self {
         Self {
             fast_empty_streak: 0,
-            // Drain any events left buffered by crossterm's singleton from
-            // `supports_keyboard_enhancement()` on the first poll.
             #[cfg(unix)]
-            maybe_buffered: true,
+            parser: super::vt_input::VtParser::new(),
+            #[cfg(unix)]
+            esc_since: None,
             #[cfg(unix)]
             last_size: terminal_window_size(),
         }
@@ -418,54 +439,88 @@ impl TerminalPoller {
     }
 
     #[cfg(unix)]
-    fn read_crossterm_zero(&mut self) -> std::io::Result<Option<crossterm::event::Event>> {
-        use crossterm::event::{self, Event};
+    fn update_esc_timer(&mut self, now: std::time::Instant) {
+        if self.parser.has_pending_escape() {
+            self.esc_since.get_or_insert(now);
+        } else {
+            self.esc_since = None;
+        }
+    }
 
-        if !event::poll(std::time::Duration::ZERO)? {
-            self.maybe_buffered = false;
-            return Ok(None);
+    #[cfg(unix)]
+    fn pop_parsed_event(&mut self) -> Option<crossterm::event::Event> {
+        let ev = self.parser.next_event()?;
+        if !self.parser.has_pending_escape() {
+            self.esc_since = None;
         }
-        let ev = event::read()?;
-        self.fast_empty_streak = 0;
-        if let Event::Resize(w, h) = ev {
-            self.last_size = Some((w, h));
-        }
-        self.maybe_buffered = true;
-        Ok(Some(ev))
+        Some(ev)
     }
 
     #[cfg(unix)]
     fn poll_unix_tty(&mut self, wait: std::time::Duration) -> std::io::Result<PollOutcome> {
         use std::time::Instant;
 
-        if self.maybe_buffered {
-            if signals::requested() || stdin_pty_hung_up() {
-                return Ok(PollOutcome::Terminate);
-            }
-            match self.read_crossterm_zero() {
-                Ok(Some(ev)) => return Ok(PollOutcome::Event(ev)),
-                Ok(None) => {}
-                Err(error) => return classify_io_error(error),
-            }
+        if let Some(ev) = self.pop_parsed_event() {
+            return Ok(PollOutcome::Event(ev));
+        }
+        if signals::requested() {
+            return Ok(PollOutcome::Terminate);
         }
         if let Some(ev) = self.take_resize_event() {
             return Ok(PollOutcome::Event(ev));
         }
 
         let deadline = Instant::now() + wait;
+        let mut buf = [0u8; 4096];
         loop {
             if signals::requested() {
                 return Ok(PollOutcome::Terminate);
             }
+
+            let now = Instant::now();
+            let esc_left = if self.parser.has_pending_escape() {
+                let started = *self.esc_since.get_or_insert(now);
+                let left = ESC_TIMEOUT.saturating_sub(now.saturating_duration_since(started));
+                if left.is_zero() {
+                    self.parser.flush_escape();
+                    self.esc_since = None;
+                    if let Some(ev) = self.pop_parsed_event() {
+                        return Ok(PollOutcome::Event(ev));
+                    }
+                    None
+                } else {
+                    Some(left)
+                }
+            } else {
+                self.esc_since = None;
+                None
+            };
+
             let remaining = deadline.saturating_duration_since(Instant::now());
-            match wait_stdin(remaining)? {
+            let step_wait = esc_left.map_or(remaining, |left| remaining.min(left));
+
+            match wait_stdin(step_wait)? {
                 StdinWait::Hangup => return Ok(PollOutcome::Terminate),
                 StdinWait::Timeout => {
-                    self.fast_empty_streak = 0;
-                    return Ok(self.take_resize_event().map_or(PollOutcome::Timeout, PollOutcome::Event));
+                    let now = Instant::now();
+                    if self.parser.has_pending_escape()
+                        && let Some(started) = self.esc_since
+                        && now.saturating_duration_since(started) >= ESC_TIMEOUT
+                    {
+                        self.parser.flush_escape();
+                        self.esc_since = None;
+                        if let Some(ev) = self.pop_parsed_event() {
+                            return Ok(PollOutcome::Event(ev));
+                        }
+                    }
+                    if now >= deadline {
+                        return Ok(self
+                            .take_resize_event()
+                            .map_or(PollOutcome::Timeout, PollOutcome::Event));
+                    }
                 }
                 StdinWait::Interrupted => {
-                    if signals::requested() || stdin_pty_hung_up() {
+                    if signals::requested() {
                         return Ok(PollOutcome::Terminate);
                     }
                     if let Some(ev) = self.take_resize_event() {
@@ -476,15 +531,27 @@ impl TerminalPoller {
                     }
                 }
                 StdinWait::Ready => {
-                    self.maybe_buffered = true;
-                    return match self.read_crossterm_zero() {
-                        Ok(Some(ev)) => Ok(PollOutcome::Event(ev)),
-                        Ok(None) => {
-                            let elapsed = wait.saturating_sub(deadline.saturating_duration_since(Instant::now()));
-                            Ok(self.handle_empty_poll(elapsed, wait))
-                        }
-                        Err(error) => classify_io_error(error),
+                    let n = unsafe {
+                        libc::read(libc::STDIN_FILENO, buf.as_mut_ptr().cast(), buf.len())
                     };
+                    if n == 0 {
+                        return Ok(PollOutcome::Terminate);
+                    }
+                    if n < 0 {
+                        let err = std::io::Error::last_os_error();
+                        if err.kind() == std::io::ErrorKind::Interrupted
+                            || err.kind() == std::io::ErrorKind::WouldBlock
+                        {
+                            continue;
+                        }
+                        return classify_io_error(err);
+                    }
+                    self.fast_empty_streak = 0;
+                    self.parser.feed(&buf[..n as usize]);
+                    self.update_esc_timer(Instant::now());
+                    if let Some(ev) = self.pop_parsed_event() {
+                        return Ok(PollOutcome::Event(ev));
+                    }
                 }
             }
         }
@@ -597,6 +664,53 @@ pub fn report_keys() -> Result<(), String> {
     Ok(())
 }
 
+static TERMINAL_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static PANIC_HOOK_INSTALLED: std::sync::Once = std::sync::Once::new();
+
+fn restore_terminal(flush_stdin: bool) -> Result<(), String> {
+    use crossterm::event::DisableBracketedPaste;
+    use crossterm::terminal::{disable_raw_mode, LeaveAlternateScreen};
+    use std::sync::atomic::Ordering;
+
+    if !TERMINAL_ACTIVE.swap(false, Ordering::AcqRel) {
+        return Ok(());
+    }
+
+    release_unambiguous_keys();
+    let mut out = std::io::stdout();
+    let paste_err = crossterm::execute!(out, DisableBracketedPaste).err();
+    let mouse_err = keys::disable_mouse_capture(&mut out).err();
+    let screen_err = crossterm::execute!(out, LeaveAlternateScreen).err();
+
+    #[cfg(unix)]
+    if flush_stdin {
+        // Discard queued mouse/escape bytes so a crash cannot dump them onto the shell prompt.
+        unsafe {
+            libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = flush_stdin;
+
+    // Disable raw mode last so escape sequences above stay unbuffered and ECHO stays off until reset.
+    let raw_err = disable_raw_mode().err();
+
+    paste_err
+        .or(mouse_err)
+        .or(screen_err)
+        .or(raw_err)
+        .map_or(Ok(()), |e| Err(e.to_string()))
+}
+
+struct InteractiveTerminalGuard;
+
+impl Drop for InteractiveTerminalGuard {
+    fn drop(&mut self) {
+        let _ = restore_terminal(false);
+    }
+}
+
 /// Takes over the terminal and runs the interactive event loop until quit.
 #[allow(clippy::too_many_arguments)]
 pub fn interactive(
@@ -610,27 +724,19 @@ pub fn interactive(
     measure: bool,
     scratch: &Path,
 ) -> Result<(), String> {
-    use crossterm::event::{
-        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-    };
-    use crossterm::terminal::{
-        disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
-    };
+    use crossterm::event::EnableBracketedPaste;
+    use crossterm::terminal::{enable_raw_mode, EnterAlternateScreen};
     use ratatui::backend::CrosstermBackend;
     use ratatui::Terminal;
+    use std::sync::atomic::Ordering;
 
-    let previous_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        release_unambiguous_keys();
-        let _ = disable_raw_mode();
-        let _ = crossterm::execute!(
-            std::io::stdout(),
-            DisableBracketedPaste,
-            DisableMouseCapture,
-            LeaveAlternateScreen
-        );
-        previous_hook(info);
-    }));
+    PANIC_HOOK_INSTALLED.call_once(|| {
+        let previous_hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let _ = restore_terminal(true);
+            previous_hook(info);
+        }));
+    });
 
     let _signal_guard = SignalGuard::install();
     if signals::requested() || stdin_pty_hung_up() {
@@ -640,29 +746,24 @@ pub fn interactive(
     enable_raw_mode().map_err(|e| {
         format!("this needs a terminal; try --once to render a single frame instead ({e})")
     })?;
+    TERMINAL_ACTIVE.store(true, Ordering::Release);
+    let _terminal_guard = InteractiveTerminalGuard;
+
     if !signals::requested() && !stdin_pty_hung_up() {
         request_unambiguous_keys();
     }
     let mut out = std::io::stdout();
     if let Err(error) = crossterm::execute!(out, EnterAlternateScreen) {
-        release_unambiguous_keys();
-        let _ = disable_raw_mode();
+        let _ = restore_terminal(false);
         return Err(error.to_string());
     }
-    let _ = crossterm::execute!(out, EnableMouseCapture, EnableBracketedPaste);
+    let _ = keys::enable_mouse_capture(&mut out);
+    let _ = crossterm::execute!(out, EnableBracketedPaste);
 
     let mut terminal = match Terminal::new(CrosstermBackend::new(out)) {
         Ok(terminal) => terminal,
         Err(error) => {
-            release_unambiguous_keys();
-            let _ = disable_raw_mode();
-            let mut out = std::io::stdout();
-            let _ = crossterm::execute!(
-                out,
-                DisableBracketedPaste,
-                DisableMouseCapture,
-                LeaveAlternateScreen
-            );
+            let _ = restore_terminal(false);
             return Err(error.to_string());
         }
     };
@@ -786,20 +887,7 @@ pub fn interactive(
         }
     };
 
-    release_unambiguous_keys();
-    let raw_err = disable_raw_mode().err().map(|e| e.to_string());
-    let screen_err = crossterm::execute!(
-        terminal.backend_mut(),
-        DisableBracketedPaste,
-        DisableMouseCapture,
-        LeaveAlternateScreen
-    )
-    .err()
-    .map(|e| e.to_string());
-    let cleanup = match (raw_err, screen_err) {
-        (None, None) => Ok(()),
-        (Some(e), _) | (None, Some(e)) => Err(e),
-    };
+    let cleanup = restore_terminal(false);
 
     if let Some(mut startup) = encoder_startup.take() {
         startup.shutdown();
