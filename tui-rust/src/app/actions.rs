@@ -215,7 +215,6 @@ impl Action {
             | Self::Open
             | Self::OpenAttachments
             | Self::Save
-            | Self::CoverArt
             | Self::Undo
             | Self::Redo => Rank::Standing,
 
@@ -233,7 +232,8 @@ impl Action {
             | Self::EditRow
             | Self::EditColumn
             | Self::CycleLog
-            | Self::View => Rank::Working,
+            | Self::View
+            | Self::CoverArt => Rank::Working,
 
             Self::MoveCursor(_)
             | Self::CyclePane(_)

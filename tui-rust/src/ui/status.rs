@@ -847,6 +847,51 @@ mod tests {
     }
 
     #[test]
+    fn cover_art_stays_in_row_tier_beside_view_on_image_attachment() {
+        let state: crate::model::State = serde_json::from_str(
+            r#"{"global":{"destination":"/tmp/out.mkv","webm":false,"effectiveWebm":false},
+                "files":[{"id":"f0","fileName":"/tmp/movie.mkv"}],
+                "tracks":[{"id":"a0","type":"attachment","file":"f0","codec":"image/jpeg","name":"poster.jpg","originalName":"poster.jpg","copy":true}]}"#,
+        )
+        .expect("a state");
+        let mut app = crate::app::App::new(state);
+        app.learn_desktop(true);
+        app.set_viewport(10, 10, 10, 10);
+        let row_at = app
+            .rows()
+            .iter()
+            .position(|row| {
+                row.track()
+                    .and_then(|track| app.state.track(track))
+                    .is_some_and(|track| track.id == "a0")
+            })
+            .expect("attachment row must exist");
+        app.tracks.move_to(row_at, 10, 10);
+
+        let keymap = crate::keys::default_keymap();
+        let hints = crate::hints::bar_hints(&app, &keymap);
+        let keys: Vec<&'static str> = arranged(&hints).iter().map(|hint| hint.key).collect();
+
+        let space_at = keys
+            .iter()
+            .position(|key| *key == "space")
+            .expect("space hint must be present on attachment");
+        let v_at = keys
+            .iter()
+            .position(|key| *key == "v")
+            .expect("view hint must be present on attachment");
+        assert!(
+            space_at < v_at,
+            "space must precede view and cover art: {keys:?}"
+        );
+        assert_eq!(
+            &keys[v_at..v_at + 2],
+            &["v", "c"],
+            "cover art must sit in the row tier right after view: {keys:?}"
+        );
+    }
+
+    #[test]
     fn the_keys_that_hand_the_row_elsewhere_are_the_emphasised_ones() {
         let theme = crate::theme::Theme::dark();
         let layout = crate::layout::Layout::default();
