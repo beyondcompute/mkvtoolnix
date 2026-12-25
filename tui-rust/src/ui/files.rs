@@ -19,6 +19,8 @@ const CHANGED: &str = "≠";
 const MARK_WIDTH: usize = 2;
 /// Left-gutter pointer marking the source file of the row under the track cursor.
 const SOURCE: &str = "▸";
+/// Floor width for the `container` column (`"container"` + 1 cell).
+const BASE_CONTAINER_WIDTH: usize = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FileBadge {
@@ -43,6 +45,37 @@ impl FileBadge {
             Self::None
         }
     }
+}
+
+/// Allocates `(name_width, container_width)` so filenames take priority and `container`
+/// borrows only leftover slack past its 10-cell floor.
+fn column_widths(
+    files: &[crate::model::File],
+    content_width: usize,
+    size_width: usize,
+) -> (usize, usize) {
+    let available = content_width.saturating_sub(size_width + MARK_WIDTH + 2);
+    let widest_name = files
+        .iter()
+        .map(|file| {
+            let prefix = if file.appended { 3 } else { 0 };
+            prefix + display_width(&super::single_line(file.base_name()))
+        })
+        .max()
+        .unwrap_or(0);
+    let widest_container = files
+        .iter()
+        .map(|file| display_width(&super::single_line(&file.container)))
+        .max()
+        .unwrap_or(0);
+
+    let spare = available.saturating_sub(widest_name.saturating_add(BASE_CONTAINER_WIDTH));
+    let container_width = BASE_CONTAINER_WIDTH
+        .saturating_add(spare)
+        .min(widest_container.max(BASE_CONTAINER_WIDTH));
+    let name_width = available.saturating_sub(container_width);
+
+    (name_width, container_width)
 }
 
 fn scanning(view: &View, file: &crate::model::File) -> bool {
@@ -81,11 +114,10 @@ pub fn render(
         .max()
         .unwrap_or(0)
         .max(9);
-    let container_width = 10usize;
     const PADDING: usize = 1;
     const GUTTER: usize = 2;
     let content_width = (body.width as usize).saturating_sub(GUTTER + PADDING);
-    let name_width = content_width.saturating_sub(size_width + container_width + MARK_WIDTH + 2);
+    let (name_width, container_width) = column_widths(&view.state.files, content_width, size_width);
 
     let source = view.source_file.filter(|_| view.state.files.len() > 1);
 
@@ -280,5 +312,90 @@ mod tests {
         .unwrap();
         assert_eq!(FileBadge::of(&complete, true), FileBadge::Scanning);
         assert_eq!(FileBadge::of(&complete, false), FileBadge::None);
+    }
+
+    #[test]
+    fn container_column_widens_only_from_filename_slack() {
+        let file = |name: &str, container: &str, appended: bool| -> File {
+            serde_json::from_value(serde_json::json!({
+                "id": "f0",
+                "fileName": format!("/tmp/{name}"),
+                "container": container,
+                "appended": appended,
+            }))
+            .expect("file")
+        };
+
+        // `size_width = 9`, `MARK_WIDTH = 2`, gap = 2 -> `available = content_width - 13`.
+        assert_eq!(super::column_widths(&[], 63, 9), (40, 10));
+
+        // Short container (`Matroska`, 8) stays at the 10-cell floor.
+        assert_eq!(
+            super::column_widths(&[file("a.mkv", "Matroska", false)], 63, 9),
+            (40, 10)
+        );
+
+        // Short filenames let `SRT subtitles` (13) and elementary stream labels (32) fit in full.
+        assert_eq!(
+            super::column_widths(&[file("a.srt", "SRT subtitles", false)], 63, 9),
+            (37, 13)
+        );
+        assert_eq!(
+            super::column_widths(
+                &[file("a.m1v", "MPEG-1/2 video elementary stream", false)],
+                63,
+                9,
+            ),
+            (18, 32)
+        );
+
+        // Borderline filename leaving 5 spare cells widens `container` only to 15.
+        let thirty_five = "x".repeat(35);
+        assert_eq!(
+            super::column_widths(
+                &[file(&thirty_five, "MPEG-1/2 video elementary stream", false)],
+                63,
+                9,
+            ),
+            (35, 15)
+        );
+
+        // Long filename pushes `container` all the way back to 10.
+        let forty_five = "x".repeat(45);
+        assert_eq!(
+            super::column_widths(
+                &[file(&forty_five, "MPEG-1/2 video elementary stream", false)],
+                63,
+                9,
+            ),
+            (40, 10)
+        );
+
+        // Appended file counts its 3-cell `" + "` prefix against the spare budget.
+        let thirty_two = "x".repeat(32);
+        assert_eq!(
+            super::column_widths(
+                &[file(&thirty_two, "MPEG-1/2 video elementary stream", true)],
+                63,
+                9,
+            ),
+            (35, 15)
+        );
+
+        // Narrow pane with `available < 10` does not underflow.
+        assert_eq!(
+            super::column_widths(&[file("a.mkv", "SRT subtitles", false)], 19, 9),
+            (0, 10)
+        );
+
+        // Wide CJK chars and control chars (`\t` -> single space) match rendered widths:
+        // `"日本 a"` = 6 cells, `"日本語 コンテナ"` = 15 cells.
+        let (name_w, container_w) = super::column_widths(
+            &[file("日本\ta", "日本語\tコンテナ", false)],
+            40,
+            9,
+        );
+        assert_eq!(container_w, 15);
+        assert_eq!(name_w, 12);
     }
 }

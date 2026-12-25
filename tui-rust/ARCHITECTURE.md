@@ -120,7 +120,9 @@ After that, and only where needed:
   column sizes to the longest stream type and `chapters` flows into its empty
   codec cell rather than widening every row. The tags subtable’s `for track`
   column fits to the widest tags row (at least `for track` plus a 2-cell gap,
-  capped at 18 cells).
+  capped at 18 cells). In the Files pane, the `container` column widens past
+  its 10-cell floor only out of spare room left after the widest filename fits,
+  reverting to 10 when filenames are long.
 - **Match elision to value shape.** Basenames elide the middle (preserving
   title and extension); full paths drop leading directories to keep the
   basename; ordinary prose elides at the end.

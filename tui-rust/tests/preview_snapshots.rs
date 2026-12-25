@@ -3620,6 +3620,81 @@ fn tags_for_track_column_fits_content_and_stays_aligned_when_scrolled() {
 }
 
 #[test]
+fn files_container_widens_when_filenames_leave_slack_and_reverts_when_long() {
+    let layout = Layout::default();
+
+    let short_state: State = serde_json::from_value(serde_json::json!({
+        "files": [
+            {"id": "f0", "fileName": "/tmp/a.mkv", "container": "Matroska", "size": 1048576},
+            {"id": "f1", "fileName": "/tmp/b.srt", "container": "SRT subtitles", "size": 4096},
+            {"id": "f2", "fileName": "/tmp/c.m1v", "container": "MPEG-1/2 video elementary stream", "size": 2097152}
+        ],
+        "tracks": []
+    }))
+    .expect("short state");
+    let short_lines = Preview::new(short_state)
+        .layout(layout.clone())
+        .render(100, 14)
+        .lines();
+    let short_border = &short_lines[0];
+    let short_srt = short_lines
+        .iter()
+        .find(|line| line.contains("b.srt"))
+        .expect("short srt row");
+    let short_elem = short_lines
+        .iter()
+        .find(|line| line.contains("c.m1v"))
+        .expect("short elementary stream row");
+    assert!(
+        short_srt.contains("SRT subtitles"),
+        "expected full SRT label:\n{short_srt}"
+    );
+    assert!(
+        short_elem.contains("MPEG-1/2 video elementary stream"),
+        "expected full elementary stream label:\n{short_elem}"
+    );
+    assert_eq!(
+        column_of(short_border, "container"),
+        column_of(short_srt, "SRT subtitles"),
+        "container caption must align with widened column:\n{short_border}\n{short_srt}"
+    );
+
+    let long_name = format!("{}.mkv", "very_long_release_name_".repeat(4));
+    let long_state: State = serde_json::from_value(serde_json::json!({
+        "files": [
+            {"id": "f0", "fileName": format!("/tmp/{long_name}"), "container": "Matroska", "size": 1048576},
+            {"id": "f1", "fileName": "/tmp/b.srt", "container": "SRT subtitles", "size": 4096},
+            {"id": "f2", "fileName": "/tmp/c.m1v", "container": "MPEG-1/2 video elementary stream", "size": 2097152}
+        ],
+        "tracks": []
+    }))
+    .expect("long state");
+    let long_lines = Preview::new(long_state)
+        .layout(layout)
+        .render(100, 14)
+        .lines();
+    let long_border = &long_lines[0];
+    let long_srt = long_lines
+        .iter()
+        .find(|line| line.contains("b.srt"))
+        .expect("long srt row");
+    assert!(
+        long_srt.contains("SRT subti…"),
+        "long filename must push container back to 10 cells:\n{long_srt}"
+    );
+    assert_eq!(
+        column_of(long_border, "container"),
+        column_of(long_srt, "SRT subti…"),
+        "container caption must align with reverted 10-cell column:\n{long_border}\n{long_srt}"
+    );
+    assert_eq!(
+        column_of(long_border, "size"),
+        column_of(short_border, "size"),
+        "size caption must stay pinned to the right edge:\n{short_border}\n{long_border}"
+    );
+}
+
+#[test]
 fn a_running_scan_says_so_in_the_column_it_is_filling() {
     let mut state = sample_state();
     let layout = Layout::default();
