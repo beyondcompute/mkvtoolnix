@@ -756,6 +756,45 @@ mod tests {
     }
 
     #[test]
+    fn open_attach_and_save_stay_in_keymap_order_and_hide_when_unavailable() {
+        let keymap = crate::keys::default_keymap();
+        let keys_of = |state: crate::model::State| -> Vec<&'static str> {
+            let app = crate::app::App::new(state);
+            let hints = crate::hints::bar_hints(&app, &keymap);
+            arranged(&hints).iter().map(|hint| hint.key).collect()
+        };
+
+        let open = keys_of(crate::preview::sample_state());
+        let open_at = open
+            .iter()
+            .position(|key| *key == "o")
+            .expect("open hint must be present");
+        assert_eq!(
+            &open[open_at..open_at + 3],
+            &["o", "ctrl+o", "s"],
+            "open, attach and save must stay in keymap order: {open:?}"
+        );
+
+        let empty = keys_of(crate::model::State::default());
+        assert!(empty.contains(&"o"), "open must remain visible when empty: {empty:?}");
+        assert!(
+            !empty.contains(&"ctrl+o") && !empty.contains(&"s"),
+            "attach and save must hide when empty: {empty:?}"
+        );
+
+        let mut webm_state = crate::preview::sample_state();
+        webm_state.global.webm = true;
+        let webm = keys_of(webm_state);
+        assert!(
+            !webm.contains(&"ctrl+o"),
+            "attach must hide in WebM mode: {webm:?}"
+        );
+        let o_pos = webm.iter().position(|key| *key == "o").expect("open hint");
+        let s_pos = webm.iter().position(|key| *key == "s").expect("save hint");
+        assert!(o_pos < s_pos, "open must precede save in WebM mode: {webm:?}");
+    }
+
+    #[test]
     fn the_keys_that_hand_the_row_elsewhere_are_the_emphasised_ones() {
         let theme = crate::theme::Theme::dark();
         let layout = crate::layout::Layout::default();

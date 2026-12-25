@@ -199,12 +199,11 @@ impl Action {
             | Self::EditColumn
             | Self::View
             | Self::CoverArt
-            | Self::OpenAttachments
             | Self::CloseFile
             | Self::RemoveAttachment
             | Self::Append => Scope::Contextual,
 
-            Self::Save | Self::CycleLog => Scope::Session,
+            Self::OpenAttachments | Self::Save | Self::CycleLog => Scope::Session,
         }
     }
 
