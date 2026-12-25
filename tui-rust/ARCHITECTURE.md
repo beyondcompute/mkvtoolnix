@@ -117,8 +117,10 @@ After that, and only where needed:
 
 - **Fit columns to the active file.** The language column sizes to the widest
   tag present (4–5 cells; e.g., `zh-Hans-CN` elides to `zh-H…`), the type
-  column sizes to the longest stream type, and `chapters` flows into its empty
-  codec cell rather than widening every row.
+  column sizes to the longest stream type and `chapters` flows into its empty
+  codec cell rather than widening every row. The tags subtable’s `for track`
+  column fits to the widest tags row (at least `for track` plus a 2-cell gap,
+  capped at 18 cells).
 - **Match elision to value shape.** Basenames elide the middle (preserving
   title and extension); full paths drop leading directories to keep the
   basename; ordinary prose elides at the end.

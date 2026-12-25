@@ -12,8 +12,12 @@ use crate::theme::CursorState;
 
 use super::{Focus, View, display_width, elide_end, fit, inner, prefix_within, titled_block};
 
-/// Width of the column naming the track a tags row belongs to.
-const ABOUT_WIDTH: usize = 18;
+/// Caption for the column naming the track a tags row belongs to.
+const ABOUT_CAPTION: &str = "for track";
+/// Trailing blank cells keeping `for track` separate from the `qty` column.
+const ABOUT_GAP: usize = 2;
+/// Maximum width of the `for track` column, including `ABOUT_GAP`.
+const ABOUT_MAX_WIDTH: usize = 18;
 /// Width of the column saying what kind of tags row this is (`tags` or `global`).
 const KIND_WIDTH: usize = 7;
 /// Fallback column for the keep-or-drop-all tick when the table above has no copy column.
@@ -678,6 +682,7 @@ pub fn render(
         .iter()
         .filter(|track| track.is_tags_row())
         .collect();
+    let about_width = tags_about_width(&tags, view.state);
     let height = body
         .height
         .saturating_sub(view.layout.tracks_header.height()) as usize;
@@ -690,7 +695,7 @@ pub fn render(
     let scrolled_past = crate::app::tags_captions_stuck(&listed, offset);
 
     let header = if scrolled_past {
-        let text = tags_captions(body.width, &tags, view);
+        let text = tags_captions(body.width, &tags, about_width, view);
         let characters: Vec<char> = text.chars().collect();
         let cell = tick_at(view, body.width)
             .saturating_sub(1)
@@ -753,7 +758,7 @@ pub fn render(
                 let Some(track) = view.state.track(at) else {
                     continue;
                 };
-                tags_line(track, body.width, view, cursor)
+                tags_line(track, body.width, about_width, view, cursor)
             }
             crate::app::Row::TagsCaptions => {
                 let cursor_state = CursorState::for_row(cursor, focused);
@@ -761,7 +766,10 @@ pub fn render(
                     .theme
                     .row(cursor_state)
                     .patch(view.theme.dim().add_modifier(Modifier::UNDERLINED));
-                let text = fit(&tags_captions(body.width, &tags, view), body.width as usize);
+                let text = fit(
+                    &tags_captions(body.width, &tags, about_width, view),
+                    body.width as usize,
+                );
                 let characters: Vec<char> = text.chars().collect();
 
                 let cell = tick_at(view, body.width)
@@ -858,8 +866,29 @@ pub fn render(
     )
 }
 
+fn tags_about(state: &crate::model::State, tags_row: &Track) -> String {
+    match state.tagged_track(tags_row) {
+        Some(track) => state.describe_track(track),
+        None => "the whole file".to_owned(),
+    }
+}
+
+/// Fits the `for track` column to the widest tags row (min caption + gap, capped at `ABOUT_MAX_WIDTH`).
+fn tags_about_width(tags: &[&Track], state: &crate::model::State) -> usize {
+    let widest = tags
+        .iter()
+        .map(|track| display_width(&super::single_line(&tags_about(state, track))))
+        .max()
+        .unwrap_or(0);
+
+    widest
+        .max(display_width(ABOUT_CAPTION))
+        .saturating_add(ABOUT_GAP)
+        .min(ABOUT_MAX_WIDTH)
+}
+
 /// Captions for the stacked tags table, including the tri-state toggle-all tick (`✓`, `–`, or ` `).
-fn tags_captions(width: u16, tags: &[&Track], view: &View) -> String {
+fn tags_captions(width: u16, tags: &[&Track], about_width: usize, view: &View) -> String {
     let kept = tags.iter().filter(|track| track.copy).count();
     let all = match (kept, tags.len()) {
         (0, _) => " ",
@@ -867,8 +896,8 @@ fn tags_captions(width: u16, tags: &[&Track], view: &View) -> String {
         _ => "–",
     };
 
-    let about = fit("for track", ABOUT_WIDTH);
-    let rest = (width as usize).saturating_sub(KIND_WIDTH + ABOUT_WIDTH + fixed(view, width));
+    let about = fit(ABOUT_CAPTION, about_width);
+    let rest = (width as usize).saturating_sub(KIND_WIDTH + about_width + fixed(view, width));
     let before_the_kind = (glyph_at(view, width) + 2).saturating_sub(tick_at(view, width) + 1);
 
     format!(
@@ -883,19 +912,20 @@ fn tags_captions(width: u16, tags: &[&Track], view: &View) -> String {
 }
 
 /// Renders one row in the stacked tags table.
-fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor: bool) -> Line<'a> {
-    let owner = view.state.tagged_track(tags_row);
-
+fn tags_line<'a>(
+    tags_row: &'a Track,
+    width: u16,
+    about_width: usize,
+    view: &View,
+    cursor: bool,
+) -> Line<'a> {
     let kind = if tags_row.kind == "global-tags" {
         "global"
     } else {
         "tags"
     };
 
-    let about = match owner {
-        Some(track) => view.state.describe_track(track),
-        None => "the whole file".to_owned(),
-    };
+    let about = tags_about(view.state, tags_row);
 
     let mark = view
         .state
@@ -914,8 +944,11 @@ fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor: bool) -> 
     };
     let row_style = finalize(row);
 
-    let rest = (width as usize).saturating_sub(KIND_WIDTH + ABOUT_WIDTH + fixed(view, width));
-    let about = fit(&elide_end(&about, ABOUT_WIDTH), ABOUT_WIDTH);
+    let rest = (width as usize).saturating_sub(KIND_WIDTH + about_width + fixed(view, width));
+    let about = fit(
+        &elide_end(&about, about_width.saturating_sub(ABOUT_GAP)),
+        about_width,
+    );
 
     let lane = finalize(row.patch(view.theme.editable_cell(cursor_state)));
     let lane = if cursor && view.focus == Focus::Tracks && view.cell == Some(Column::Copy) {
@@ -1112,7 +1145,8 @@ mod tests {
         let browsing = crate::app::Mode::Browsing;
         let view = super::super::View::test_default(&state, &facts, &layout, &theme, &browsing);
 
-        let line = super::tags_line(tags_row, 60, &view, false);
+        let about_width = super::tags_about_width(&[tags_row], &state);
+        let line = super::tags_line(tags_row, 60, about_width, &view, false);
         let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(
             rendered.contains("⌗"),
@@ -1561,5 +1595,161 @@ mod tests {
             assert!(query_span.content.contains("fr\u{258f}"));
             assert!(!query_span.style.add_modifier.contains(Modifier::ITALIC));
         }
+    }
+
+    #[test]
+    fn tags_about_column_fits_widest_tags_row_within_floor_and_cap() {
+        let state_from = |tracks: serde_json::Value| -> crate::model::State {
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": "/tmp/a.mkv"}],
+                "tracks": tracks
+            }))
+            .expect("state")
+        };
+
+        let line_text = |line: &ratatui::text::Line<'_>| -> String {
+            line.spans.iter().map(|s| s.content.as_ref()).collect()
+        };
+
+        let layout = crate::layout::Layout::default();
+        let theme = crate::theme::Theme::dark();
+        let mode = crate::app::Mode::Browsing;
+
+        // Short row (`audio`, 5 cells) clamps to floor = `"for track"` (9) + gap (2) = 11.
+        let short_state = state_from(serde_json::json!([
+            {"id": "a0", "type": "audio", "file": "f0", "trackId": 0, "codec": "AAC", "copy": true},
+            {"id": "x0", "type": "tags", "file": "f0", "trackId": 0, "entries": 123, "copy": true,
+             "metadataValues": [{"name": "ARTIST", "value": "Blender Foundation"}]},
+            // Long stream without a tags row must not widen the tags subtable.
+            {"id": "s0", "type": "subtitles", "file": "f0", "trackId": 1, "name": "Very long unused subtitle name", "copy": true}
+        ]));
+        let short_tags: Vec<&crate::model::Track> = short_state
+            .tracks
+            .iter()
+            .filter(|t| t.is_tags_row())
+            .collect();
+        let short_width = super::tags_about_width(&short_tags, &short_state);
+        assert_eq!(short_width, 11);
+
+        let short_facts = crate::app::Facts::of(&short_state);
+        let short_view =
+            super::super::View::test_default(&short_state, &short_facts, &layout, &theme, &mode);
+        let short_header = super::tags_captions(80, &short_tags, short_width, &short_view);
+        let short_row = line_text(&super::tags_line(short_tags[0], 80, short_width, &short_view, false));
+        assert!(short_header.contains("for track  qty values"), "{short_header:?}");
+        assert!(short_row.contains("audio      123 "), "{short_row:?}");
+        assert_eq!(
+            short_header.find("qty").map(|i| super::display_width(&short_header[..i])),
+            short_row.find("123").map(|i| super::display_width(&short_row[..i])),
+        );
+
+        // Mid-width rows fit unelided with a 2-cell gap before 3-digit `qty`.
+        for (tracks, expected_about, expected_width) in [
+            (
+                serde_json::json!([
+                    {"id": "s0", "type": "subtitles", "file": "f0", "trackId": 0, "language": "en", "copy": true},
+                    {"id": "x0", "type": "tags", "file": "f0", "trackId": 0, "entries": 123, "copy": true}
+                ]),
+                "subtitles en",
+                14,
+            ),
+            (
+                serde_json::json!([
+                    {"id": "x0", "type": "global-tags", "file": "f0", "entries": 123, "copy": true}
+                ]),
+                "the whole file",
+                16,
+            ),
+            (
+                serde_json::json!([
+                    {"id": "s0", "type": "subtitles", "file": "f0", "trackId": 0, "name": "Forced", "copy": true},
+                    {"id": "x0", "type": "tags", "file": "f0", "trackId": 0, "entries": 123, "copy": true}
+                ]),
+                "subtitles Forced",
+                18,
+            ),
+            // Control character `\t` expands to a single space via `single_line`.
+            (
+                serde_json::json!([
+                    {"id": "a0", "type": "audio", "file": "f0", "trackId": 0, "name": "\tfoo", "copy": true},
+                    {"id": "x0", "type": "tags", "file": "f0", "trackId": 0, "entries": 123, "copy": true}
+                ]),
+                "audio  foo",
+                12,
+            ),
+        ] {
+            let state = state_from(tracks);
+            let tags: Vec<&crate::model::Track> =
+                state.tracks.iter().filter(|t| t.is_tags_row()).collect();
+            let about_width = super::tags_about_width(&tags, &state);
+            assert_eq!(about_width, expected_width, "case {expected_about:?}");
+            let facts = crate::app::Facts::of(&state);
+            let view = super::super::View::test_default(&state, &facts, &layout, &theme, &mode);
+            let header = super::tags_captions(80, &tags, about_width, &view);
+            let row = line_text(&super::tags_line(tags[0], 80, about_width, &view, false));
+            assert!(
+                row.contains(&format!("{expected_about}  123 ")),
+                "expected unelided {expected_about:?} + 2-cell gap in {row:?}"
+            );
+            assert!(!row.contains('…'), "unexpected elision in {row:?}");
+            assert_eq!(
+                header.find("qty").map(|i| super::display_width(&header[..i])),
+                row.find("123").map(|i| super::display_width(&row[..i])),
+            );
+        }
+
+        // Long ASCII, wide CJK, and long control-char descriptions cap at 18, keep 2 spaces before `qty`,
+        // elide cleanly, stay within target width, and leave fewer value cells than the floor width.
+        let mut long_values = String::new();
+        for long_name in [
+            "Director's commentary",
+            "日本語テスト解説",
+            "Long\tname\twith\ttabs",
+        ] {
+            let state = state_from(serde_json::json!([
+                {"id": "a0", "type": "audio", "file": "f0", "trackId": 0, "name": long_name, "copy": true},
+                {"id": "x0", "type": "tags", "file": "f0", "trackId": 0, "entries": 123, "copy": true,
+                 "metadataValues": [{"name": "ARTIST", "value": "Blender Foundation"}]}
+            ]));
+            let tags: Vec<&crate::model::Track> =
+                state.tracks.iter().filter(|t| t.is_tags_row()).collect();
+            let about_width = super::tags_about_width(&tags, &state);
+            assert_eq!(about_width, 18, "case {long_name:?}");
+            let facts = crate::app::Facts::of(&state);
+            let view = super::super::View::test_default(&state, &facts, &layout, &theme, &mode);
+            let header = super::tags_captions(80, &tags, about_width, &view);
+            let row = line_text(&super::tags_line(tags[0], 80, about_width, &view, false));
+            assert!(super::display_width(&row) <= 80, "overflowed 80 cells: {row:?}");
+            let ellipsis_end = row
+                .find('…')
+                .map(|i| super::display_width(&row[..i]) + super::display_width("…"))
+                .expect("expected elision");
+            let qty_x = row
+                .find("123")
+                .map(|i| super::display_width(&row[..i]))
+                .expect("expected 123");
+            assert!(
+                qty_x >= ellipsis_end + 2,
+                "expected at least a 2-cell gap between '…' and qty in {row:?}"
+            );
+            assert_eq!(
+                header.find("qty").map(|i| super::display_width(&header[..i])),
+                row.find("123").map(|i| super::display_width(&row[..i])),
+            );
+            assert_eq!(
+                header.find("values").map(|i| super::display_width(&header[..i])),
+                row.find("Artist:").map(|i| super::display_width(&row[..i])),
+            );
+            long_values = row;
+        }
+        let short_val_x = short_row
+            .find("Artist:")
+            .map(|i| super::display_width(&short_row[..i]))
+            .expect("Artist in short row");
+        let long_val_x = long_values
+            .find("Artist:")
+            .map(|i| super::display_width(&long_values[..i]))
+            .expect("Artist in long row");
+        assert_eq!(long_val_x - short_val_x, 7);
     }
 }

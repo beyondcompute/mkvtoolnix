@@ -3498,6 +3498,128 @@ fn the_tags_table_stands_in_the_same_columns_as_the_table_above() {
 }
 
 #[test]
+fn tags_for_track_column_fits_content_and_stays_aligned_when_scrolled() {
+    let layout = Layout::default();
+
+    let compact_state: State = serde_json::from_value(serde_json::json!({
+        "files": [{"id": "f0", "fileName": "/tmp/clip.mkv"}],
+        "tracks": [
+            {"id": "a0", "type": "audio", "file": "f0", "trackId": 0, "codec": "Vorbis", "copy": true},
+            {"id": "x0", "type": "tags", "file": "f0", "trackId": 0, "entries": 5, "copy": true,
+             "metadataValues": [{"name": "ARTIST", "value": "Blender Foundation"}]}
+        ]
+    }))
+    .expect("compact state");
+    let compact_lines = Preview::new(compact_state)
+        .layout(layout.clone())
+        .render(92, 18)
+        .lines();
+    let compact_header = compact_lines
+        .iter()
+        .find(|line| line.contains("for track"))
+        .expect("compact tags header");
+    let compact_row = compact_lines
+        .iter()
+        .find(|line| line.contains('\u{2317}') && line.contains("audio"))
+        .expect("compact tags row");
+    assert!(
+        compact_header.contains("for track  qty values"),
+        "expected floor width header:\n{compact_header}"
+    );
+    assert_eq!(
+        column_of(compact_header, "qty"),
+        column_of(compact_row, "5").map(|col| col.saturating_sub(2)),
+        "qty header and right-aligned value must share a column:\n{compact_header}\n{compact_row}"
+    );
+
+    let wide_state: State = serde_json::from_value(serde_json::json!({
+        "files": [{"id": "f0", "fileName": "/tmp/clip.mkv"}],
+        "tracks": [
+            {"id": "a0", "type": "audio", "file": "f0", "trackId": 0, "codec": "Vorbis",
+             "name": "Director's commentary", "copy": true},
+            {"id": "a1", "type": "audio", "file": "f0", "trackId": 1, "codec": "AAC", "copy": true},
+            {"id": "s0", "type": "subtitles", "file": "f0", "trackId": 2, "codec": "SRT", "copy": true},
+            {"id": "s1", "type": "subtitles", "file": "f0", "trackId": 3, "codec": "SRT", "copy": true},
+            {"id": "x0", "type": "tags", "file": "f0", "trackId": 0, "entries": 123, "copy": true,
+             "metadataValues": [{"name": "ARTIST", "value": "Blender Foundation"}]},
+            {"id": "x1", "type": "tags", "file": "f0", "trackId": 1, "entries": 5, "copy": true,
+             "metadataValues": [{"name": "ARTIST", "value": "Blender Foundation"}]}
+        ]
+    }))
+    .expect("wide state");
+    let wide_lines = Preview::new(wide_state.clone())
+        .layout(layout.clone())
+        .render(92, 18)
+        .lines();
+    let wide_row = wide_lines
+        .iter()
+        .find(|line| line.contains('\u{2317}') && line.contains("123"))
+        .expect("wide tags row");
+    assert!(
+        wide_row.contains("…  123 "),
+        "long description should elide with a 2-cell gap:\n{wide_row}"
+    );
+    let compact_value_len = compact_row
+        .split("Artist:")
+        .nth(1)
+        .expect("compact Artist value")
+        .trim_end_matches([' ', '│'])
+        .chars()
+        .count();
+    let wide_value_len = wide_row
+        .split("Artist:")
+        .nth(1)
+        .expect("wide Artist value")
+        .trim_end_matches([' ', '│'])
+        .chars()
+        .count();
+    assert!(
+        compact_value_len > wide_value_len,
+        "compact for-track column should reveal more values ({compact_value_len} vs {wide_value_len}):\n{compact_row}\n{wide_row}"
+    );
+
+    // Scrolled past `x0` so the sticky header is active and only the narrower `x1` row is visible.
+    let rows = mkvtui::app::rows_of(&wide_state);
+    let x1_index = rows
+        .iter()
+        .position(|row| matches!(row, mkvtui::app::Row::Tags(at) if at.0 == 5))
+        .expect("x1 row index");
+    assert!(mkvtui::app::tags_captions_stuck(&rows, x1_index));
+    // Height 6 gives 1 visible row in Tracks, so scrolling to `x1` pushes both
+    // `TagsCaptions` and the wider `x0` row out of view.
+    let area = ratatui::layout::Rect::new(0, 0, 92, 6);
+    let scrolled_lines = Preview::new(wide_state)
+        .layout(layout.clone())
+        .scroll(x1_index, x1_index)
+        .render(area.width, area.height)
+        .lines();
+    let body = mkvtui::ui::inner(&layout, layout.split(area).tracks);
+    let sticky_header = &scrolled_lines[body.y as usize];
+    let visible_x1 = scrolled_lines
+        .iter()
+        .find(|line| line.contains('\u{2317}') && line.contains("audio"))
+        .expect("visible x1 row");
+    assert!(
+        sticky_header.contains("for track"),
+        "expected sticky tags header:\n{sticky_header}"
+    );
+    let wide_header = wide_lines
+        .iter()
+        .find(|line| line.contains("for track"))
+        .expect("unscrolled wide header");
+    assert_eq!(
+        column_of(sticky_header, "qty"),
+        column_of(wide_header, "qty"),
+        "sticky header must not shift horizontally when wider row scrolls out:\n{sticky_header}\n{wide_header}"
+    );
+    assert_eq!(
+        column_of(sticky_header, "qty"),
+        column_of(visible_x1, "5").map(|col| col.saturating_sub(2)),
+        "sticky header and visible tags row must align qty:\n{sticky_header}\n{visible_x1}"
+    );
+}
+
+#[test]
 fn a_running_scan_says_so_in_the_column_it_is_filling() {
     let mut state = sample_state();
     let layout = Layout::default();
