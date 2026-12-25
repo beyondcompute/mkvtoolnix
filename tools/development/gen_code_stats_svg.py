@@ -122,10 +122,29 @@ def subsystem_of(path: str) -> tuple[str, str]:
     return ("core", "Core other")
 
 
+def resolve_upstream_base(repo_root: Path) -> str:
+    candidates = (
+        "release-104.0",
+        "upstream/main",
+        "2836ac01aa18cabf13fb37b9d2fc1afc5fb5408a",
+    )
+    for ref in candidates:
+        res = subprocess.run(
+            ["git", "merge-base", ref, "HEAD"],
+            cwd=repo_root,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+    raise RuntimeError(
+        f"could not resolve upstream merge-base from any of: {', '.join(candidates)}"
+    )
+
+
 def compute_stats(repo_root: Path) -> dict:
-    base = subprocess.check_output(
-        ["git", "merge-base", "release-104.0", "HEAD"], cwd=repo_root, text=True
-    ).strip()
+    base = resolve_upstream_base(repo_root)
     head_short = subprocess.check_output(
         ["git", "rev-parse", "--short", "HEAD"], cwd=repo_root, text=True
     ).strip()
