@@ -1,6 +1,6 @@
 [package]
 name    = "rpc-framing"
-version = "0.1.0"
+version = "0.0.2"
 edition = "2024"
 # The wire format both sides of the sidecar protocol speak, shared rather than
 # written twice. It is a specification, not logic: two implementations of it

@@ -2,7 +2,7 @@
 class Mkvtui < Formula
   desc "Terminal UI and headless core for remuxing Matroska files"
   homepage "https://github.com/beyondcompute/mkvtoolnix"
-  url "https://github.com/beyondcompute/mkvtoolnix/archive/refs/tags/mkvtui-v0.1.0.tar.gz"
+  url "https://github.com/beyondcompute/mkvtoolnix/archive/refs/tags/mkvtui-v0.0.2.tar.gz"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
   license "GPL-2.0-or-later"
 

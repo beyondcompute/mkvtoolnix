@@ -233,7 +233,7 @@ checksum = "9e5e8f6c15a24b9a3ee5efec809ccd006d3b30e8b3bb63c39af737c7f87daa1d"
 
 [[package]]
 name = "encode-protocol"
-version = "0.1.0"
+version = "0.0.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -424,7 +424,7 @@ dependencies = [
 
 [[package]]
 name = "mkvtui"
-version = "0.1.0"
+version = "0.0.2"
 dependencies = [
  "clap",
  "crossterm",
@@ -442,7 +442,7 @@ dependencies = [
 
 [[package]]
 name = "mtx-encode"
-version = "0.1.0"
+version = "0.0.2"
 dependencies = [
  "encode-protocol",
  "libc",
@@ -642,7 +642,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "rpc-framing"
-version = "0.1.0"
+version = "0.0.2"
 
 [[package]]
 name = "rustix"

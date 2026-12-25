@@ -1,6 +1,6 @@
 [package]
 name    = "mkvtui"
-version = "0.1.0"
+version = "0.0.2"
 edition = "2024"
 # JSON-RPC front-end for mkvtoolnix-core; holds no merge logic of its own.
 

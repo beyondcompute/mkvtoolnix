@@ -1,6 +1,6 @@
 [package]
 name    = "encode-protocol"
-version = "0.1.0"
+version = "0.0.2"
 edition = "2024"
 # The messages the front-end and the encoder sidecar exchange, declared once for
 # both ends. Unlike the core's protocol -- whose other end is C++ and can only be

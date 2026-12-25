@@ -1,6 +1,6 @@
 [package]
 name    = "mtx-encode"
-version = "0.1.0"
+version = "0.0.2"
 edition = "2024"
 # A sidecar that re-encodes a track through ffmpeg, speaking the same JSON-RPC
 # over stdio that mkvtoolnix-core does. See doc/frontend-decoupling/decisions.md
